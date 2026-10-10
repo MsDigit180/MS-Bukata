@@ -39,6 +39,7 @@ import {
 } from '../types/models';
 import {
   OperationType,
+  auth,
   db,
   handleFirestoreError,
   normalizeNigerPhone,
@@ -119,6 +120,7 @@ export function resetDemoDatabase(): void {
  */
 export async function syncInitialDataToFirestore(): Promise<void> {
   try {
+    if (!auth.currentUser) return;
     const settingsRef = doc(db, 'settings', 'commissions');
     const existing = await getDoc(settingsRef);
     if (!existing.exists()) {
@@ -143,8 +145,8 @@ export async function syncInitialDataToFirestore(): Promise<void> {
         }, { merge: true });
       }
     }
-  } catch (e) {
-    console.info('Firestore seed note: using local cache while network synchronizes', e);
+  } catch {
+    // Local cache fallback active, no noisy errors
   }
 }
 

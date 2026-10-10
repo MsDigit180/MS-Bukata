@@ -9,14 +9,33 @@ import { OfflinePage } from './pages/OfflinePage';
 import { PublicHomePage } from './pages/PublicHomePage';
 import { TermsPage } from './pages/TermsPage';
 
-// Lazy loading strict des espaces Partenaire et Admin pour code-splitting et discrétion
-const PartnerSpace = React.lazy(() =>
+// Helper pour gérer le rechargement automatique en cas de 404 sur les chunks après une mise à jour
+function lazyImportWithRetry<T extends React.ComponentType<any>>(
+  importFn: () => Promise<{ default: T }>
+): React.LazyExoticComponent<T> {
+  return React.lazy(() =>
+    importFn().catch((error) => {
+      const key = 'bukata_chunk_reload_retry';
+      const reloaded = sessionStorage.getItem(key);
+      if (!reloaded) {
+        sessionStorage.setItem(key, 'true');
+        window.location.reload();
+        return new Promise(() => {}) as Promise<{ default: T }>;
+      }
+      sessionStorage.removeItem(key);
+      throw error;
+    })
+  );
+}
+
+// Lazy loading strict des espaces Partenaire et Admin avec tolérance aux 404 de déploiement
+const PartnerSpace = lazyImportWithRetry(() =>
   import('./pages/PartnerSpace').then((m) => ({ default: m.PartnerSpace }))
 );
-const AdminSpace = React.lazy(() =>
+const AdminSpace = lazyImportWithRetry(() =>
   import('./pages/AdminSpace').then((m) => ({ default: m.AdminSpace }))
 );
-const ArchitectureDocsPage = React.lazy(() =>
+const ArchitectureDocsPage = lazyImportWithRetry(() =>
   import('./pages/ArchitectureDocsPage').then((m) => ({
     default: m.ArchitectureDocsPage,
   }))
