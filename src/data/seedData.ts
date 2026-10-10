@@ -85,12 +85,13 @@ export const INITIAL_SERVICES: ServiceVertical[] = [
 export const INITIAL_USERS: UserProfile[] = [
   {
     uid: 'admin-ms-001',
-    phone: '22790000001',
-    syntheticEmail: '22790000001@bukata.app',
+    phone: '22790000000',
+    syntheticEmail: '22790000000@bukata.app',
     recoveryEmail: 'ms.admin@bukata.ne',
     fullName: 'MS (Administrateur Bukata)',
     role: 'admin',
     niameyZone: 'Plateau (Commune I)',
+    password: '1234',
     createdAt: '2026-09-01T08:00:00.000Z',
   },
   {
@@ -101,6 +102,7 @@ export const INITIAL_USERS: UserProfile[] = [
     fullName: 'Aminatou Mahamadou',
     role: 'client',
     niameyZone: 'Kouara Kano (Commune I)',
+    password: 'bukata2026',
     createdAt: '2026-09-15T10:30:00.000Z',
   },
   {
@@ -110,6 +112,7 @@ export const INITIAL_USERS: UserProfile[] = [
     fullName: 'Ousmane Abdoulaye',
     role: 'client',
     niameyZone: 'Bobiel / Francophonie (Commune I)',
+    password: 'bukata2026',
     createdAt: '2026-09-18T14:15:00.000Z',
   },
   {
@@ -119,6 +122,7 @@ export const INITIAL_USERS: UserProfile[] = [
     fullName: 'Ibrahim Souley',
     role: 'partner',
     niameyZone: 'Plateau (Commune I)',
+    password: 'bukata2026',
     createdAt: '2026-09-05T09:00:00.000Z',
   },
   {
@@ -128,6 +132,7 @@ export const INITIAL_USERS: UserProfile[] = [
     fullName: 'Moussa Garba',
     role: 'partner',
     niameyZone: 'Dar Es Salam (Commune II)',
+    password: 'bukata2026',
     createdAt: '2026-09-06T11:00:00.000Z',
   },
   {
@@ -137,6 +142,7 @@ export const INITIAL_USERS: UserProfile[] = [
     fullName: 'Rachida Issoufou',
     role: 'partner',
     niameyZone: 'Cité Fayçal / Talladjé (Commune IV)',
+    password: 'bukata2026',
     createdAt: '2026-09-10T15:00:00.000Z',
   },
   {
@@ -146,6 +152,7 @@ export const INITIAL_USERS: UserProfile[] = [
     fullName: 'Pr. Abdourahamane Maïga',
     role: 'partner',
     niameyZone: 'Bobiel / Francophonie (Commune I)',
+    password: 'bukata2026',
     createdAt: '2026-09-07T08:30:00.000Z',
   },
   {
@@ -155,6 +162,7 @@ export const INITIAL_USERS: UserProfile[] = [
     fullName: 'Salifou Adamou',
     role: 'partner',
     niameyZone: 'Plateau (Commune I)',
+    password: 'bukata2026',
     createdAt: '2026-09-02T08:00:00.000Z',
   },
 ];

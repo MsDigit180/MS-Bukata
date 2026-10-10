@@ -6,6 +6,7 @@ import {
   Briefcase,
   CheckCheck,
   FileText,
+  KeyRound,
   LogOut,
   Menu,
   MessageCircle,
@@ -25,6 +26,7 @@ import {
 import { formatNigerPhoneDisplay } from '../services/firebaseClient';
 import { AppNotification } from '../types/models';
 import { buildWhatsAppUrl } from '../utils/whatsapp';
+import { ChangePasswordModal } from './ChangePasswordModal';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -34,6 +36,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [showNotifDrawer, setShowNotifDrawer] = useState(false);
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
@@ -172,7 +175,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             </Link>
             <a
               href={buildWhatsAppUrl(
-                '22790000001',
+                '22790000000',
                 `Bonjour MS-Bukata, je suis ${currentUser.fullName} (partenaire). J'ai une question sur mes missions.`
               )}
               target="_blank"
@@ -261,6 +264,16 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   {formatNigerPhoneDisplay(currentUser.phone)}
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setShowPasswordModal(true)}
+                title="Changer mon mot de passe"
+                className="min-h-[36px] px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 hover:text-slate-900 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-slate-600" />
+                <span className="hidden lg:inline">Mot de passe</span>
+              </button>
 
               <button
                 type="button"
@@ -367,6 +380,17 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               >
                 CGU & Charte
               </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setShowPasswordModal(true);
+                }}
+                className="w-full text-left py-1.5 text-slate-700 hover:text-slate-900 font-medium flex items-center gap-1.5"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Changer mon mot de passe</span>
+              </button>
               <div className="pt-2 border-t border-slate-100 flex justify-between items-center">
                 <span className="text-slate-500 font-mono">
                   {formatNigerPhoneDisplay(currentUser.phone)}
@@ -394,6 +418,17 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               >
                 Tableau de bord Partenaire
               </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setShowPasswordModal(true);
+                }}
+                className="w-full text-left py-1.5 text-slate-700 hover:text-slate-900 font-medium flex items-center gap-1.5"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Changer mon mot de passe</span>
+              </button>
               <div className="pt-2 border-t border-slate-100 flex justify-between items-center">
                 <span className="text-slate-500 font-mono">
                   {formatNigerPhoneDisplay(currentUser.phone)}
@@ -428,6 +463,17 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               >
                 Architecture & Règles Spark
               </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setShowPasswordModal(true);
+                }}
+                className="w-full text-left py-1.5 text-slate-700 hover:text-slate-900 font-medium flex items-center gap-1.5"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Changer mon mot de passe</span>
+              </button>
               <div className="pt-2 border-t border-slate-100 flex justify-between items-center">
                 <span className="text-slate-500">Admin MS</span>
                 <button
@@ -608,6 +654,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
         </div>
       )}
+
+      {/* Modale de changement de mot de passe */}
+      <ChangePasswordModal
+        isOpen={showPasswordModal}
+        onClose={() => setShowPasswordModal(false)}
+      />
     </div>
   );
 };

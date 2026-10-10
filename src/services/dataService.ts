@@ -63,7 +63,25 @@ function loadDatabase(): LocalDatabaseState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      return JSON.parse(raw) as LocalDatabaseState;
+      const state = JSON.parse(raw) as LocalDatabaseState;
+      // Migration / mise à niveau pour le compte admin (numéro 90000000 et mot de passe 1234)
+      const admin = state.users.find((u) => u.role === 'admin' || u.uid === 'admin-ms-001');
+      if (admin) {
+        if (admin.phone === '22790000001' || !admin.phone) {
+          admin.phone = '22790000000';
+          admin.syntheticEmail = '22790000000@bukata.app';
+        }
+        if (!admin.password || admin.password === 'admin2026') {
+          admin.password = '1234';
+        }
+      }
+      // S'assurer que tous les utilisateurs ont un mot de passe initial
+      state.users.forEach((u) => {
+        if (!u.password) {
+          u.password = u.role === 'admin' ? '1234' : 'bukata2026';
+        }
+      });
+      return state;
     }
   } catch {
     // Fallback
@@ -113,6 +131,16 @@ export async function syncInitialDataToFirestore(): Promise<void> {
       }
       for (const r of INITIAL_REQUESTS) {
         await setDoc(doc(db, 'requests', r.id), r);
+      }
+    } else {
+      // S'assurer que le compte admin dans Firestore a bien le numéro 22790000000 et son mot de passe
+      const adminDoc = INITIAL_USERS.find((u) => u.role === 'admin');
+      if (adminDoc) {
+        await setDoc(doc(db, 'users', adminDoc.uid), {
+          phone: adminDoc.phone,
+          syntheticEmail: adminDoc.syntheticEmail,
+          password: adminDoc.password,
+        }, { merge: true });
       }
     }
   } catch (e) {
@@ -680,6 +708,7 @@ export async function createPartnerByAdmin(params: {
     fullName: fullName.trim(),
     role: 'partner',
     niameyZone: zones[0] || 'Plateau (Commune I)',
+    password: tempPassword.trim(),
     createdAt: now,
   };
 
@@ -926,6 +955,7 @@ export function registerNewClientProfile(params: {
   fullName: string;
   recoveryEmail?: string;
   niameyZone: string;
+  password?: string;
 }): UserProfile {
   const normPhone = normalizeNigerPhone(params.phone);
   const dbLocal = loadDatabase();
@@ -937,10 +967,58 @@ export function registerNewClientProfile(params: {
     fullName: params.fullName.trim(),
     role: 'client',
     niameyZone: params.niameyZone,
+    password: params.password?.trim() || 'bukata2026',
     createdAt: new Date().toISOString(),
   };
 
   dbLocal.users.push(newUser);
   saveDatabase(dbLocal);
   return newUser;
+}
+
+export async function updateUserPassword(params: {
+  uid: string;
+  oldPassword: string;
+  newPassword: string;
+}): Promise<UserProfile> {
+  const { uid, oldPassword, newPassword } = params;
+  if (!newPassword || newPassword.trim().length < 4) {
+    throw new Error('Le nouveau mot de passe doit comporter au moins 4 caractères.');
+  }
+
+  const dbLocal = loadDatabase();
+  const idx = dbLocal.users.findIndex((u) => u.uid === uid);
+  if (idx === -1) {
+    throw new Error('Compte utilisateur introuvable.');
+  }
+
+  const user = dbLocal.users[idx];
+  const expectedOld = user.password || (user.role === 'admin' ? '1234' : 'bukata2026');
+  const isMatch =
+    oldPassword.trim() === expectedOld ||
+    (user.role === 'admin' &&
+      (expectedOld === 'admin2026' || !user.password) &&
+      oldPassword.trim() === '1234');
+
+  if (!isMatch) {
+    throw new Error('L’ancien mot de passe saisi est incorrect.');
+  }
+
+  const updatedUser: UserProfile = {
+    ...user,
+    password: newPassword.trim(),
+  };
+
+  dbLocal.users[idx] = updatedUser;
+  saveDatabase(dbLocal);
+
+  // Synchronisation avec Firestore
+  try {
+    const userRef = doc(db, 'users', uid);
+    await setDoc(userRef, { password: newPassword.trim() }, { merge: true });
+  } catch (err) {
+    console.warn('Note: mot de passe sauvegardé localement, synchronisation Firestore:', err);
+  }
+
+  return updatedUser;
 }

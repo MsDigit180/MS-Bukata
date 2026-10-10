@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  KeyRound,
   MessageCircle,
   Plus,
   Scale,
@@ -23,6 +24,7 @@ import {
   YAxis,
 } from 'recharts';
 import { useAuth } from '../context/AuthContext';
+import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import {
   createPartnerByAdmin,
   getAllPartnersForAdmin,
@@ -55,15 +57,16 @@ import { getAdminToPartnerReminderWhatsAppUrl } from '../utils/whatsapp';
 type AdminTab = 'dashboard' | 'partners' | 'commissions' | 'disputes';
 
 export const AdminSpace: React.FC = () => {
-  const { currentUser, switchDemoUser } = useAuth();
+  const { currentUser } = useAuth();
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
 
   const effectiveAdmin =
     currentUser?.role === 'admin'
       ? currentUser
       : {
           uid: 'admin-ms-001',
-          phone: '22790000001',
-          syntheticEmail: '22790000001@bukata.app',
+          phone: '22790000000',
+          syntheticEmail: '22790000000@bukata.app',
           fullName: 'MS (Administrateur Bukata)',
           role: 'admin' as const,
           createdAt: '',
@@ -352,31 +355,27 @@ export const AdminSpace: React.FC = () => {
 
   return (
     <div className="space-y-8">
-      {currentUser?.role !== 'admin' && (
-        <div className="p-4 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <p className="text-xs text-slate-600">
-            Console d’<strong>Administration</strong> (Connecté à Firebase `swift-chord-3smzh`).
-          </p>
-          <button
-            type="button"
-            onClick={() => switchDemoUser('admin-ms-001')}
-            className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer"
-          >
-            Activer session Admin (MS)
-          </button>
-        </div>
-      )}
-
       {/* En-tête et onglets */}
       <section className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-slate-200">
-          <div>
-            <p className="text-xs font-semibold text-emerald-700">
-              Supervision Pilote Niamey · Base Cloud Firestore
-            </p>
-            <h1 className="text-2xl font-bold text-slate-900 mt-1">
-              Administration MS-Bukata
-            </h1>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+            <div>
+              <p className="text-xs font-semibold text-emerald-700">
+                Supervision Pilote Niamey · Base Cloud Firestore
+              </p>
+              <h1 className="text-2xl font-bold text-slate-900 mt-1">
+                Administration MS-Bukata
+              </h1>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowPasswordModal(true)}
+              className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors flex items-center gap-1.5 self-start cursor-pointer shadow-2xs"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-slate-600" />
+              <span>Changer mon mot de passe admin</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto">
@@ -956,6 +955,12 @@ export const AdminSpace: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Modale de changement de mot de passe administrateur */}
+      <ChangePasswordModal
+        isOpen={showPasswordModal}
+        onClose={() => setShowPasswordModal(false)}
+      />
     </div>
   );
 };

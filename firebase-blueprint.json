@@ -12,6 +12,7 @@
         "fullName": { "type": "string", "maxLength": 100 },
         "role": { "type": "string", "enum": ["client", "partner", "admin"] },
         "niameyZone": { "type": "string", "maxLength": 100 },
+        "password": { "type": "string", "maxLength": 100 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "phone", "fullName", "role"]

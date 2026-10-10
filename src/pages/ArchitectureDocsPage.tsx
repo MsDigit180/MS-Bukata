@@ -30,8 +30,8 @@ export const ArchitectureDocsPage: React.FC = () => {
     const partnerIt = getPartnerById('partner-it-001') || undefined;
     const allReqs = getRequestsForUser({
       uid: 'admin-ms-001',
-      phone: '22790000001',
-      syntheticEmail: '22790000001@bukata.app',
+      phone: '22790000000',
+      syntheticEmail: '22790000000@bukata.app',
       fullName: 'MS',
       role: 'admin',
       createdAt: '',

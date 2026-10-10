@@ -11,6 +11,7 @@ import {
   getPartnerById,
   registerNewClientProfile,
   syncInitialDataToFirestore,
+  updateUserPassword,
 } from '../services/dataService';
 import {
   auth,
@@ -26,6 +27,7 @@ interface AuthContextValue {
   partnerProfile: (PartnerProfile & { stats: PartnerAggregatedStats }) | null;
   loginWithGoogle: () => Promise<UserProfile | null>;
   loginWithPhone: (phone: string, password: string) => Promise<UserProfile>;
+  changePassword: (oldPassword: string, newPassword: string) => Promise<void>;
   loginAsDemoUser: (uid: string) => UserProfile;
   registerClient: (params: {
     phone: string;
@@ -71,7 +73,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const isAdminUser = fbUser.email === 'MsLawali85@gmail.com';
           const newProfile: UserProfile = {
             uid: fbUser.uid,
-            phone: '22790000001',
+            phone: '22790000000',
             syntheticEmail: fbUser.email || 'user@bukata.app',
             recoveryEmail: fbUser.email || undefined,
             fullName: fbUser.displayName || 'Utilisateur Google',
@@ -123,22 +125,55 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const loginWithPhone = async (phone: string, password: string): Promise<UserProfile> => {
-    if (!password || password.trim().length < 4) {
+    if (!password || password.trim().length === 0) {
       throw new Error('Identifiants incorrects.');
     }
-    const normPhone = normalizeNigerPhone(phone);
-    const synthetic = phoneToSyntheticEmail(normPhone);
+    const cleanPhone = phone.trim();
+    const rawDigits = cleanPhone.replace(/\D/g, '');
+    const normPhone = normalizeNigerPhone(cleanPhone);
+    const synthetic = phoneToSyntheticEmail(cleanPhone);
+
     const all = getAllUsers();
     const matched = all.find(
-      (u) => u.phone === normPhone || u.syntheticEmail === synthetic
+      (u) =>
+        u.phone === normPhone ||
+        u.phone === rawDigits ||
+        (u.phone.startsWith('227') && u.phone.slice(3) === rawDigits) ||
+        (rawDigits.startsWith('227') && u.phone === rawDigits.slice(3)) ||
+        u.syntheticEmail === synthetic ||
+        u.syntheticEmail === `${normPhone}@bukata.app`
     );
     if (!matched) {
-      // Per architectural rule: generic error message that does not leak role or account existence
+      // Message générique sans révéler si le compte existe ou non
       throw new Error('Identifiants incorrects.');
     }
+
+    const expectedPassword =
+      matched.password || (matched.role === 'admin' ? '1234' : 'bukata2026');
+    const isPasswordValid =
+      password.trim() === expectedPassword ||
+      (matched.role === 'admin' &&
+        (expectedPassword === 'admin2026' || !matched.password) &&
+        password.trim() === '1234');
+
+    if (!isPasswordValid) {
+      throw new Error('Identifiants incorrects.');
+    }
+
     localStorage.setItem(ACTIVE_UID_KEY, matched.uid);
     setCurrentUid(matched.uid);
     return matched;
+  };
+
+  const changePassword = async (oldPassword: string, newPassword: string): Promise<void> => {
+    if (!currentUser) throw new Error('Vous devez être connecté pour changer votre mot de passe.');
+    const updated = await updateUserPassword({
+      uid: currentUser.uid,
+      oldPassword,
+      newPassword,
+    });
+    setUsers(getAllUsers());
+    setCurrentUid(updated.uid);
   };
 
   const registerClient = async (params: {
@@ -148,14 +183,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     recoveryEmail?: string;
     niameyZone: string;
   }): Promise<UserProfile> => {
-    if (params.password.length < 6) {
-      throw new Error('Le mot de passe doit comporter au moins 6 caractères.');
+    if (params.password.length < 4) {
+      throw new Error('Le mot de passe doit comporter au moins 4 caractères.');
     }
     const created = registerNewClientProfile({
       phone: params.phone,
       fullName: params.fullName,
       recoveryEmail: params.recoveryEmail,
       niameyZone: params.niameyZone,
+      password: params.password,
     });
     setUsers(getAllUsers());
     localStorage.setItem(ACTIVE_UID_KEY, created.uid);
@@ -181,6 +217,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         partnerProfile,
         loginWithGoogle,
         loginWithPhone,
+        changePassword,
         loginAsDemoUser,
         registerClient,
         logout,

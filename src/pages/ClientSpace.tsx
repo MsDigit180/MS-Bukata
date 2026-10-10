@@ -45,7 +45,7 @@ const STATUS_LABELS: Record<RequestStatus, string> = {
 };
 
 export const ClientSpace: React.FC = () => {
-  const { currentUser, switchDemoUser } = useAuth();
+  const { currentUser } = useAuth();
   const location = useLocation();
   const incomingState = (location.state as {
     targetVertical?: VerticalId;
@@ -245,22 +245,6 @@ export const ClientSpace: React.FC = () => {
 
   return (
     <div className="space-y-8">
-      {currentUser && currentUser.role !== 'client' && (
-        <div className="p-4 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div className="text-xs text-slate-600">
-            Vous consultez l’<strong>Espace Client</strong> sous le compte{' '}
-            <strong className="text-slate-900">{currentUser.fullName} ({currentUser.role})</strong>.
-          </div>
-          <button
-            type="button"
-            onClick={() => switchDemoUser('client-amini-001')}
-            className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer"
-          >
-            Passer sur le compte Client (Aminatou)
-          </button>
-        </div>
-      )}
-
       {/* En-tête éditorial */}
       <section className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8">
         <div className="max-w-3xl space-y-2">

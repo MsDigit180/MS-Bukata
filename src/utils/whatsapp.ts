@@ -35,7 +35,7 @@ export function getPartnerToClientWhatsAppUrl(req: ServiceRequest): string {
 export function getPartnerToAdminSettlementWhatsAppUrl(
   partnerBusinessName: string,
   unpaidTotalFcfa: number,
-  adminPhone = '22790000001'
+  adminPhone = '22790000000'
 ): string {
   const msg = [
     `Bonjour MS-Bukata Admin,`,

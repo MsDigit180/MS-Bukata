@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Clock,
   FileCheck2,
+  KeyRound,
   MessageCircle,
   Play,
   ShieldCheck,
@@ -14,7 +15,6 @@ import { useAuth } from '../context/AuthContext';
 import {
   calculateCommissionFcfa,
   completeRequestWithDeclaredAmount,
-  getAllPartnersForAdmin,
   getCommissionSettings,
   getHoursElapsedSinceStart,
   getPartnerById,
@@ -22,6 +22,7 @@ import {
   isRequestOverdue48h,
   updateRequestStatusByPartner,
 } from '../services/dataService';
+import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import {
   PartnerAggregatedStats,
   PartnerProfile,
@@ -43,8 +44,8 @@ const STATUS_LABELS: Record<RequestStatus, string> = {
 };
 
 export const PartnerSpace: React.FC = () => {
-  const { currentUser, switchDemoUser } = useAuth();
-  const allPartners = getAllPartnersForAdmin();
+  const { currentUser } = useAuth();
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
 
   const effectivePartnerUid =
     currentUser?.role === 'partner' ? currentUser.uid : 'partner-it-001';
@@ -184,30 +185,28 @@ export const PartnerSpace: React.FC = () => {
 
   return (
     <div className="space-y-8">
-      {/* Sélecteur de compte partenaire */}
+      {/* Profil partenaire & Sécurité */}
       <div className="p-4 rounded-xl bg-white border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="text-xs text-slate-600">
-          <span>Partenaire actif : </span>
-          <strong className="text-slate-900">{partnerData.businessName}</strong>
-          <span className="mx-1.5" aria-hidden="true">·</span>
-          <span>Statut : {partnerData.status.toUpperCase()}</span>
+        <div className="text-xs text-slate-600 space-y-0.5">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-slate-900 text-sm">{partnerData.businessName}</span>
+            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+              {partnerData.status.toUpperCase()}
+            </span>
+          </div>
+          <div className="text-slate-500">
+            Représentant : <strong className="text-slate-700">{partnerData.fullName}</strong> · Téléphone : {partnerData.phone}
+          </div>
         </div>
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {allPartners.map((p) => (
-            <button
-              key={p.uid}
-              type="button"
-              onClick={() => switchDemoUser(p.uid)}
-              className={`min-h-[36px] px-3 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-                p.uid === partnerData.uid
-                  ? 'bg-slate-900 text-white border-slate-900 font-semibold'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-400'
-              }`}
-            >
-              {p.businessName.split(' ')[0]} ({p.verticalId === 'it_services' ? 'IT' : p.verticalId === 'tutoring' ? 'Tutorat' : 'Élec'})
-            </button>
-          ))}
-        </div>
+
+        <button
+          type="button"
+          onClick={() => setShowPasswordModal(true)}
+          className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors flex items-center gap-1.5 self-start md:self-auto cursor-pointer"
+        >
+          <KeyRound className="w-3.5 h-3.5 text-slate-600" />
+          <span>Modifier mon mot de passe</span>
+        </button>
       </div>
 
       {/* Alerte 48h */}
@@ -574,6 +573,12 @@ export const PartnerSpace: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Modale de changement de mot de passe */}
+      <ChangePasswordModal
+        isOpen={showPasswordModal}
+        onClose={() => setShowPasswordModal(false)}
+      />
     </div>
   );
 };

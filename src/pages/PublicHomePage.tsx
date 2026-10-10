@@ -564,7 +564,7 @@ export const PublicHomePage: React.FC = () => {
 
               <a
                 href={buildWhatsAppUrl(
-                  '22790000001',
+                  '22790000000',
                   'Bonjour MS-Bukata, je souhaite un renseignement sur vos services à Niamey.'
                 )}
                 target="_blank"

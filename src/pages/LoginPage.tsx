@@ -2,8 +2,6 @@ import React, { useState } from 'react';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import {
   ArrowLeft,
-  ChevronDown,
-  ChevronUp,
   Lock,
   Phone,
   ShieldCheck,
@@ -14,7 +12,7 @@ import { useAuth } from '../context/AuthContext';
 import { NIAMEY_ZONES, UserProfile } from '../types/models';
 
 export const LoginPage: React.FC = () => {
-  const { loginWithPhone, registerClient, loginAsDemoUser } = useAuth();
+  const { loginWithPhone, registerClient } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -26,15 +24,14 @@ export const LoginPage: React.FC = () => {
   }) || {};
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [phone, setPhone] = useState('96 11 22 33');
-  const [password, setPassword] = useState('bukata2026');
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [niameyZone, setNiameyZone] = useState<string>(NIAMEY_ZONES[0]);
 
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [showDemoProfiles, setShowDemoProfiles] = useState(false);
 
   const routeByUserRole = (user: UserProfile) => {
     if (user.role === 'client') {
@@ -80,15 +77,6 @@ export const LoginPage: React.FC = () => {
       setErrorMessage('Identifiants incorrects.');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleQuickDemoLogin = (uid: string) => {
-    try {
-      const user = loginAsDemoUser(uid);
-      routeByUserRole(user);
-    } catch {
-      setErrorMessage('Identifiants incorrects.');
     }
   };
 
@@ -267,87 +255,6 @@ export const LoginPage: React.FC = () => {
             {loading ? 'Traitement en cours...' : mode === 'login' ? 'Connexion' : 'Créer mon compte client'}
           </button>
         </form>
-
-        {/* Pilote Demonstration Accounts Collapsible (strictly localized on login screen for testing) */}
-        <div className="pt-4 border-t border-slate-100">
-          <button
-            type="button"
-            onClick={() => setShowDemoProfiles(!showDemoProfiles)}
-            className="w-full flex items-center justify-between text-xs text-slate-500 hover:text-slate-800 font-medium py-1 cursor-pointer"
-          >
-            <span>Accès rapide de test (Comptes Pilote Niamey)</span>
-            {showDemoProfiles ? (
-              <ChevronUp className="w-3.5 h-3.5" />
-            ) : (
-              <ChevronDown className="w-3.5 h-3.5" />
-            )}
-          </button>
-
-          {showDemoProfiles && (
-            <div className="mt-3 p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2 text-xs">
-              <p className="text-[11px] text-slate-500">
-                Cliquez pour vous connecter instantanément sous un profil de test :
-              </p>
-              <div className="grid grid-cols-1 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleQuickDemoLogin('client-amini-001')}
-                  className="px-3 py-2 text-left bg-white border border-slate-200 hover:border-slate-300 rounded-lg text-slate-800 font-medium cursor-pointer flex justify-between items-center"
-                >
-                  <div>
-                    <div className="font-semibold text-slate-900">Client : Aminatou Mahamadou</div>
-                    <div className="text-[10px] text-slate-500 font-mono">96 11 22 33</div>
-                  </div>
-                  <span className="text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded font-semibold">
-                    Client
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleQuickDemoLogin('partner-it-001')}
-                  className="px-3 py-2 text-left bg-white border border-slate-200 hover:border-slate-300 rounded-lg text-slate-800 font-medium cursor-pointer flex justify-between items-center"
-                >
-                  <div>
-                    <div className="font-semibold text-slate-900">Partenaire IT : Ibrahim Souley</div>
-                    <div className="text-[10px] text-slate-500 font-mono">96 88 00 11 (SahelTech)</div>
-                  </div>
-                  <span className="text-[10px] text-blue-700 bg-blue-50 px-2 py-0.5 rounded font-semibold">
-                    Partenaire
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleQuickDemoLogin('partner-elec-001')}
-                  className="px-3 py-2 text-left bg-white border border-slate-200 hover:border-slate-300 rounded-lg text-slate-800 font-medium cursor-pointer flex justify-between items-center"
-                >
-                  <div>
-                    <div className="font-semibold text-slate-900">Partenaire Élec : Salifou Adamou</div>
-                    <div className="text-[10px] text-slate-500 font-mono">96 99 00 99 (Ténéré Élec)</div>
-                  </div>
-                  <span className="text-[10px] text-amber-700 bg-amber-50 px-2 py-0.5 rounded font-semibold">
-                    Partenaire
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleQuickDemoLogin('admin-ms-001')}
-                  className="px-3 py-2 text-left bg-white border border-slate-200 hover:border-slate-300 rounded-lg text-slate-800 font-medium cursor-pointer flex justify-between items-center"
-                >
-                  <div>
-                    <div className="font-semibold text-slate-900">Admin : MS (Administrateur)</div>
-                    <div className="text-[10px] text-slate-500 font-mono">90 00 00 01</div>
-                  </div>
-                  <span className="text-[10px] text-purple-700 bg-purple-50 px-2 py-0.5 rounded font-semibold">
-                    Admin
-                  </span>
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
       </div>
     </div>
   );

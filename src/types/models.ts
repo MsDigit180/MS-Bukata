@@ -43,6 +43,7 @@ export interface UserProfile {
   fullName: string;
   role: UserRole;
   niameyZone?: string;
+  password?: string;
   createdAt: string;
 }
 
