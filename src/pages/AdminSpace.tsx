@@ -8,6 +8,7 @@ import {
   Scale,
   Settings,
   ShieldAlert,
+  Trash2,
   UserCheck,
   UserPlus,
   UserX,
@@ -27,6 +28,8 @@ import { useAuth } from '../context/AuthContext';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import {
   createPartnerByAdmin,
+  createServiceVertical,
+  deleteServiceVertical,
   getAllPartnersForAdmin,
   getAllUsers,
   getCommissionSettings,
@@ -118,7 +121,47 @@ export const AdminSpace: React.FC = () => {
   const [tutRateInput, setTutRateInput] = useState('10');
   const [elecDefaultInput, setElecDefaultInput] = useState('11');
 
+  const [showCreateFiliereModal, setShowCreateFiliereModal] = useState(false);
+  const [newFiliereTitle, setNewFiliereTitle] = useState('');
+  const [newFiliereDesc, setNewFiliereDesc] = useState('');
+  const [newFiliereBilling, setNewFiliereBilling] = useState('Prestation ponctuelle');
+
   const services = getServices();
+
+  const handleCreateFiliere = (e: React.FormEvent) => {
+    e.preventDefault();
+    setBanner(null);
+    try {
+      createServiceVertical(effectiveAdmin, {
+        title: newFiliereTitle,
+        description: newFiliereDesc,
+        billingModelLabel: newFiliereBilling,
+        commissionRuleLabel: '10% du montant déclaré',
+        settlementCycle: 'hebdomadaire',
+        settlementCycleLabel: 'Règlement hebdomadaire',
+        targetPartnerCapacity: '5 à 10 partenaires',
+      });
+      setShowCreateFiliereModal(false);
+      setNewFiliereTitle('');
+      setNewFiliereDesc('');
+      setBanner({ type: 'success', text: `Filière "${newFiliereTitle}" créée avec succès.` });
+      loadAdminData();
+    } catch (err) {
+      setBanner({ type: 'error', text: err instanceof Error ? err.message : 'Erreur' });
+    }
+  };
+
+  const handleDeleteFiliere = (filiereId: string, title: string) => {
+    if (!window.confirm(`Êtes-vous sûr de vouloir supprimer la filière "${title}" ?`)) return;
+    setBanner(null);
+    try {
+      deleteServiceVertical(effectiveAdmin, filiereId);
+      setBanner({ type: 'success', text: `Filière "${title}" supprimée.` });
+      loadAdminData();
+    } catch (err) {
+      setBanner({ type: 'error', text: err instanceof Error ? err.message : 'Erreur' });
+    }
+  };
 
   const loadAdminData = () => {
     setPartners(getAllPartnersForAdmin());
@@ -845,22 +888,46 @@ export const AdminSpace: React.FC = () => {
       {/* Onglet Services & Demandes */}
       {activeTab === 'services' && (
         <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              Catalogue et Demandes de Prestations ({requests.length})
-            </h2>
-            <p className="text-xs text-slate-500 mt-1">
-              Liste de toutes les demandes de prestations soumises sur la plateforme et suivi des statuts en temps réel.
-            </p>
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">
+                Catalogue et Demandes de Prestations ({requests.length})
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Liste de toutes les demandes de prestations soumises sur la plateforme et gestion des filières métiers.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCreateFiliereModal(true)}
+              className="min-h-[38px] px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Ajouter une filière</span>
+            </button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {services.map((srv) => {
               const srvReqs = requests.filter((r) => r.verticalId === srv.id);
               return (
-                <div key={srv.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                  <h3 className="font-bold text-slate-900 text-sm">{srv.title}</h3>
-                  <p className="text-xs text-slate-600 line-clamp-2">{srv.description}</p>
+                <div key={srv.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 flex flex-col justify-between">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-bold text-slate-900 text-sm">{srv.title}</h3>
+                      {services.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteFiliere(srv.id, srv.title)}
+                          className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                          title="Supprimer cette filière"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-600 line-clamp-2">{srv.description}</p>
+                  </div>
                   <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-200">
                     <span className="font-semibold text-emerald-700">{srv.billingModelLabel}</span>
                     <span className="font-mono bg-white px-2 py-0.5 rounded border border-slate-200 font-bold">{srvReqs.length} demande(s)</span>
@@ -931,6 +998,7 @@ export const AdminSpace: React.FC = () => {
                   <input
                     type="text"
                     required
+                    placeholder="Ex: Élec Service Niamey"
                     value={newBusinessName}
                     onChange={(e) => setNewBusinessName(e.target.value)}
                     className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
@@ -943,6 +1011,7 @@ export const AdminSpace: React.FC = () => {
                   <input
                     type="text"
                     required
+                    placeholder="Ex: Ibrahim Moussa"
                     value={newPartnerName}
                     onChange={(e) => setNewPartnerName(e.target.value)}
                     className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
@@ -958,6 +1027,7 @@ export const AdminSpace: React.FC = () => {
                   <input
                     type="tel"
                     required
+                    placeholder="97 88 99 00"
                     value={newPhone}
                     onChange={(e) => setNewPhone(e.target.value)}
                     className="w-full min-h-[40px] px-3 py-1.5 font-mono border border-slate-300 rounded-lg"
@@ -970,6 +1040,7 @@ export const AdminSpace: React.FC = () => {
                   <input
                     type="text"
                     required
+                    placeholder="Partenaire2026!"
                     value={newTempPassword}
                     onChange={(e) => setNewTempPassword(e.target.value)}
                     className="w-full min-h-[40px] px-3 py-1.5 font-mono border border-slate-300 rounded-lg"
@@ -987,9 +1058,11 @@ export const AdminSpace: React.FC = () => {
                     onChange={(e) => setNewVertical(e.target.value as VerticalId)}
                     className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
                   >
-                    <option value="it_services">Services informatiques (12%)</option>
-                    <option value="tutoring">Encadrement scolaire (10%)</option>
-                    <option value="electrical">Dépannage électrique (10-12%)</option>
+                    {services.map((srv) => (
+                      <option key={srv.id} value={srv.id}>
+                        {srv.title}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -1014,6 +1087,7 @@ export const AdminSpace: React.FC = () => {
                 <input
                   type="text"
                   required
+                  placeholder="Ex: 15 000 – 35 000 FCFA / intervention"
                   value={newPriceLabel}
                   onChange={(e) => setNewPriceLabel(e.target.value)}
                   className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
@@ -1027,6 +1101,7 @@ export const AdminSpace: React.FC = () => {
                 <textarea
                   rows={2}
                   required
+                  placeholder="Ex: 10 ans d'expérience en maintenance et dépannage à Niamey..."
                   value={newBio}
                   onChange={(e) => setNewBio(e.target.value)}
                   className="w-full p-2.5 border border-slate-300 rounded-lg"
@@ -1214,6 +1289,74 @@ export const AdminSpace: React.FC = () => {
                 Fermer
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modale de création de filière */}
+      {showCreateFiliereModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 border border-slate-200 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900">
+              Ajouter une nouvelle filière / service
+            </h3>
+            <form onSubmit={handleCreateFiliere} className="mt-4 space-y-3.5 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Nom de la filière *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex: Plomberie & Sanitaire"
+                  value={newFiliereTitle}
+                  onChange={(e) => setNewFiliereTitle(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Modèle de facturation *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex: Prestation ponctuelle sur devis"
+                  value={newFiliereBilling}
+                  onChange={(e) => setNewFiliereBilling(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Description détaillée *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  placeholder="Ex: Réparation de fuites, installation de chauffe-eau, débouchage..."
+                  value={newFiliereDesc}
+                  onChange={(e) => setNewFiliereDesc(e.target.value)}
+                  className="w-full p-2.5 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateFiliereModal(false)}
+                  className="min-h-[40px] px-4 py-2 text-slate-600 cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[40px] px-4 py-2 bg-slate-900 text-white font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Créer la filière</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

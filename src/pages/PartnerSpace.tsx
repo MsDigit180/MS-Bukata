@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Bell,
   CheckCircle2,
   Clock,
   FileCheck2,
@@ -232,6 +233,32 @@ export const PartnerSpace: React.FC = () => {
             className="min-h-[40px] px-3.5 py-2 bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
           >
             Clôturer #{overdueRequests[0].id}
+          </button>
+        </div>
+      )}
+
+      {/* Alerte Nouvelle Demande en attente (Temps réel) */}
+      {requests.filter((r) => r.status === 'en_attente').length > 0 && (
+        <div className="p-5 rounded-2xl bg-emerald-50 border-2 border-emerald-500 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-pulse">
+          <div className="flex items-start gap-3 text-xs text-emerald-950">
+            <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+              <Bell className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="font-bold text-sm text-emerald-950">
+                🚨 Nouvelle demande de service reçue ! ({requests.filter((r) => r.status === 'en_attente').length} en attente)
+              </p>
+              <p className="mt-1 text-emerald-900">
+                La demande #{requests.filter((r) => r.status === 'en_attente')[0].id} de <strong>{requests.filter((r) => r.status === 'en_attente')[0].clientName}</strong> ({requests.filter((r) => r.status === 'en_attente')[0].niameyZone}) vient d'arriver. Répondez-lui rapidement.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleStatusTransition(requests.filter((r) => r.status === 'en_attente')[0], 'acceptee')}
+            className="min-h-[40px] px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg shadow-xs whitespace-nowrap cursor-pointer"
+          >
+            Accepter #{requests.filter((r) => r.status === 'en_attente')[0].id}
           </button>
         </div>
       )}

@@ -254,6 +254,60 @@ export function getServices(): ServiceVertical[] {
   return loadDatabase().services;
 }
 
+export function createServiceVertical(
+  actor: UserProfile,
+  service: {
+    id?: string;
+    title: string;
+    shortTitle?: string;
+    billingModelLabel?: string;
+    commissionRuleLabel?: string;
+    settlementCycle?: 'hebdomadaire' | 'mensuel' | 'apres_intervention';
+    settlementCycleLabel?: string;
+    targetPartnerCapacity?: string;
+    description: string;
+    examples?: string[];
+  }
+): ServiceVertical {
+  if (actor.role !== 'admin') {
+    throw new Error('Accès refusé : seul un admin peut créer une filière.');
+  }
+  const dbLocal = loadDatabase();
+  const rawId = service.id || service.title.toLowerCase().replace(/[^a-z0-9]/g, '_');
+  const id = rawId as VerticalId;
+  if (dbLocal.services.some((s) => s.id === id)) {
+    throw new Error('Une filière avec cet identifiant existe déjà.');
+  }
+  const newVert: ServiceVertical = {
+    id,
+    title: service.title,
+    shortTitle: service.shortTitle || service.title,
+    billingModelLabel: service.billingModelLabel || 'Prestation ponctuelle',
+    commissionRuleLabel: service.commissionRuleLabel || '10% du montant',
+    settlementCycle: service.settlementCycle || 'hebdomadaire',
+    settlementCycleLabel: service.settlementCycleLabel || 'Règlement hebdomadaire',
+    targetPartnerCapacity: service.targetPartnerCapacity || '5 à 10 partenaires',
+    description: service.description,
+    examples: service.examples || ['Intervention à domicile', 'Diagnostic et réparation'],
+  };
+  dbLocal.services.push(newVert);
+  saveDatabase(dbLocal);
+  return newVert;
+}
+
+export function deleteServiceVertical(actor: UserProfile, serviceId: string): void {
+  if (actor.role !== 'admin') {
+    throw new Error('Accès refusé : seul un admin peut supprimer une filière.');
+  }
+  const dbLocal = loadDatabase();
+  if (dbLocal.services.length <= 1) {
+    throw new Error('Impossible de supprimer la dernière filière active.');
+  }
+  dbLocal.services = dbLocal.services.filter((s) => s.id !== serviceId);
+  saveDatabase(dbLocal);
+}
+
+
 export function getCommissionSettings(): CommissionSettings {
   return loadDatabase().commissionSettings;
 }
