@@ -35,6 +35,7 @@ interface AuthContextValue {
     fullName: string;
     recoveryEmail?: string;
     niameyZone: string;
+    gpsLocation?: { lat: number; lng: number };
   }) => Promise<UserProfile>;
   logout: () => void;
   switchDemoUser: (uid: string) => void;
@@ -182,6 +183,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     fullName: string;
     recoveryEmail?: string;
     niameyZone: string;
+    gpsLocation?: { lat: number; lng: number };
   }): Promise<UserProfile> => {
     if (params.password.length < 4) {
       throw new Error('Le mot de passe doit comporter au moins 4 caractères.');
@@ -191,6 +193,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       fullName: params.fullName,
       recoveryEmail: params.recoveryEmail,
       niameyZone: params.niameyZone,
+      gpsLocation: params.gpsLocation,
       password: params.password,
     });
     setUsers(getAllUsers());

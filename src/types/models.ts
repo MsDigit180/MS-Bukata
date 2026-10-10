@@ -43,6 +43,7 @@ export interface UserProfile {
   fullName: string;
   role: UserRole;
   niameyZone?: string;
+  gpsLocation?: { lat: number; lng: number };
   password?: string;
   createdAt: string;
 }

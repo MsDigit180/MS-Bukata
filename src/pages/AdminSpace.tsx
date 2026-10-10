@@ -28,8 +28,10 @@ import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import {
   createPartnerByAdmin,
   getAllPartnersForAdmin,
+  getAllUsers,
   getCommissionSettings,
   getDisputesForUser,
+  getReviewsForClient,
   getHoursElapsedSinceStart,
   getRequestsForUser,
   getServices,
@@ -49,12 +51,14 @@ import {
   PartnerAggregatedStats,
   PartnerProfile,
   PartnerStatus,
+  Review,
   ServiceRequest,
+  UserProfile,
   VerticalId,
 } from '../types/models';
 import { getAdminToPartnerReminderWhatsAppUrl } from '../utils/whatsapp';
 
-type AdminTab = 'dashboard' | 'partners' | 'commissions' | 'disputes';
+type AdminTab = 'dashboard' | 'partners' | 'clients' | 'services' | 'commissions' | 'disputes';
 
 export const AdminSpace: React.FC = () => {
   const { currentUser } = useAuth();
@@ -77,6 +81,8 @@ export const AdminSpace: React.FC = () => {
     Array<PartnerProfile & { stats: PartnerAggregatedStats }>
   >([]);
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [inspectingClient, setInspectingClient] = useState<UserProfile | null>(null);
   const [disputes, setDisputes] = useState<Dispute[]>([]);
   const [commSettings, setCommSettings] = useState<CommissionSettings>(() =>
     getCommissionSettings()
@@ -117,6 +123,7 @@ export const AdminSpace: React.FC = () => {
   const loadAdminData = () => {
     setPartners(getAllPartnersForAdmin());
     setRequests(getRequestsForUser(effectiveAdmin, { pageSize: 100 }));
+    setUsers(getAllUsers());
     setDisputes(getDisputesForUser(effectiveAdmin));
     const currentGrid = getCommissionSettings();
     setCommSettings(currentGrid);
@@ -383,6 +390,8 @@ export const AdminSpace: React.FC = () => {
               [
                 ['dashboard', 'Vue d’ensemble'],
                 ['partners', `Partenaires (${partners.length})`],
+                ['clients', `Clients (${users.filter((u) => u.role === 'client').length})`],
+                ['services', `Services (${requests.length})`],
                 ['commissions', 'Commissions'],
                 ['disputes', `Litiges (${disputes.filter((d) => d.status === 'ouvert').length})`],
               ] as const
@@ -763,6 +772,148 @@ export const AdminSpace: React.FC = () => {
         </section>
       )}
 
+      {/* Onglet Clients Connectés */}
+      {activeTab === 'clients' && (
+        <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">
+                Clients inscrits et connectés ({users.filter((u) => u.role === 'client').length})
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Liste de tous les clients ayant créé un compte ou s'étant connectés sur la plateforme.
+              </p>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-200">
+            {users.filter((u) => u.role === 'client').length === 0 ? (
+              <p className="py-6 text-xs text-slate-500 text-center">Aucun client enregistré pour le moment.</p>
+            ) : (
+              users
+                .filter((u) => u.role === 'client')
+                .map((client) => {
+                  const clientReqs = requests.filter((r) => r.clientId === client.uid);
+                  return (
+                    <div
+                      key={client.uid}
+                      className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => setInspectingClient(client)}
+                            className="font-bold text-slate-900 text-sm hover:underline text-left cursor-pointer"
+                          >
+                            {client.fullName}
+                          </button>
+                          <span className="text-slate-400">·</span>
+                          <span className="font-mono tabular-nums text-slate-600">+{client.phone}</span>
+                          {client.niameyZone && (
+                            <>
+                              <span className="text-slate-400">·</span>
+                              <span className="bg-slate-100 px-2 py-0.5 rounded-md text-slate-700">{client.niameyZone}</span>
+                            </>
+                          )}
+                        </div>
+                        <p className="text-slate-500">
+                          Email : {client.syntheticEmail} {client.recoveryEmail ? `(${client.recoveryEmail})` : ''} · Inscription : {client.createdAt ? new Date(client.createdAt).toLocaleDateString('fr-FR') : 'Session active'}
+                        </p>
+                      </div>
+                      <div className="shrink-0 flex items-center gap-3">
+                        <div className="bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg text-right">
+                          <p className="font-bold text-slate-900">{clientReqs.length} demande(s)</p>
+                          <p className="text-[10px] text-slate-500">effectuée(s)</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setInspectingClient(client)}
+                          className="min-h-[38px] px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg cursor-pointer"
+                        >
+                          Voir profil & avis
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Onglet Services & Demandes */}
+      {activeTab === 'services' && (
+        <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
+              Catalogue et Demandes de Prestations ({requests.length})
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              Liste de toutes les demandes de prestations soumises sur la plateforme et suivi des statuts en temps réel.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {services.map((srv) => {
+              const srvReqs = requests.filter((r) => r.verticalId === srv.id);
+              return (
+                <div key={srv.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <h3 className="font-bold text-slate-900 text-sm">{srv.title}</h3>
+                  <p className="text-xs text-slate-600 line-clamp-2">{srv.description}</p>
+                  <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-200">
+                    <span className="font-semibold text-emerald-700">{srv.billingModelLabel}</span>
+                    <span className="font-mono bg-white px-2 py-0.5 rounded border border-slate-200 font-bold">{srvReqs.length} demande(s)</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="pt-4 border-t border-slate-200 space-y-3">
+            <h3 className="text-sm font-bold text-slate-900">Toutes les demandes de prestations enregistrées</h3>
+            <div className="divide-y divide-slate-200">
+              {requests.length === 0 ? (
+                <p className="py-6 text-xs text-slate-500 text-center">Aucune demande de prestation enregistrée.</p>
+              ) : (
+                requests.map((req) => (
+                  <div key={req.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div className="space-y-1 max-w-2xl">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-slate-900">#{req.id} · {req.verticalId}</span>
+                        <span className="text-slate-400">·</span>
+                        <span className={`px-2 py-0.5 rounded-full font-semibold ${
+                          req.status === 'terminee' ? 'bg-emerald-100 text-emerald-800' :
+                          req.status === 'en_cours' ? 'bg-blue-100 text-blue-800' :
+                          req.status === 'acceptee' ? 'bg-indigo-100 text-indigo-800' :
+                          req.status === 'annulee' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'
+                        }`}>
+                          {req.status.toUpperCase()}
+                        </span>
+                        <span className="text-slate-400">·</span>
+                        <span className="bg-slate-100 px-2 py-0.5 rounded text-slate-700">{req.niameyZone}</span>
+                      </div>
+                      <p className="text-slate-700">
+                        <strong>Client :</strong> {req.clientName} (+{req.clientPhone}) → <strong>Partenaire :</strong> {req.partnerBusinessName}
+                      </p>
+                      <p className="text-slate-500 italic">"{req.description}"</p>
+                    </div>
+                    <div className="shrink-0 text-right space-y-1">
+                      <p className="font-mono font-bold text-slate-900">
+                        {req.declaredAmount ? `${req.declaredAmount.toLocaleString('fr-FR')} FCFA` : 'Non chiffré'}
+                      </p>
+                      <p className="text-[10px] text-slate-400">
+                        {new Date(req.createdAt).toLocaleDateString('fr-FR')} {new Date(req.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                      </p>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Modal Création Partenaire */}
       {showCreatePartnerModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
@@ -952,6 +1103,117 @@ export const AdminSpace: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Inspection Client & Avis */}
+      {inspectingClient && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-white p-6 border border-slate-200 shadow-xl max-h-[90vh] overflow-y-auto space-y-6">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-200">
+              <div>
+                <p className="text-xs font-semibold text-emerald-700">Dossier Client Complet</p>
+                <h3 className="text-lg font-bold text-slate-900 mt-0.5">{inspectingClient.fullName}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectingClient(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Informations personnelles */}
+            <div className="space-y-3">
+              <h4 className="text-sm font-bold text-slate-900">Informations du compte</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-slate-50 p-4 rounded-xl border border-slate-200">
+                <div>
+                  <p className="text-slate-500">UID / Identifiant</p>
+                  <p className="font-mono font-bold text-slate-900 mt-0.5">{inspectingClient.uid}</p>
+                </div>
+                <div>
+                  <p className="text-slate-500">Téléphone portable</p>
+                  <p className="font-mono font-bold text-slate-900 mt-0.5">+{inspectingClient.phone}</p>
+                </div>
+                <div>
+                  <p className="text-slate-500">Email synthétique</p>
+                  <p className="font-mono text-slate-900 mt-0.5">{inspectingClient.syntheticEmail}</p>
+                </div>
+                <div>
+                  <p className="text-slate-500">Email de récupération</p>
+                  <p className="font-mono text-slate-900 mt-0.5">{inspectingClient.recoveryEmail || 'Non renseigné'}</p>
+                </div>
+                <div>
+                  <p className="text-slate-500">Zone Niamey</p>
+                  <p className="font-bold text-slate-900 mt-0.5">{inspectingClient.niameyZone || 'Non spécifiée'}</p>
+                </div>
+                <div>
+                  <p className="text-slate-500">Date d'inscription</p>
+                  <p className="font-medium text-slate-900 mt-0.5">{inspectingClient.createdAt ? new Date(inspectingClient.createdAt).toLocaleString('fr-FR') : 'Session active'}</p>
+                </div>
+                {inspectingClient.gpsLocation && (
+                  <div className="sm:col-span-2">
+                    <p className="text-slate-500">Position GPS capturée</p>
+                    <p className="font-mono font-semibold text-emerald-700 mt-0.5">
+                      Lat: {inspectingClient.gpsLocation.lat.toFixed(5)}, Lng: {inspectingClient.gpsLocation.lng.toFixed(5)}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Demandes de prestations du client */}
+            <div className="space-y-3">
+              <h4 className="text-sm font-bold text-slate-900">Demandes de prestations ({requests.filter(r => r.clientId === inspectingClient.uid).length})</h4>
+              <div className="space-y-2 max-h-48 overflow-y-auto divide-y divide-slate-100">
+                {requests.filter(r => r.clientId === inspectingClient.uid).length === 0 ? (
+                  <p className="text-xs text-slate-500 italic py-2">Aucune demande enregistrée pour ce client.</p>
+                ) : (
+                  requests.filter(r => r.clientId === inspectingClient.uid).map(req => (
+                    <div key={req.id} className="pt-2 text-xs flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-slate-900">#{req.id} · {req.verticalId} ({req.status})</p>
+                        <p className="text-slate-500">Partenaire : {req.partnerBusinessName} · {req.niameyZone}</p>
+                      </div>
+                      <span className="font-mono font-bold text-slate-900">{req.declaredAmount ? `${req.declaredAmount.toLocaleString('fr-FR')} FCFA` : 'En attente'}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Avis / Ratings laissés par le client */}
+            <div className="space-y-3">
+              <h4 className="text-sm font-bold text-slate-900">Avis et notes laissés par le client</h4>
+              <div className="space-y-2 max-h-48 overflow-y-auto divide-y divide-slate-100">
+                {getReviewsForClient(inspectingClient.uid).length === 0 ? (
+                  <p className="text-xs text-slate-500 italic py-2">Ce client n'a pas encore laissé d'avis sur la plateforme.</p>
+                ) : (
+                  getReviewsForClient(inspectingClient.uid).map(rev => (
+                    <div key={rev.id} className="pt-3 text-xs space-y-1 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-amber-700">{'★'.repeat(rev.rating)}{'☆'.repeat(5 - rev.rating)} ({rev.rating}/5)</span>
+                        <span className="text-[10px] text-slate-400">{new Date(rev.createdAt).toLocaleDateString('fr-FR')}</span>
+                      </div>
+                      <p className="text-slate-700 italic">"{rev.comment}"</p>
+                      <p className="text-[11px] text-slate-500">Service : {rev.verticalId} · ID Demande : #{rev.requestId}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-3 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setInspectingClient(null)}
+                className="min-h-[40px] px-5 py-2 bg-slate-900 text-white font-semibold rounded-xl text-xs cursor-pointer"
+              >
+                Fermer
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -356,6 +356,13 @@ export function getReviewsForPartner(partnerId: string, pageSize = 10): Review[]
     .slice(0, pageSize);
 }
 
+export function getReviewsForClient(clientId: string): Review[] {
+  const dbLocal = loadDatabase();
+  return dbLocal.reviews
+    .filter((r) => r.clientId === clientId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
 export function getRequestsForUser(
   user: UserProfile,
   options?: { statusFilter?: RequestStatus | 'all'; pageSize?: number }
@@ -437,8 +444,10 @@ export async function createServiceRequest(params: {
   }
 
   dbLocal.requests.unshift(newReq);
+  
+  // Notification pour le partenaire assigné
   dbLocal.notifications.unshift({
-    id: `notif-${Date.now()}`,
+    id: `notif-${Date.now()}-partner`,
     recipientId: partner.uid,
     senderId: client.uid,
     requestId: newReq.id,
@@ -448,6 +457,21 @@ export async function createServiceRequest(params: {
     whatsappPreFilledText: `Bonjour ${client.fullName}, ici ${partner.businessName} via MS-Bukata concernant votre demande #${newReq.id}.`,
     read: false,
     createdAt: now,
+  });
+
+  // Notification pour l'administrateur / les admins
+  const admins = dbLocal.users.filter((u) => u.role === 'admin');
+  admins.forEach((admin, idx) => {
+    dbLocal.notifications.unshift({
+      id: `notif-${Date.now()}-admin-${idx}`,
+      recipientId: admin.uid,
+      senderId: client.uid,
+      requestId: newReq.id,
+      title: `Nouvelle demande sur la plateforme (${niameyZone})`,
+      message: `Client : ${client.fullName} -> Partenaire : ${partner.businessName} (${urgency}).`,
+      read: false,
+      createdAt: now,
+    });
   });
 
   saveDatabase(dbLocal);
@@ -955,6 +979,7 @@ export function registerNewClientProfile(params: {
   fullName: string;
   recoveryEmail?: string;
   niameyZone: string;
+  gpsLocation?: { lat: number; lng: number };
   password?: string;
 }): UserProfile {
   const normPhone = normalizeNigerPhone(params.phone);
@@ -967,6 +992,7 @@ export function registerNewClientProfile(params: {
     fullName: params.fullName.trim(),
     role: 'client',
     niameyZone: params.niameyZone,
+    gpsLocation: params.gpsLocation,
     password: params.password?.trim() || 'bukata2026',
     createdAt: new Date().toISOString(),
   };

@@ -3,6 +3,7 @@ import { useLocation, useNavigate, Link } from 'react-router-dom';
 import {
   ArrowLeft,
   Lock,
+  MapPin,
   Phone,
   ShieldCheck,
   User,
@@ -28,7 +29,10 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [recoveryEmail, setRecoveryEmail] = useState('');
-  const [niameyZone, setNiameyZone] = useState<string>(NIAMEY_ZONES[0]);
+  const [niameyZone, setNiameyZone] = useState<string>('Plateau (Commune I)');
+  const [gpsLocation, setGpsLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [gpsError, setGpsError] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -53,6 +57,29 @@ export const LoginPage: React.FC = () => {
     }
   };
 
+  const handleGetLocation = () => {
+    if (!navigator.geolocation) {
+      setGpsError("La géolocalisation n'est pas supportée par votre navigateur.");
+      return;
+    }
+    setGpsLoading(true);
+    setGpsError(null);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setGpsLocation({
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+        });
+        setGpsLoading(false);
+      },
+      () => {
+        setGpsLoading(false);
+        setGpsError("Impossible de récupérer la position GPS. Vérifiez vos permissions.");
+      },
+      { timeout: 10000, enableHighAccuracy: true }
+    );
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
@@ -69,6 +96,7 @@ export const LoginPage: React.FC = () => {
           fullName,
           recoveryEmail,
           niameyZone,
+          gpsLocation: gpsLocation || undefined,
         });
         routeByUserRole(user);
       }
@@ -180,19 +208,48 @@ export const LoginPage: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Votre quartier à Niamey
+                  Votre quartier à Niamey (saisie libre)
                 </label>
-                <select
-                  value={niameyZone}
-                  onChange={(e) => setNiameyZone(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-slate-900"
-                >
-                  {NIAMEY_ZONES.map((zone) => (
-                    <option key={zone} value={zone}>
-                      {zone}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <MapPin className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                  <input
+                    type="text"
+                    required
+                    value={niameyZone}
+                    onChange={(e) => setNiameyZone(e.target.value)}
+                    placeholder="Ex: Plateau, Yantala, Kouara Kano..."
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Position GPS (Optionnel)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleGetLocation}
+                    disabled={gpsLoading}
+                    className="text-[11px] font-medium text-emerald-700 hover:text-emerald-800 underline cursor-pointer disabled:opacity-50"
+                  >
+                    {gpsLoading ? 'Localisation...' : '📍 Détecter ma position GPS'}
+                  </button>
+                </div>
+                {gpsLocation ? (
+                  <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-900 flex items-center justify-between">
+                    <span>Lat: {gpsLocation.lat.toFixed(5)}, Lng: {gpsLocation.lng.toFixed(5)}</span>
+                    <span className="font-semibold text-emerald-700">✓ GPS capturé</span>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-500">
+                    Cliquez sur détecter pour enregistrer vos coordonnées GPS précises.
+                  </p>
+                )}
+                {gpsError && (
+                  <p className="text-[11px] text-rose-600 mt-1">{gpsError}</p>
+                )}
               </div>
 
               <div>
