@@ -1,0 +1,6 @@
+{
+  "name": "MS-Bukata — Plateforme de Services Vérifiés à Niamey",
+  "description": "Plateforme PWA de mise en relation entre clients et partenaires professionnels établis à Niamey (Services informatiques, Encadrement scolaire, Dépannage électrique) avec gestion des commissions sur plan Firebase Spark.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

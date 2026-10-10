@@ -1,0 +1,166 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile with role-based access control (client, partner, admin).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "syntheticEmail": { "type": "string", "maxLength": 100 },
+        "recoveryEmail": { "type": "string", "maxLength": 100 },
+        "fullName": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["client", "partner", "admin"] },
+        "niameyZone": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "phone", "fullName", "role"]
+    },
+    "Partner": {
+      "title": "Partner",
+      "description": "Verified partner business profile in Niamey.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 100 },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "verticalId": { "type": "string", "enum": ["it_services", "tutoring", "electrical"] },
+        "status": { "type": "string", "enum": ["en_validation", "actif", "suspendu"] },
+        "isExclusive": { "type": "boolean" },
+        "indicativePriceLabel": { "type": "string", "maxLength": 120 },
+        "basePriceFcfa": { "type": "number" },
+        "zones": { "type": "array" },
+        "bio": { "type": "string", "maxLength": 600 },
+        "availabilityNote": { "type": "string", "maxLength": 200 },
+        "customCommissionRate": { "type": "number" },
+        "warningCount": { "type": "number" },
+        "antiBypassAcceptedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "businessName", "phone", "verticalId", "status"]
+    },
+    "ServiceRequest": {
+      "title": "ServiceRequest",
+      "description": "Service request between client and partner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 100 },
+        "clientPhone": { "type": "string", "maxLength": 20 },
+        "partnerId": { "type": "string", "maxLength": 128 },
+        "partnerName": { "type": "string", "maxLength": 100 },
+        "partnerBusinessName": { "type": "string", "maxLength": 120 },
+        "partnerPhone": { "type": "string", "maxLength": 20 },
+        "verticalId": { "type": "string", "enum": ["it_services", "tutoring", "electrical"] },
+        "description": { "type": "string", "maxLength": 1200 },
+        "urgency": { "type": "string", "enum": ["normale", "urgente", "critique"] },
+        "niameyZone": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["en_attente", "acceptee", "refusee", "en_cours", "terminee", "annulee"] },
+        "declaredAmount": { "type": "number" },
+        "commissionRate": { "type": "number" },
+        "commissionAmount": { "type": "number" },
+        "commissionPaid": { "type": "boolean" },
+        "commissionPaidAt": { "type": "string", "format": "date-time" },
+        "hasReview": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "partnerId", "verticalId", "description", "status"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Client review for completed request (1 per request).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "requestId": { "type": "string", "maxLength": 64 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 100 },
+        "partnerId": { "type": "string", "maxLength": 128 },
+        "verticalId": { "type": "string", "enum": ["it_services", "tutoring", "electrical"] },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestId", "clientId", "partnerId", "rating", "comment"]
+    },
+    "Dispute": {
+      "title": "Dispute",
+      "description": "Dispute raised by client or partner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "requestId": { "type": "string", "maxLength": 64 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 100 },
+        "partnerId": { "type": "string", "maxLength": 128 },
+        "partnerName": { "type": "string", "maxLength": 100 },
+        "openedByUid": { "type": "string", "maxLength": 128 },
+        "openedByRole": { "type": "string", "enum": ["client", "partner"] },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["ouvert", "en_examen", "resolu_client", "resolu_partenaire"] },
+        "adminResolutionNote": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestId", "openedByUid", "reason", "status"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "In-app notifications for users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "requestId": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 120 },
+        "message": { "type": "string", "maxLength": 500 },
+        "whatsappPhone": { "type": "string", "maxLength": 20 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "title", "message", "read"]
+    },
+    "CommissionSetting": {
+      "title": "CommissionSetting",
+      "description": "Global commission rates by vertical in Niamey.",
+      "type": "object",
+      "properties": {
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      }
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profiles with roles (client, partner, admin)."
+    },
+    "/partners/{partnerId}": {
+      "schema": { "$ref": "#/entities/Partner" },
+      "description": "Verified partners in Niamey."
+    },
+    "/requests/{requestId}": {
+      "schema": { "$ref": "#/entities/ServiceRequest" },
+      "description": "Service requests with status lifecycle and commission snapshots."
+    },
+    "/reviews/{requestId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Customer reviews (1 review per request)."
+    },
+    "/disputes/{disputeId}": {
+      "schema": { "$ref": "#/entities/Dispute" },
+      "description": "Dispute mediation cases."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "User notifications."
+    },
+    "/settings/{docId}": {
+      "schema": { "$ref": "#/entities/CommissionSetting" },
+      "description": "Platform settings including commission grid."
+    }
+  }
+}

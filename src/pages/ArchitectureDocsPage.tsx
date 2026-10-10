@@ -1,0 +1,162 @@
+import React, { useState } from 'react';
+import {
+  CheckCircle2,
+  Copy,
+  FileCode2,
+  PlayCircle,
+  ShieldAlert,
+  ShieldCheck,
+  Terminal,
+  XCircle,
+} from 'lucide-react';
+import {
+  getCommissionSettings,
+  getPartnerById,
+  getRequestsForUser,
+  validateClosureSecurityRules,
+} from '../services/dataService';
+
+export const ArchitectureDocsPage: React.FC = () => {
+  const [copied, setCopied] = useState(false);
+  const [simulationResults, setSimulationResults] = useState<Array<{
+    id: string;
+    title: string;
+    blocked: boolean;
+    detail: string;
+  }>>([]);
+
+  const runAllSecuritySimulations = () => {
+    const settings = getCommissionSettings();
+    const partnerIt = getPartnerById('partner-it-001') || undefined;
+    const allReqs = getRequestsForUser({
+      uid: 'admin-ms-001',
+      phone: '22790000001',
+      syntheticEmail: '22790000001@bukata.app',
+      fullName: 'MS',
+      role: 'admin',
+      createdAt: '',
+    });
+    const sampleReq = allReqs.find((r) => r.status === 'en_cours') || allReqs[0];
+
+    const test1 = validateClosureSecurityRules({
+      actorUid: sampleReq.partnerId,
+      actorRole: 'partner',
+      request: { ...sampleReq, status: 'en_cours', verticalId: 'it_services' },
+      partner: partnerIt,
+      declaredAmount: 25000,
+      commissionRate: 2,
+      commissionAmount: 500,
+      settings,
+    });
+
+    const test2 = validateClosureSecurityRules({
+      actorUid: sampleReq.partnerId,
+      actorRole: 'partner',
+      request: { ...sampleReq, status: 'en_cours', verticalId: 'it_services' },
+      partner: partnerIt,
+      declaredAmount: 25000,
+      commissionRate: 12,
+      commissionAmount: 500,
+      settings,
+    });
+
+    const test3 = validateClosureSecurityRules({
+      actorUid: 'partner-it-002',
+      actorRole: 'partner',
+      request: { ...sampleReq, partnerId: 'partner-it-001', status: 'en_cours' },
+      partner: partnerIt,
+      declaredAmount: 25000,
+      commissionRate: 12,
+      commissionAmount: 3000,
+      settings,
+    });
+
+    setSimulationResults([
+      {
+        id: '1',
+        title: 'Taux falsifié (2% au lieu de 12%)',
+        blocked: !test1.allowed,
+        detail: test1.reason || 'Autorisé',
+      },
+      {
+        id: '2',
+        title: 'Arithmétique falsifiée (500 FCFA au lieu de 3 000 FCFA)',
+        blocked: !test2.allowed,
+        detail: test2.reason || 'Autorisé',
+      },
+      {
+        id: '3',
+        title: 'Usurpation partenaire (Partner B clôture fiche Partner A)',
+        blocked: !test3.allowed,
+        detail: test3.reason || 'Autorisé',
+      },
+    ]);
+  };
+
+  return (
+    <div className="space-y-6">
+      <section className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-4">
+        <div>
+          <p className="text-xs font-semibold text-emerald-700">
+            Projet Firebase `swift-chord-3smzh` · Firestore déployé
+          </p>
+          <h1 className="text-2xl font-bold text-slate-900 mt-1">
+            Sécurité & Architecture Firestore
+          </h1>
+        </div>
+
+        <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">
+              Banc d’essai des règles de sécurité
+            </h2>
+            <p className="text-xs text-slate-500">
+              Simulez des tentatives d’altération de taux ou d’usurpation.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={runAllSecuritySimulations}
+            className="min-h-[40px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <PlayCircle className="w-4 h-4" />
+            <span>Tester les règles</span>
+          </button>
+        </div>
+
+        {simulationResults.length > 0 && (
+          <div className="space-y-2">
+            {simulationResults.map((r) => (
+              <div
+                key={r.id}
+                className="p-3.5 rounded-xl border border-slate-200 bg-white flex items-start justify-between gap-2 text-xs"
+              >
+                <div>
+                  <p className="font-bold text-slate-900">{r.title}</p>
+                  <p className="text-slate-600 mt-0.5">{r.detail}</p>
+                </div>
+                <span
+                  className={`font-semibold flex items-center gap-1 shrink-0 ${
+                    r.blocked ? 'text-emerald-700' : 'text-red-700'
+                  }`}
+                >
+                  {r.blocked ? (
+                    <>
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>Bloqué</span>
+                    </>
+                  ) : (
+                    <>
+                      <XCircle className="w-4 h-4" />
+                      <span>Échec</span>
+                    </>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};

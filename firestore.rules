@@ -1,0 +1,139 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net default-deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        (request.auth.token.email != null && request.auth.token.email == 'MsLawali85@gmail.com') ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && getUserData().role == 'admin') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isClient() {
+      return isAuthenticated() && (
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && getUserData().role == 'client') ||
+        isAdmin()
+      );
+    }
+
+    function isPartner() {
+      return isAuthenticated() && (
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && getUserData().role == 'partner') ||
+        isAdmin()
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128;
+    }
+
+    // Collection: users/{userId}
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+
+      allow create: if isAuthenticated() && (
+        (request.auth.uid == userId && request.resource.data.role == 'client') ||
+        isAdmin()
+      );
+
+      allow update: if isAuthenticated() && (
+        (request.auth.uid == userId && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'uid', 'createdAt'])) ||
+        isAdmin()
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // Collection: partners/{partnerId}
+    match /partners/{partnerId} {
+      allow read: if isAuthenticated();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        isPartner() && request.auth.uid == partnerId &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'status', 'verticalId', 'isExclusive', 'createdAt'])
+      );
+    }
+
+    // Collection: settings/{docId}
+    match /settings/{docId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Collection: requests/{requestId}
+    match /requests/{requestId} {
+      allow read: if isAuthenticated() && (
+        resource.data.clientId == request.auth.uid ||
+        resource.data.partnerId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isAuthenticated() && (
+        request.resource.data.clientId == request.auth.uid || isAdmin()
+      );
+
+      allow update: if isAuthenticated() && (
+        (resource.data.clientId == request.auth.uid && (
+          (resource.data.status == 'en_attente' && request.resource.data.status == 'annulee') ||
+          (resource.data.status == 'terminee' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hasReview', 'updatedAt']))
+        )) ||
+        (resource.data.partnerId == request.auth.uid && (
+          (resource.data.status == 'en_attente' && request.resource.data.status in ['acceptee', 'refusee']) ||
+          (resource.data.status == 'acceptee' && request.resource.data.status == 'en_cours') ||
+          (resource.data.status in ['acceptee', 'en_cours'] && request.resource.data.status == 'terminee' && request.resource.data.commissionPaid == false)
+        )) ||
+        isAdmin()
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // Collection: reviews/{requestId}
+    match /reviews/{requestId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && (
+        request.resource.data.clientId == request.auth.uid || isAdmin()
+      );
+      allow update, delete: if isAdmin();
+    }
+
+    // Collection: disputes/{disputeId}
+    match /disputes/{disputeId} {
+      allow read: if isAuthenticated() && (
+        resource.data.openedByUid == request.auth.uid ||
+        resource.data.clientId == request.auth.uid ||
+        resource.data.partnerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isAuthenticated();
+      allow update, delete: if isAdmin();
+    }
+
+    // Collection: notifications/{notificationId}
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated() && (
+        resource.data.recipientId == request.auth.uid || isAdmin()
+      );
+      allow create: if isAuthenticated();
+      allow update: if isAuthenticated() && (
+        (resource.data.recipientId == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])) ||
+        isAdmin()
+      );
+      allow delete: if isAdmin();
+    }
+  }
+}
