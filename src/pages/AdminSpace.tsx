@@ -418,14 +418,25 @@ export const AdminSpace: React.FC = () => {
               </h1>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowPasswordModal(true)}
-              className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors flex items-center gap-1.5 self-start cursor-pointer shadow-2xs"
-            >
-              <KeyRound className="w-3.5 h-3.5 text-slate-600" />
-              <span>Changer mon mot de passe admin</span>
-            </button>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setShowPasswordModal(true)}
+                className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors flex items-center gap-1.5 self-start cursor-pointer shadow-2xs"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-slate-600" />
+                <span>Changer mon mot de passe admin</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowCreateFiliereModal(true)}
+                className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl transition-colors flex items-center gap-1.5 self-start cursor-pointer shadow-2xs"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Ajouter une filière</span>
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto">
