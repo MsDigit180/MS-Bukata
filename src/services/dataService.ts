@@ -1,25 +1,23 @@
 import {
   createUserWithEmailAndPassword,
   signOut as firebaseSignOut,
+  updatePassword,
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
-  limit,
+  onSnapshot,
+  query,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import {
-  INITIAL_COMMISSION_SETTINGS,
-  INITIAL_DISPUTES,
-  INITIAL_NOTIFICATIONS,
-  INITIAL_PARTNERS,
-  INITIAL_REQUESTS,
-  INITIAL_REVIEWS,
-  INITIAL_SERVICES,
-  INITIAL_USERS,
+  DEFAULT_COMMISSION_SETTINGS,
+  DEFAULT_SERVICES,
 } from '../data/seedData';
 import {
   AppNotification,
@@ -47,108 +45,139 @@ import {
   secondaryPartnerAuth,
 } from './firebaseClient';
 
-const STORAGE_KEY = 'ms_bukata_spark_db_v1';
-
-interface LocalDatabaseState {
-  users: UserProfile[];
-  partners: PartnerProfile[];
+// Cache mémoire local alimenté exclusivement par les lectures Firestore
+interface MemoryCache {
   services: ServiceVertical[];
-  commissionSettings: CommissionSettings;
+  partners: PartnerProfile[];
   requests: ServiceRequest[];
   reviews: Review[];
   disputes: Dispute[];
   notifications: AppNotification[];
+  commissionSettings: CommissionSettings;
+  users: UserProfile[];
 }
 
-function loadDatabase(): LocalDatabaseState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const state = JSON.parse(raw) as LocalDatabaseState;
-      // Migration / mise à niveau pour le compte admin (numéro 90000000 et mot de passe 1234)
-      const admin = state.users.find((u) => u.role === 'admin' || u.uid === 'admin-ms-001');
-      if (admin) {
-        if (admin.phone === '22790000001' || !admin.phone) {
-          admin.phone = '22790000000';
-          admin.syntheticEmail = '22790000000@bukata.app';
-        }
-        if (!admin.password || admin.password === 'admin2026') {
-          admin.password = '1234';
-        }
-      }
-      // S'assurer que tous les utilisateurs ont un mot de passe initial
-      state.users.forEach((u) => {
-        if (!u.password) {
-          u.password = u.role === 'admin' ? '1234' : 'bukata2026';
-        }
-      });
-      return state;
-    }
-  } catch {
-    // Fallback
-  }
-  const initial: LocalDatabaseState = {
-    users: INITIAL_USERS,
-    partners: INITIAL_PARTNERS,
-    services: INITIAL_SERVICES,
-    commissionSettings: INITIAL_COMMISSION_SETTINGS,
-    requests: INITIAL_REQUESTS,
-    reviews: INITIAL_REVIEWS,
-    disputes: INITIAL_DISPUTES,
-    notifications: INITIAL_NOTIFICATIONS,
-  };
-  saveDatabase(initial);
-  return initial;
-}
+const memoryState: MemoryCache = {
+  services: [],
+  partners: [],
+  requests: [],
+  reviews: [],
+  disputes: [],
+  notifications: [],
+  commissionSettings: { ...DEFAULT_COMMISSION_SETTINGS },
+  users: [],
+};
 
-function saveDatabase(state: LocalDatabaseState): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    window.dispatchEvent(new CustomEvent('bukata-db-updated'));
-  } catch {
-    // Ignore storage quota
-  }
-}
-
-export function resetDemoDatabase(): void {
-  localStorage.removeItem(STORAGE_KEY);
-  loadDatabase();
+function notifyLocalListeners() {
+  window.dispatchEvent(new CustomEvent('bukata-db-updated'));
 }
 
 /**
- * Synchronise les données initiales vers Firestore au premier chargement
+ * Initialise les paramètres de configuration dans Firestore s'ils n'existent pas encore
+ * (Grille des commissions et catégories de services MVP).
+ * Aucune fausse donnée utilisateur, partenaire, demande ou avis n'est créée.
  */
-export async function syncInitialDataToFirestore(): Promise<void> {
+let isInitRunning = false;
+export async function initFirestoreConfiguration(): Promise<void> {
+  if (isInitRunning) return;
+  isInitRunning = true;
   try {
-    if (!auth.currentUser) return;
     const settingsRef = doc(db, 'settings', 'commissions');
-    const existing = await getDoc(settingsRef);
-    if (!existing.exists()) {
-      await setDoc(settingsRef, INITIAL_COMMISSION_SETTINGS);
-      for (const p of INITIAL_PARTNERS) {
-        await setDoc(doc(db, 'partners', p.uid), p);
-      }
-      for (const u of INITIAL_USERS) {
-        await setDoc(doc(db, 'users', u.uid), u);
-      }
-      for (const r of INITIAL_REQUESTS) {
-        await setDoc(doc(db, 'requests', r.id), r);
-      }
-    } else {
-      // S'assurer que le compte admin dans Firestore a bien le numéro 22790000000 et son mot de passe
-      const adminDoc = INITIAL_USERS.find((u) => u.role === 'admin');
-      if (adminDoc) {
-        await setDoc(doc(db, 'users', adminDoc.uid), {
-          phone: adminDoc.phone,
-          syntheticEmail: adminDoc.syntheticEmail,
-          password: adminDoc.password,
-        }, { merge: true });
+    const existingSettings = await getDoc(settingsRef);
+
+    if (!existingSettings.exists()) {
+      await setDoc(settingsRef, DEFAULT_COMMISSION_SETTINGS);
+      // Enregistrer les 3 filières d'excellence du MVP
+      for (const s of DEFAULT_SERVICES) {
+        await setDoc(doc(db, 'services', s.id), s);
       }
     }
-  } catch {
-    // Local cache fallback active, no noisy errors
+
+    // Charger les données réelles depuis Firestore
+    await refreshAllMemoryCacheFromFirestore();
+  } catch (err) {
+    console.warn('Initialisation configuration Firestore :', err);
+  } finally {
+    isInitRunning = false;
   }
 }
+
+/**
+ * Charge les collections réelles depuis Firestore dans le memoryState
+ */
+export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
+  try {
+    // 1. Services
+    const servSnap = await getDocs(collection(db, 'services'));
+    if (!servSnap.empty) {
+      memoryState.services = servSnap.docs.map((d) => d.data() as ServiceVertical);
+    } else {
+      memoryState.services = [];
+    }
+
+    // 2. Settings
+    const setSnap = await getDoc(doc(db, 'settings', 'commissions'));
+    if (setSnap.exists()) {
+      memoryState.commissionSettings = setSnap.data() as CommissionSettings;
+    }
+
+    // 3. Partners
+    const partSnap = await getDocs(collection(db, 'partners'));
+    if (!partSnap.empty) {
+      memoryState.partners = partSnap.docs.map((d) => d.data() as PartnerProfile);
+    } else {
+      memoryState.partners = [];
+    }
+
+    // 4. Requests (si authentifié)
+    if (auth.currentUser) {
+      const reqSnap = await getDocs(collection(db, 'requests'));
+      if (!reqSnap.empty) {
+        memoryState.requests = reqSnap.docs.map((d) => d.data() as ServiceRequest);
+      } else {
+        memoryState.requests = [];
+      }
+    }
+
+    // 5. Reviews
+    const revSnap = await getDocs(collection(db, 'reviews'));
+    if (!revSnap.empty) {
+      memoryState.reviews = revSnap.docs.map((d) => d.data() as Review);
+    } else {
+      memoryState.reviews = [];
+    }
+
+    // 6. Disputes (si authentifié)
+    if (auth.currentUser) {
+      const dispSnap = await getDocs(collection(db, 'disputes'));
+      if (!dispSnap.empty) {
+        memoryState.disputes = dispSnap.docs.map((d) => d.data() as Dispute);
+      } else {
+        memoryState.disputes = [];
+      }
+    }
+
+    // 7. Users (si admin)
+    if (auth.currentUser) {
+      try {
+        const userSnap = await getDocs(collection(db, 'users'));
+        if (!userSnap.empty) {
+          memoryState.users = userSnap.docs.map((d) => d.data() as UserProfile);
+        }
+      } catch {
+        // Normal pour un utilisateur non-admin selon les security rules
+      }
+    }
+
+    notifyLocalListeners();
+  } catch (err) {
+    console.warn('Chargement du cache Firestore :', err);
+  }
+}
+
+// =============================================================================
+// CALCUL DE COMMISSION & VALIDATION
+// =============================================================================
 
 export function calculateCommissionFcfa(declaredAmount: number, ratePercent: number): number {
   return Math.round((declaredAmount * ratePercent) / 100);
@@ -192,7 +221,8 @@ export function validateClosureSecurityRules(params: {
   if (actorRole !== 'partner' || request.partnerId !== actorUid) {
     return {
       allowed: false,
-      reason: 'Accès refusé (firestore.rules) : seul le partenaire assigné (resource.data.partnerId == request.auth.uid) peut clôturer cette demande.',
+      reason:
+        'Accès refusé (firestore.rules) : seul le partenaire assigné (resource.data.partnerId == request.auth.uid) peut clôturer cette demande.',
     };
   }
 
@@ -252,11 +282,31 @@ export function validateClosureSecurityRules(params: {
   return { allowed: true };
 }
 
+// =============================================================================
+// SERVICES (FILIÈRES)
+// =============================================================================
+
 export function getServices(): ServiceVertical[] {
-  return loadDatabase().services;
+  return memoryState.services;
 }
 
-export function createServiceVertical(
+export function subscribeServices(callback: (services: ServiceVertical[]) => void): () => void {
+  return onSnapshot(
+    collection(db, 'services'),
+    (snap) => {
+      const list = snap.docs.map((d) => d.data() as ServiceVertical);
+      memoryState.services = list;
+      callback(list);
+      notifyLocalListeners();
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /services :', err);
+      callback(memoryState.services);
+    }
+  );
+}
+
+export async function createServiceVertical(
   actor: UserProfile,
   service: {
     id?: string;
@@ -270,78 +320,98 @@ export function createServiceVertical(
     description: string;
     examples?: string[];
   }
-): ServiceVertical {
+): Promise<ServiceVertical> {
   if (actor.role !== 'admin') {
-    throw new Error('Accès refusé : seul un admin peut créer une filière.');
+    throw new Error('Accès refusé : seul un administrateur peut créer une filière.');
   }
-  const dbLocal = loadDatabase();
+
   const rawId = service.id || service.title.toLowerCase().replace(/[^a-z0-9]/g, '_');
   const id = rawId as VerticalId;
-  if (dbLocal.services.some((s) => s.id === id)) {
-    throw new Error('Une filière avec cet identifiant existe déjà.');
-  }
+
   const newVert: ServiceVertical = {
     id,
-    title: service.title,
-    shortTitle: service.shortTitle || service.title,
+    title: service.title.trim(),
+    shortTitle: (service.shortTitle || service.title).trim(),
     billingModelLabel: service.billingModelLabel || 'Prestation ponctuelle',
     commissionRuleLabel: service.commissionRuleLabel || '10% du montant',
     settlementCycle: service.settlementCycle || 'hebdomadaire',
     settlementCycleLabel: service.settlementCycleLabel || 'Règlement hebdomadaire',
-    targetPartnerCapacity: service.targetPartnerCapacity || '5 à 10 partenaires',
-    description: service.description,
+    targetPartnerCapacity: service.targetPartnerCapacity || 'Partenaires vérifiés',
+    description: service.description.trim(),
     examples: service.examples || ['Intervention à domicile', 'Diagnostic et réparation'],
   };
-  dbLocal.services.push(newVert);
-  saveDatabase(dbLocal);
+
+  try {
+    await setDoc(doc(db, 'services', id), newVert);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `services/${id}`);
+  }
+
+  const existingIdx = memoryState.services.findIndex((s) => s.id === id);
+  if (existingIdx >= 0) {
+    memoryState.services[existingIdx] = newVert;
+  } else {
+    memoryState.services.push(newVert);
+  }
+  notifyLocalListeners();
   return newVert;
 }
 
-export function deleteServiceVertical(actor: UserProfile, serviceId: string): void {
+export async function deleteServiceVertical(actor: UserProfile, serviceId: string): Promise<void> {
   if (actor.role !== 'admin') {
-    throw new Error('Accès refusé : seul un admin peut supprimer une filière.');
+    throw new Error('Accès refusé : seul un administrateur peut supprimer une filière.');
   }
-  const dbLocal = loadDatabase();
-  if (dbLocal.services.length <= 1) {
-    throw new Error('Impossible de supprimer la dernière filière active.');
+
+  try {
+    await deleteDoc(doc(db, 'services', serviceId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `services/${serviceId}`);
   }
-  dbLocal.services = dbLocal.services.filter((s) => s.id !== serviceId);
-  saveDatabase(dbLocal);
+
+  memoryState.services = memoryState.services.filter((s) => s.id !== serviceId);
+  notifyLocalListeners();
 }
 
+// =============================================================================
+// COMMISSION SETTINGS
+// =============================================================================
 
 export function getCommissionSettings(): CommissionSettings {
-  return loadDatabase().commissionSettings;
+  return memoryState.commissionSettings;
 }
 
-export function updateCommissionSettings(
+export async function updateCommissionSettings(
   actor: UserProfile,
   nextSettings: Omit<CommissionSettings, 'updatedAt' | 'updatedByUid'>
-): CommissionSettings {
+): Promise<CommissionSettings> {
   if (actor.role !== 'admin') {
     throw new Error('Accès refusé (firestore.rules) : seul un admin peut modifier settings/commissions.');
   }
-  const dbLocal = loadDatabase();
+
   const updated: CommissionSettings = {
     ...nextSettings,
     updatedAt: new Date().toISOString(),
     updatedByUid: actor.uid,
   };
-  dbLocal.commissionSettings = updated;
-  saveDatabase(dbLocal);
 
-  // Firestore update
-  setDoc(doc(db, 'settings', 'commissions'), updated).catch((err: unknown) => {
-    console.warn('Firestore settings update note:', err);
-  });
+  try {
+    await setDoc(doc(db, 'settings', 'commissions'), updated);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'settings/commissions');
+  }
 
+  memoryState.commissionSettings = updated;
+  notifyLocalListeners();
   return updated;
 }
 
+// =============================================================================
+// STATS PARTENAIRE (CALCULÉES DYNAMIQUEMENT DEPUIS FIRESTORE)
+// =============================================================================
+
 export function getPartnerStats(partnerId: string): PartnerAggregatedStats {
-  const dbLocal = loadDatabase();
-  const partnerReviews = dbLocal.reviews.filter((r) => r.partnerId === partnerId);
-  const partnerRequests = dbLocal.requests.filter((r) => r.partnerId === partnerId);
+  const partnerReviews = memoryState.reviews.filter((r) => r.partnerId === partnerId);
+  const partnerRequests = memoryState.requests.filter((r) => r.partnerId === partnerId);
 
   const reviewCount = partnerReviews.length;
   const averageRating =
@@ -376,9 +446,14 @@ export function getPartnerStats(partnerId: string): PartnerAggregatedStats {
   };
 }
 
-export function getVisiblePartnersForClient(verticalId?: VerticalId): Array<PartnerProfile & { stats: PartnerAggregatedStats }> {
-  const dbLocal = loadDatabase();
-  return dbLocal.partners
+// =============================================================================
+// PARTNERS
+// =============================================================================
+
+export function getVisiblePartnersForClient(
+  verticalId?: VerticalId
+): Array<PartnerProfile & { stats: PartnerAggregatedStats }> {
+  return memoryState.partners
     .filter((p) => p.status === 'actif' && (!verticalId || p.verticalId === verticalId))
     .map((p) => ({
       ...p,
@@ -387,16 +462,14 @@ export function getVisiblePartnersForClient(verticalId?: VerticalId): Array<Part
 }
 
 export function getAllPartnersForAdmin(): Array<PartnerProfile & { stats: PartnerAggregatedStats }> {
-  const dbLocal = loadDatabase();
-  return dbLocal.partners.map((p) => ({
+  return memoryState.partners.map((p) => ({
     ...p,
     stats: getPartnerStats(p.uid),
   }));
 }
 
 export function getPartnerById(uid: string): (PartnerProfile & { stats: PartnerAggregatedStats }) | null {
-  const dbLocal = loadDatabase();
-  const found = dbLocal.partners.find((p) => p.uid === uid);
+  const found = memoryState.partners.find((p) => p.uid === uid);
   if (!found) return null;
   return {
     ...found,
@@ -404,29 +477,286 @@ export function getPartnerById(uid: string): (PartnerProfile & { stats: PartnerA
   };
 }
 
+export function subscribePartners(
+  callback: (partners: Array<PartnerProfile & { stats: PartnerAggregatedStats }>) => void
+): () => void {
+  return onSnapshot(
+    collection(db, 'partners'),
+    (snap) => {
+      memoryState.partners = snap.docs.map((d) => d.data() as PartnerProfile);
+      callback(
+        memoryState.partners.map((p) => ({
+          ...p,
+          stats: getPartnerStats(p.uid),
+        }))
+      );
+      notifyLocalListeners();
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /partners :', err);
+      callback(
+        memoryState.partners.map((p) => ({
+          ...p,
+          stats: getPartnerStats(p.uid),
+        }))
+      );
+    }
+  );
+}
+
+export async function createPartnerByAdmin(params: {
+  adminUser: UserProfile;
+  fullName: string;
+  businessName: string;
+  phone: string;
+  tempPassword: string;
+  verticalId: VerticalId;
+  indicativePriceLabel: string;
+  basePriceFcfa: number;
+  zones: string[];
+  bio: string;
+  availabilityNote: string;
+  isExclusive: boolean;
+  customCommissionRate?: number;
+  initialStatus: PartnerStatus;
+}): Promise<PartnerProfile> {
+  const {
+    adminUser,
+    fullName,
+    businessName,
+    phone,
+    tempPassword,
+    verticalId,
+    indicativePriceLabel,
+    basePriceFcfa,
+    zones,
+    bio,
+    availabilityNote,
+    isExclusive,
+    customCommissionRate,
+    initialStatus,
+  } = params;
+
+  if (adminUser.role !== 'admin') {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  const normalizedPhone = normalizeNigerPhone(phone);
+  const syntheticEmail = phoneToSyntheticEmail(normalizedPhone);
+
+  let newUid = `partner-${verticalId.slice(0, 3)}-${Date.now().toString().slice(-4)}`;
+
+  try {
+    const cred = await createUserWithEmailAndPassword(
+      secondaryPartnerAuth,
+      syntheticEmail,
+      tempPassword
+    );
+    newUid = cred.user.uid;
+    await firebaseSignOut(secondaryPartnerAuth);
+  } catch (authError) {
+    console.info('Compte auth partenaire :', authError);
+  }
+
+  const now = new Date().toISOString();
+  const newUserDoc: UserProfile = {
+    uid: newUid,
+    phone: normalizedPhone,
+    syntheticEmail,
+    fullName: fullName.trim(),
+    role: 'partner',
+    niameyZone: zones[0] || 'Plateau (Commune I)',
+    password: tempPassword.trim(),
+    createdAt: now,
+  };
+
+  const newPartnerDoc: PartnerProfile = {
+    uid: newUid,
+    fullName: fullName.trim(),
+    businessName: businessName.trim(),
+    phone: normalizedPhone,
+    verticalId,
+    status: initialStatus,
+    isExclusive,
+    indicativePriceLabel: indicativePriceLabel.trim(),
+    basePriceFcfa,
+    zones,
+    bio: bio.trim(),
+    availabilityNote: availabilityNote.trim(),
+    customCommissionRate,
+    warningCount: 0,
+    antiBypassAcceptedAt: now,
+    createdAt: now,
+  };
+
+  try {
+    await setDoc(doc(db, 'users', newUid), newUserDoc);
+    await setDoc(doc(db, 'partners', newUid), newPartnerDoc);
+  } catch (e) {
+    handleFirestoreError(e, OperationType.WRITE, `partners/${newUid}`);
+  }
+
+  memoryState.users.push(newUserDoc);
+  memoryState.partners.unshift(newPartnerDoc);
+  notifyLocalListeners();
+  return newPartnerDoc;
+}
+
+export async function updatePartnerStatusByAdmin(
+  adminUser: UserProfile,
+  partnerId: string,
+  nextStatus: PartnerStatus
+): Promise<PartnerProfile> {
+  if (adminUser.role !== 'admin') {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  const idx = memoryState.partners.findIndex((p) => p.uid === partnerId);
+  if (idx === -1) throw new Error('Partenaire introuvable.');
+
+  const updated: PartnerProfile = { ...memoryState.partners[idx], status: nextStatus };
+  try {
+    await updateDoc(doc(db, 'partners', partnerId), { status: nextStatus });
+  } catch (e) {
+    handleFirestoreError(e, OperationType.UPDATE, `partners/${partnerId}`);
+  }
+
+  memoryState.partners[idx] = updated;
+  notifyLocalListeners();
+  return updated;
+}
+
+export async function issue48hWarningToPartner(
+  adminUser: UserProfile,
+  partnerId: string,
+  requestId: string
+): Promise<PartnerProfile> {
+  if (adminUser.role !== 'admin') {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  const idx = memoryState.partners.findIndex((p) => p.uid === partnerId);
+  if (idx === -1) throw new Error('Partenaire introuvable.');
+
+  const partner = memoryState.partners[idx];
+  const nextWarnings = partner.warningCount + 1;
+  const nextStatus: PartnerStatus = nextWarnings >= 3 ? 'suspendu' : partner.status;
+
+  const updated: PartnerProfile = {
+    ...partner,
+    warningCount: nextWarnings,
+    status: nextStatus,
+  };
+
+  const notifId = `notif-${Date.now()}`;
+  const notif: AppNotification = {
+    id: notifId,
+    recipientId: partnerId,
+    senderId: adminUser.uid,
+    requestId,
+    title: `Avertissement #${nextWarnings} — Délai 48h`,
+    message: `La demande #${requestId} dépasse 48h sans clôture.`,
+    read: false,
+    createdAt: new Date().toISOString(),
+  };
+
+  try {
+    await updateDoc(doc(db, 'partners', partnerId), {
+      warningCount: nextWarnings,
+      status: nextStatus,
+    });
+    await setDoc(doc(db, 'notifications', notifId), notif);
+  } catch (e) {
+    handleFirestoreError(e, OperationType.UPDATE, `partners/${partnerId}`);
+  }
+
+  memoryState.partners[idx] = updated;
+  memoryState.notifications.unshift(notif);
+  notifyLocalListeners();
+  return updated;
+}
+
+// =============================================================================
+// REVIEWS
+// =============================================================================
+
 export function getReviewsForPartner(partnerId: string, pageSize = 10): Review[] {
-  const dbLocal = loadDatabase();
-  return dbLocal.reviews
+  return memoryState.reviews
     .filter((r) => r.partnerId === partnerId)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, pageSize);
 }
 
 export function getReviewsForClient(clientId: string): Review[] {
-  const dbLocal = loadDatabase();
-  return dbLocal.reviews
+  return memoryState.reviews
     .filter((r) => r.clientId === clientId)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
+
+export function subscribeReviews(callback: (reviews: Review[]) => void): () => void {
+  return onSnapshot(
+    collection(db, 'reviews'),
+    (snap) => {
+      memoryState.reviews = snap.docs.map((d) => d.data() as Review);
+      callback(memoryState.reviews);
+      notifyLocalListeners();
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /reviews :', err);
+      callback(memoryState.reviews);
+    }
+  );
+}
+
+export async function submitClientReview(params: {
+  client: UserProfile;
+  requestId: string;
+  rating: number;
+  comment: string;
+}): Promise<Review> {
+  const { client, requestId, rating, comment } = params;
+
+  const reqIdx = memoryState.requests.findIndex((r) => r.id === requestId);
+  if (reqIdx === -1) throw new Error('Demande introuvable.');
+  const req = memoryState.requests[reqIdx];
+
+  const now = new Date().toISOString();
+  const review: Review = {
+    id: requestId,
+    requestId,
+    clientId: client.uid,
+    clientName: client.fullName,
+    partnerId: req.partnerId,
+    verticalId: req.verticalId,
+    rating,
+    comment: comment.trim(),
+    createdAt: now,
+  };
+
+  try {
+    await setDoc(doc(db, 'reviews', requestId), review);
+    await updateDoc(doc(db, 'requests', requestId), { hasReview: true, updatedAt: now });
+  } catch (e) {
+    handleFirestoreError(e, OperationType.WRITE, `reviews/${requestId}`);
+  }
+
+  memoryState.reviews.unshift(review);
+  memoryState.requests[reqIdx] = { ...req, hasReview: true, updatedAt: now };
+  notifyLocalListeners();
+  return review;
+}
+
+// =============================================================================
+// SERVICE REQUESTS
+// =============================================================================
 
 export function getRequestsForUser(
   user: UserProfile,
   options?: { statusFilter?: RequestStatus | 'all'; pageSize?: number }
 ): ServiceRequest[] {
-  const dbLocal = loadDatabase();
-  const limitCount = options?.pageSize || 25;
+  const limitCount = options?.pageSize || 50;
 
-  let list = dbLocal.requests;
+  let list = memoryState.requests;
   if (user.role === 'client') {
     list = list.filter((r) => r.clientId === user.uid);
   } else if (user.role === 'partner') {
@@ -440,6 +770,40 @@ export function getRequestsForUser(
   return [...list]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, limitCount);
+}
+
+export function subscribeRequestsForUser(
+  user: UserProfile,
+  callback: (requests: ServiceRequest[]) => void
+): () => void {
+  let q;
+  if (user.role === 'client') {
+    q = query(collection(db, 'requests'), where('clientId', '==', user.uid));
+  } else if (user.role === 'partner') {
+    q = query(collection(db, 'requests'), where('partnerId', '==', user.uid));
+  } else {
+    q = collection(db, 'requests');
+  }
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const incoming = snap.docs.map((d) => d.data() as ServiceRequest);
+      const map = new Map<string, ServiceRequest>();
+      memoryState.requests.forEach((r) => map.set(r.id, r));
+      incoming.forEach((r) => map.set(r.id, r));
+      memoryState.requests = Array.from(map.values()).sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      );
+
+      callback(getRequestsForUser(user));
+      notifyLocalListeners();
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /requests :', err);
+      callback(getRequestsForUser(user));
+    }
+  );
 }
 
 export async function createServiceRequest(params: {
@@ -459,15 +823,15 @@ export async function createServiceRequest(params: {
     throw new Error('Validation refusée : la description doit contenir au moins 10 caractères.');
   }
 
-  const dbLocal = loadDatabase();
-  const partner = dbLocal.partners.find((p) => p.uid === partnerId);
+  const partner = memoryState.partners.find((p) => p.uid === partnerId);
   if (!partner || partner.status !== 'actif') {
     throw new Error('Validation refusée (firestore.rules) : le partenaire sélectionné n’est pas actif.');
   }
 
   const now = new Date().toISOString();
+  const requestId = `req-${Date.now().toString().slice(-6)}`;
   const newReq: ServiceRequest = {
-    id: `req-${Date.now().toString().slice(-5)}`,
+    id: requestId,
     clientId: client.uid,
     clientName: client.fullName,
     clientPhone: client.phone,
@@ -493,17 +857,9 @@ export async function createServiceRequest(params: {
     hasReview: false,
   };
 
-  try {
-    await setDoc(doc(db, 'requests', newReq.id), newReq);
-  } catch (error) {
-    console.warn('Firestore direct write fallback to local store:', error);
-  }
-
-  dbLocal.requests.unshift(newReq);
-  
-  // Notification pour le partenaire assigné
-  dbLocal.notifications.unshift({
-    id: `notif-${Date.now()}-partner`,
+  const partnerNotifId = `notif-${Date.now()}-partner`;
+  const partnerNotif: AppNotification = {
+    id: partnerNotifId,
     recipientId: partner.uid,
     senderId: client.uid,
     requestId: newReq.id,
@@ -513,24 +869,18 @@ export async function createServiceRequest(params: {
     whatsappPreFilledText: `Bonjour ${client.fullName}, ici ${partner.businessName} via MS-Bukata concernant votre demande #${newReq.id}.`,
     read: false,
     createdAt: now,
-  });
+  };
 
-  // Notification pour l'administrateur / les admins
-  const admins = dbLocal.users.filter((u) => u.role === 'admin');
-  admins.forEach((admin, idx) => {
-    dbLocal.notifications.unshift({
-      id: `notif-${Date.now()}-admin-${idx}`,
-      recipientId: admin.uid,
-      senderId: client.uid,
-      requestId: newReq.id,
-      title: `Nouvelle demande sur la plateforme (${niameyZone})`,
-      message: `Client : ${client.fullName} -> Partenaire : ${partner.businessName} (${urgency}).`,
-      read: false,
-      createdAt: now,
-    });
-  });
+  try {
+    await setDoc(doc(db, 'requests', newReq.id), newReq);
+    await setDoc(doc(db, 'notifications', partnerNotifId), partnerNotif);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `requests/${newReq.id}`);
+  }
 
-  saveDatabase(dbLocal);
+  memoryState.requests.unshift(newReq);
+  memoryState.notifications.unshift(partnerNotif);
+  notifyLocalListeners();
   return newReq;
 }
 
@@ -538,13 +888,12 @@ export async function cancelRequestByClient(
   client: UserProfile,
   requestId: string
 ): Promise<ServiceRequest> {
-  const dbLocal = loadDatabase();
-  const idx = dbLocal.requests.findIndex((r) => r.id === requestId);
+  const idx = memoryState.requests.findIndex((r) => r.id === requestId);
   if (idx === -1) throw new Error('Demande introuvable.');
-  const current = dbLocal.requests[idx];
+  const current = memoryState.requests[idx];
 
   if (current.clientId !== client.uid) {
-    throw new Error('Accès refusé (firestore.rules) : vous ne pouvez modifier que vos propres demandes.');
+    throw new Error('Accès refusé (firestore.rules) : vous ne pouvez annuler que vos propres demandes.');
   }
   if (current.status !== 'en_attente') {
     throw new Error('Transition refusée : statut déjà changé.');
@@ -560,11 +909,11 @@ export async function cancelRequestByClient(
   try {
     await updateDoc(doc(db, 'requests', requestId), { status: 'annulee', updatedAt: now });
   } catch (e) {
-    console.warn('Firestore update note:', e);
+    handleFirestoreError(e, OperationType.UPDATE, `requests/${requestId}`);
   }
 
-  dbLocal.requests[idx] = updated;
-  saveDatabase(dbLocal);
+  memoryState.requests[idx] = updated;
+  notifyLocalListeners();
   return updated;
 }
 
@@ -573,10 +922,9 @@ export async function updateRequestStatusByPartner(
   requestId: string,
   nextStatus: 'acceptee' | 'refusee' | 'en_cours'
 ): Promise<ServiceRequest> {
-  const dbLocal = loadDatabase();
-  const idx = dbLocal.requests.findIndex((r) => r.id === requestId);
+  const idx = memoryState.requests.findIndex((r) => r.id === requestId);
   if (idx === -1) throw new Error('Demande introuvable.');
-  const current = dbLocal.requests[idx];
+  const current = memoryState.requests[idx];
 
   const now = new Date().toISOString();
   const updated: ServiceRequest = {
@@ -595,11 +943,11 @@ export async function updateRequestStatusByPartner(
       startedAt: updated.startedAt,
     });
   } catch (e) {
-    console.warn('Firestore update note:', e);
+    handleFirestoreError(e, OperationType.UPDATE, `requests/${requestId}`);
   }
 
-  dbLocal.requests[idx] = updated;
-  saveDatabase(dbLocal);
+  memoryState.requests[idx] = updated;
+  notifyLocalListeners();
   return updated;
 }
 
@@ -618,12 +966,11 @@ export async function completeRequestWithDeclaredAmount(params: {
     overrideCommissionForTest,
   } = params;
 
-  const dbLocal = loadDatabase();
-  const idx = dbLocal.requests.findIndex((r) => r.id === requestId);
+  const idx = memoryState.requests.findIndex((r) => r.id === requestId);
   if (idx === -1) throw new Error('Demande introuvable.');
-  const current = dbLocal.requests[idx];
-  const partnerProfile = dbLocal.partners.find((p) => p.uid === partnerUser.uid);
-  const settings = dbLocal.commissionSettings;
+  const current = memoryState.requests[idx];
+  const partnerProfile = memoryState.partners.find((p) => p.uid === partnerUser.uid);
+  const settings = memoryState.commissionSettings;
 
   let snapshotRate = settings.it_services.defaultRate;
   if (current.verticalId === 'it_services') {
@@ -678,205 +1025,11 @@ export async function completeRequestWithDeclaredAmount(params: {
       updatedAt: now,
     });
   } catch (e) {
-    console.warn('Firestore update note:', e);
+    handleFirestoreError(e, OperationType.UPDATE, `requests/${requestId}`);
   }
 
-  dbLocal.requests[idx] = updated;
-  saveDatabase(dbLocal);
-  return updated;
-}
-
-export async function submitClientReview(params: {
-  client: UserProfile;
-  requestId: string;
-  rating: number;
-  comment: string;
-}): Promise<Review> {
-  const { client, requestId, rating, comment } = params;
-  const dbLocal = loadDatabase();
-
-  const reqIdx = dbLocal.requests.findIndex((r) => r.id === requestId);
-  if (reqIdx === -1) throw new Error('Demande introuvable.');
-  const req = dbLocal.requests[reqIdx];
-
-  const now = new Date().toISOString();
-  const review: Review = {
-    id: requestId,
-    requestId,
-    clientId: client.uid,
-    clientName: client.fullName,
-    partnerId: req.partnerId,
-    verticalId: req.verticalId,
-    rating,
-    comment: comment.trim(),
-    createdAt: now,
-  };
-
-  try {
-    await setDoc(doc(db, 'reviews', requestId), review);
-    await updateDoc(doc(db, 'requests', requestId), { hasReview: true, updatedAt: now });
-  } catch (e) {
-    console.warn('Firestore review write note:', e);
-  }
-
-  dbLocal.reviews.unshift(review);
-  dbLocal.requests[reqIdx] = { ...req, hasReview: true, updatedAt: now };
-  saveDatabase(dbLocal);
-  return review;
-}
-
-export async function createPartnerByAdmin(params: {
-  adminUser: UserProfile;
-  fullName: string;
-  businessName: string;
-  phone: string;
-  tempPassword: string;
-  verticalId: VerticalId;
-  indicativePriceLabel: string;
-  basePriceFcfa: number;
-  zones: string[];
-  bio: string;
-  availabilityNote: string;
-  isExclusive: boolean;
-  customCommissionRate?: number;
-  initialStatus: PartnerStatus;
-}): Promise<PartnerProfile> {
-  const {
-    adminUser,
-    fullName,
-    businessName,
-    phone,
-    tempPassword,
-    verticalId,
-    indicativePriceLabel,
-    basePriceFcfa,
-    zones,
-    bio,
-    availabilityNote,
-    isExclusive,
-    customCommissionRate,
-    initialStatus,
-  } = params;
-
-  if (adminUser.role !== 'admin') {
-    throw new Error('Accès refusé : réservé à l’administrateur.');
-  }
-
-  const normalizedPhone = normalizeNigerPhone(phone);
-  const syntheticEmail = phoneToSyntheticEmail(normalizedPhone);
-  const dbLocal = loadDatabase();
-
-  let newUid = `partner-${verticalId.slice(0, 3)}-${Date.now().toString().slice(-4)}`;
-
-  try {
-    const cred = await createUserWithEmailAndPassword(
-      secondaryPartnerAuth,
-      syntheticEmail,
-      tempPassword
-    );
-    newUid = cred.user.uid;
-    await firebaseSignOut(secondaryPartnerAuth);
-  } catch (authError) {
-    console.info('Secondary auth creator handled:', authError);
-  }
-
-  const now = new Date().toISOString();
-  const newUserDoc: UserProfile = {
-    uid: newUid,
-    phone: normalizedPhone,
-    syntheticEmail,
-    fullName: fullName.trim(),
-    role: 'partner',
-    niameyZone: zones[0] || 'Plateau (Commune I)',
-    password: tempPassword.trim(),
-    createdAt: now,
-  };
-
-  const newPartnerDoc: PartnerProfile = {
-    uid: newUid,
-    fullName: fullName.trim(),
-    businessName: businessName.trim(),
-    phone: normalizedPhone,
-    verticalId,
-    status: initialStatus,
-    isExclusive,
-    indicativePriceLabel: indicativePriceLabel.trim(),
-    basePriceFcfa,
-    zones,
-    bio: bio.trim(),
-    availabilityNote: availabilityNote.trim(),
-    customCommissionRate,
-    warningCount: 0,
-    antiBypassAcceptedAt: now,
-    createdAt: now,
-  };
-
-  try {
-    await setDoc(doc(db, 'users', newUid), newUserDoc);
-    await setDoc(doc(db, 'partners', newUid), newPartnerDoc);
-  } catch (e) {
-    console.warn('Firestore write partner doc note:', e);
-  }
-
-  dbLocal.users.push(newUserDoc);
-  dbLocal.partners.unshift(newPartnerDoc);
-  saveDatabase(dbLocal);
-  return newPartnerDoc;
-}
-
-export async function updatePartnerStatusByAdmin(
-  adminUser: UserProfile,
-  partnerId: string,
-  nextStatus: PartnerStatus
-): Promise<PartnerProfile> {
-  const dbLocal = loadDatabase();
-  const idx = dbLocal.partners.findIndex((p) => p.uid === partnerId);
-  if (idx === -1) throw new Error('Partenaire introuvable.');
-
-  const updated: PartnerProfile = { ...dbLocal.partners[idx], status: nextStatus };
-  try {
-    await updateDoc(doc(db, 'partners', partnerId), { status: nextStatus });
-  } catch (e) {
-    console.warn('Firestore update status note:', e);
-  }
-
-  dbLocal.partners[idx] = updated;
-  saveDatabase(dbLocal);
-  return updated;
-}
-
-export async function issue48hWarningToPartner(
-  adminUser: UserProfile,
-  partnerId: string,
-  requestId: string
-): Promise<PartnerProfile> {
-  const dbLocal = loadDatabase();
-  const idx = dbLocal.partners.findIndex((p) => p.uid === partnerId);
-  if (idx === -1) throw new Error('Partenaire introuvable.');
-
-  const partner = dbLocal.partners[idx];
-  const nextWarnings = partner.warningCount + 1;
-  const nextStatus: PartnerStatus = nextWarnings >= 3 ? 'suspendu' : partner.status;
-
-  const updated: PartnerProfile = {
-    ...partner,
-    warningCount: nextWarnings,
-    status: nextStatus,
-  };
-
-  dbLocal.partners[idx] = updated;
-  dbLocal.notifications.unshift({
-    id: `notif-${Date.now()}`,
-    recipientId: partnerId,
-    senderId: adminUser.uid,
-    requestId,
-    title: `Avertissement #${nextWarnings} — Délai 48h`,
-    message: `La demande #${requestId} dépasse 48h sans clôture.`,
-    read: false,
-    createdAt: new Date().toISOString(),
-  });
-
-  saveDatabase(dbLocal);
+  memoryState.requests[idx] = updated;
+  notifyLocalListeners();
   return updated;
 }
 
@@ -884,10 +1037,13 @@ export async function markCommissionPaidByAdmin(
   adminUser: UserProfile,
   requestId: string
 ): Promise<ServiceRequest> {
-  const dbLocal = loadDatabase();
-  const idx = dbLocal.requests.findIndex((r) => r.id === requestId);
+  if (adminUser.role !== 'admin') {
+    throw new Error('Accès réservé à l’administrateur.');
+  }
+
+  const idx = memoryState.requests.findIndex((r) => r.id === requestId);
   if (idx === -1) throw new Error('Demande introuvable.');
-  const req = dbLocal.requests[idx];
+  const req = memoryState.requests[idx];
 
   const now = new Date().toISOString();
   const updated: ServiceRequest = {
@@ -904,11 +1060,11 @@ export async function markCommissionPaidByAdmin(
       updatedAt: now,
     });
   } catch (e) {
-    console.warn('Firestore update commissionPaid note:', e);
+    handleFirestoreError(e, OperationType.UPDATE, `requests/${requestId}`);
   }
 
-  dbLocal.requests[idx] = updated;
-  saveDatabase(dbLocal);
+  memoryState.requests[idx] = updated;
+  notifyLocalListeners();
   return updated;
 }
 
@@ -916,50 +1072,64 @@ export async function markAllPartnerCommissionsPaidByAdmin(
   adminUser: UserProfile,
   partnerId: string
 ): Promise<number> {
-  const dbLocal = loadDatabase();
+  if (adminUser.role !== 'admin') {
+    throw new Error('Accès réservé à l’administrateur.');
+  }
+
   const now = new Date().toISOString();
   let count = 0;
 
-  dbLocal.requests = dbLocal.requests.map((req) => {
+  for (let i = 0; i < memoryState.requests.length; i++) {
+    const req = memoryState.requests[i];
     if (req.partnerId === partnerId && req.status === 'terminee' && !req.commissionPaid) {
       count += 1;
-      return {
+      memoryState.requests[i] = {
         ...req,
         commissionPaid: true,
         commissionPaidAt: now,
         updatedAt: now,
       };
+      try {
+        await updateDoc(doc(db, 'requests', req.id), {
+          commissionPaid: true,
+          commissionPaidAt: now,
+          updatedAt: now,
+        });
+      } catch (e) {
+        console.warn('Update commission Firestore note:', e);
+      }
     }
-    return req;
-  });
+  }
 
-  saveDatabase(dbLocal);
+  notifyLocalListeners();
   return count;
 }
 
+// =============================================================================
+// DISPUTES (LITIGES)
+// =============================================================================
+
 export function getDisputesForUser(user: UserProfile): Dispute[] {
-  const dbLocal = loadDatabase();
   if (user.role === 'admin') {
-    return [...dbLocal.disputes].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return [...memoryState.disputes].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
-  return dbLocal.disputes
+  return memoryState.disputes
     .filter((d) => d.clientId === user.uid || d.partnerId === user.uid)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-export function createDispute(params: {
+export async function createDispute(params: {
   actor: UserProfile;
   requestId: string;
   reason: string;
-}): Dispute {
+}): Promise<Dispute> {
   const { actor, requestId, reason } = params;
-  const dbLocal = loadDatabase();
-  const req = dbLocal.requests.find((r) => r.id === requestId);
+  const req = memoryState.requests.find((r) => r.id === requestId);
   if (!req) throw new Error('Demande associée introuvable.');
 
   const now = new Date().toISOString();
   const dispute: Dispute = {
-    id: `disp-${Date.now().toString().slice(-4)}`,
+    id: `disp-${Date.now().toString().slice(-5)}`,
     requestId: req.id,
     clientId: req.clientId,
     clientName: req.clientName,
@@ -973,77 +1143,142 @@ export function createDispute(params: {
     resolvedAt: null,
   };
 
-  dbLocal.disputes.unshift(dispute);
-  saveDatabase(dbLocal);
+  try {
+    await setDoc(doc(db, 'disputes', dispute.id), dispute);
+  } catch (e) {
+    handleFirestoreError(e, OperationType.WRITE, `disputes/${dispute.id}`);
+  }
+
+  memoryState.disputes.unshift(dispute);
+  notifyLocalListeners();
   return dispute;
 }
 
-export function resolveDisputeByAdmin(params: {
+export async function resolveDisputeByAdmin(params: {
   adminUser: UserProfile;
   disputeId: string;
   status: DisputeStatus;
   adminResolutionNote: string;
-}): Dispute {
-  const { disputeId, status, adminResolutionNote } = params;
-  const dbLocal = loadDatabase();
-  const idx = dbLocal.disputes.findIndex((d) => d.id === disputeId);
+}): Promise<Dispute> {
+  const { adminUser, disputeId, status, adminResolutionNote } = params;
+  if (adminUser.role !== 'admin') {
+    throw new Error('Accès réservé à l’administrateur.');
+  }
+
+  const idx = memoryState.disputes.findIndex((d) => d.id === disputeId);
   if (idx === -1) throw new Error('Litige introuvable.');
 
   const now = new Date().toISOString();
   const updated: Dispute = {
-    ...dbLocal.disputes[idx],
+    ...memoryState.disputes[idx],
     status,
     adminResolutionNote: adminResolutionNote.trim(),
     resolvedAt: status.startsWith('resolu') ? now : null,
   };
 
-  dbLocal.disputes[idx] = updated;
-  saveDatabase(dbLocal);
+  try {
+    await updateDoc(doc(db, 'disputes', disputeId), {
+      status,
+      adminResolutionNote: updated.adminResolutionNote,
+      resolvedAt: updated.resolvedAt,
+    });
+  } catch (e) {
+    handleFirestoreError(e, OperationType.UPDATE, `disputes/${disputeId}`);
+  }
+
+  memoryState.disputes[idx] = updated;
+  notifyLocalListeners();
   return updated;
 }
 
+// =============================================================================
+// NOTIFICATIONS
+// =============================================================================
+
 export function getNotificationsForUser(uid: string): AppNotification[] {
-  const dbLocal = loadDatabase();
-  return dbLocal.notifications
+  return memoryState.notifications
     .filter((n) => n.recipientId === uid)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, 12);
+    .slice(0, 15);
 }
 
-export function markNotificationRead(uid: string, notificationId: string): void {
-  const dbLocal = loadDatabase();
-  dbLocal.notifications = dbLocal.notifications.map((n) =>
+export async function markNotificationRead(uid: string, notificationId: string): Promise<void> {
+  memoryState.notifications = memoryState.notifications.map((n) =>
     n.id === notificationId && n.recipientId === uid ? { ...n, read: true } : n
   );
-  saveDatabase(dbLocal);
+
+  try {
+    await updateDoc(doc(db, 'notifications', notificationId), { read: true });
+  } catch (e) {
+    console.warn('Note notification update Firestore:', e);
+  }
+
+  notifyLocalListeners();
 }
 
-export function markAllNotificationsRead(uid: string): void {
-  const dbLocal = loadDatabase();
-  dbLocal.notifications = dbLocal.notifications.map((n) =>
+export async function markAllNotificationsRead(uid: string): Promise<void> {
+  const unread = memoryState.notifications.filter(
+    (n) => n.recipientId === uid && !n.read
+  );
+  memoryState.notifications = memoryState.notifications.map((n) =>
     n.recipientId === uid ? { ...n, read: true } : n
   );
-  saveDatabase(dbLocal);
+
+  for (const n of unread) {
+    try {
+      await updateDoc(doc(db, 'notifications', n.id), { read: true });
+    } catch {
+      // Ignorer
+    }
+  }
+
+  notifyLocalListeners();
 }
+
+// =============================================================================
+// USERS & PROFILE PERSISTENCE
+// =============================================================================
 
 export function getAllUsers(): UserProfile[] {
-  return loadDatabase().users;
+  return memoryState.users;
 }
 
-export function registerNewClientProfile(params: {
+export async function fetchUserProfileFromFirestore(uid: string): Promise<UserProfile | null> {
+  try {
+    const userSnap = await getDoc(doc(db, 'users', uid));
+    if (userSnap.exists()) {
+      const data = userSnap.data() as UserProfile;
+      const idx = memoryState.users.findIndex((u) => u.uid === uid);
+      if (idx >= 0) {
+        memoryState.users[idx] = data;
+      } else {
+        memoryState.users.push(data);
+      }
+      return data;
+    }
+    return null;
+  } catch (e) {
+    console.warn('Erreur lecture profil utilisateur Firestore :', e);
+    return memoryState.users.find((u) => u.uid === uid) || null;
+  }
+}
+
+export async function registerNewClientProfile(params: {
+  uid: string;
   phone: string;
   fullName: string;
   recoveryEmail?: string;
   niameyZone: string;
   gpsLocation?: { lat: number; lng: number };
   password?: string;
-}): UserProfile {
+}): Promise<UserProfile> {
   const normPhone = normalizeNigerPhone(params.phone);
-  const dbLocal = loadDatabase();
+  const syntheticEmail = phoneToSyntheticEmail(normPhone);
+
   const newUser: UserProfile = {
-    uid: `client-${Date.now().toString().slice(-5)}`,
+    uid: params.uid,
     phone: normPhone,
-    syntheticEmail: phoneToSyntheticEmail(normPhone),
+    syntheticEmail,
     recoveryEmail: params.recoveryEmail?.trim() || undefined,
     fullName: params.fullName.trim(),
     role: 'client',
@@ -1053,8 +1288,19 @@ export function registerNewClientProfile(params: {
     createdAt: new Date().toISOString(),
   };
 
-  dbLocal.users.push(newUser);
-  saveDatabase(dbLocal);
+  try {
+    await setDoc(doc(db, 'users', params.uid), newUser);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${params.uid}`);
+  }
+
+  const existingIdx = memoryState.users.findIndex((u) => u.uid === params.uid);
+  if (existingIdx >= 0) {
+    memoryState.users[existingIdx] = newUser;
+  } else {
+    memoryState.users.push(newUser);
+  }
+  notifyLocalListeners();
   return newUser;
 }
 
@@ -1068,39 +1314,41 @@ export async function updateUserPassword(params: {
     throw new Error('Le nouveau mot de passe doit comporter au moins 4 caractères.');
   }
 
-  const dbLocal = loadDatabase();
-  const idx = dbLocal.users.findIndex((u) => u.uid === uid);
-  if (idx === -1) {
-    throw new Error('Compte utilisateur introuvable.');
-  }
+  const idx = memoryState.users.findIndex((u) => u.uid === uid);
+  const user = idx >= 0 ? memoryState.users[idx] : null;
 
-  const user = dbLocal.users[idx];
-  const expectedOld = user.password || (user.role === 'admin' ? '1234' : 'bukata2026');
-  const isMatch =
-    oldPassword.trim() === expectedOld ||
-    (user.role === 'admin' &&
-      (expectedOld === 'admin2026' || !user.password) &&
-      oldPassword.trim() === '1234');
-
-  if (!isMatch) {
-    throw new Error('L’ancien mot de passe saisi est incorrect.');
+  if (auth.currentUser && auth.currentUser.uid === uid) {
+    try {
+      await updatePassword(auth.currentUser, newPassword.trim());
+    } catch (authErr) {
+      console.warn('Mise à jour mot de passe Firebase Auth :', authErr);
+    }
   }
 
   const updatedUser: UserProfile = {
-    ...user,
+    ...(user || {
+      uid,
+      phone: '22790000000',
+      syntheticEmail: '22790000000@bukata.app',
+      fullName: 'Utilisateur',
+      role: 'client',
+      createdAt: new Date().toISOString(),
+    }),
     password: newPassword.trim(),
   };
 
-  dbLocal.users[idx] = updatedUser;
-  saveDatabase(dbLocal);
-
-  // Synchronisation avec Firestore
   try {
-    const userRef = doc(db, 'users', uid);
-    await setDoc(userRef, { password: newPassword.trim() }, { merge: true });
+    await setDoc(doc(db, 'users', uid), { password: newPassword.trim() }, { merge: true });
   } catch (err) {
-    console.warn('Note: mot de passe sauvegardé localement, synchronisation Firestore:', err);
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
   }
 
+  if (idx >= 0) {
+    memoryState.users[idx] = updatedUser;
+  } else {
+    memoryState.users.push(updatedUser);
+  }
+
+  notifyLocalListeners();
   return updatedUser;
 }

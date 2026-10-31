@@ -124,6 +124,24 @@
       },
       "required": ["recipientId", "title", "message", "read"]
     },
+    "ServiceVertical": {
+      "title": "ServiceVertical",
+      "description": "Business service verticals offered in Niamey (IT, Tutoring, Electrical, etc.).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 120 },
+        "shortTitle": { "type": "string", "maxLength": 60 },
+        "billingModelLabel": { "type": "string", "maxLength": 120 },
+        "commissionRuleLabel": { "type": "string", "maxLength": 120 },
+        "settlementCycle": { "type": "string", "enum": ["hebdomadaire", "mensuel", "apres_intervention"] },
+        "settlementCycleLabel": { "type": "string", "maxLength": 100 },
+        "targetPartnerCapacity": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "examples": { "type": "array" }
+      },
+      "required": ["id", "title", "shortTitle", "billingModelLabel", "commissionRuleLabel", "settlementCycle", "description"]
+    },
     "CommissionSetting": {
       "title": "CommissionSetting",
       "description": "Global commission rates by vertical in Niamey.",
@@ -142,6 +160,10 @@
     "/partners/{partnerId}": {
       "schema": { "$ref": "#/entities/Partner" },
       "description": "Verified partners in Niamey."
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/ServiceVertical" },
+      "description": "Service verticals available for clients and partners in Niamey."
     },
     "/requests/{requestId}": {
       "schema": { "$ref": "#/entities/ServiceRequest" },

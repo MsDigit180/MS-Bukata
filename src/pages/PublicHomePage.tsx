@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   BookOpen,
@@ -20,6 +20,8 @@ import {
   getReviewsForPartner,
   getServices,
   getVisiblePartnersForClient,
+  subscribePartners,
+  subscribeServices,
 } from '../services/dataService';
 import {
   formatNigerPhoneDisplay,
@@ -29,6 +31,7 @@ import {
   PartnerAggregatedStats,
   PartnerProfile,
   Review,
+  ServiceVertical,
   VerticalId,
 } from '../types/models';
 import { buildWhatsAppUrl } from '../utils/whatsapp';
@@ -36,7 +39,10 @@ import { buildWhatsAppUrl } from '../utils/whatsapp';
 export const PublicHomePage: React.FC = () => {
   const { currentUser } = useAuth();
   const navigate = useNavigate();
-  const services = getServices();
+  const [services, setServices] = useState<ServiceVertical[]>(() => getServices());
+  const [allVisiblePartners, setAllVisiblePartners] = useState<
+    Array<PartnerProfile & { stats: PartnerAggregatedStats }>
+  >(() => getVisiblePartnersForClient());
 
   const [activeTab, setActiveTab] = useState<VerticalId | 'all'>('all');
   const [selectedZone, setSelectedZone] = useState<string>('all');
@@ -45,7 +51,16 @@ export const PublicHomePage: React.FC = () => {
     reviews: Review[];
   } | null>(null);
 
-  const allVisiblePartners = getVisiblePartnersForClient();
+  useEffect(() => {
+    const unsubServices = subscribeServices((list) => setServices(list));
+    const unsubPartners = subscribePartners((list) => {
+      setAllVisiblePartners(list.filter((p) => p.status === 'actif'));
+    });
+    return () => {
+      unsubServices();
+      unsubPartners();
+    };
+  }, []);
 
   const filteredPartners = allVisiblePartners.filter((p) => {
     const matchVertical = activeTab === 'all' || p.verticalId === activeTab;
@@ -156,7 +171,12 @@ export const PublicHomePage: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {services.map((svc) => {
+          {services.length === 0 ? (
+            <div className="col-span-full py-12 px-4 text-center bg-white rounded-2xl border border-slate-200">
+              <p className="text-sm text-slate-500">Aucun service disponible pour le moment.</p>
+            </div>
+          ) : (
+            services.map((svc) => {
             const icon =
               svc.id === 'it_services' ? (
                 <Laptop className="w-5 h-5 text-blue-600" />
@@ -241,7 +261,8 @@ export const PublicHomePage: React.FC = () => {
                 </div>
               </div>
             );
-          })}
+          })
+        )}
         </div>
       </section>
 

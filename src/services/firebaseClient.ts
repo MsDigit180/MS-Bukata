@@ -1,10 +1,18 @@
 import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
-import { Auth, getAuth } from 'firebase/auth';
+import {
+  Auth,
+  browserLocalPersistence,
+  getAuth,
+  setPersistence,
+} from 'firebase/auth';
 import {
   Firestore,
   doc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -39,14 +47,33 @@ export const primaryApp: FirebaseApp =
   existingApps.find((a: FirebaseApp) => a.name === '[DEFAULT]') ||
   initializeApp(firebaseConfig);
 
-// CRITICAL: The app requires firestoreDatabaseId per firebase integration skill
-export const db: Firestore = getFirestore(
-  primaryApp,
-  firebaseConfig.firestoreDatabaseId
-);
+// Configure Auth persistence to browserLocalPersistence (persists session across browser reloads & closures)
 export const auth: Auth = getAuth(primaryApp);
+setPersistence(auth, browserLocalPersistence).catch((err) => {
+  console.warn('Auth local persistence warning:', err);
+});
 
-// Seconde instance Firebase App côté client : permet à l'admin de créer un compte Auth partenaire sans écraser sa propre session
+// CRITICAL: Initialize Firestore with IndexedDB offline persistence for PWA mobile-first
+let firestoreInstance: Firestore;
+try {
+  firestoreInstance = initializeFirestore(
+    primaryApp,
+    {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    },
+    firebaseConfig.firestoreDatabaseId
+  );
+} catch {
+  firestoreInstance = getFirestore(
+    primaryApp,
+    firebaseConfig.firestoreDatabaseId
+  );
+}
+export const db: Firestore = firestoreInstance;
+
+// Secondary Firebase App instance for admin creating a partner Auth account without dropping admin session
 export const secondaryPartnerApp: FirebaseApp =
   existingApps.find((a: FirebaseApp) => a.name === 'SecondaryPartnerCreator') ||
   initializeApp(firebaseConfig, 'SecondaryPartnerCreator');
@@ -81,11 +108,11 @@ export function handleFirestoreError(
 // Test initial connection as required by skill
 export async function testConnection(): Promise<boolean> {
   try {
-    await getDocFromServer(doc(db, 'settings', 'connection_test'));
+    await getDocFromServer(doc(db, 'settings', 'commissions'));
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('Firebase client is offline or network unavailable.');
+      console.warn('Firebase client is offline (IndexedDB local cache will be used).');
     }
     return false;
   }

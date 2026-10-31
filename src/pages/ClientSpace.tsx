@@ -22,6 +22,7 @@ import {
   getServices,
   getVisiblePartnersForClient,
   submitClientReview,
+  subscribeRequestsForUser,
 } from '../services/dataService';
 import {
   NIAMEY_ZONES,
@@ -95,29 +96,31 @@ export const ClientSpace: React.FC = () => {
       setSelectedPartnerId(visible[0].uid);
     }
     if (currentUser) {
-      setMyRequests(
-        getRequestsForUser(
-          currentUser.role === 'client'
-            ? currentUser
-            : {
-                uid: 'client-amini-001',
-                phone: '22796112233',
-                syntheticEmail: '22796112233@bukata.app',
-                fullName: 'Aminatou Mahamadou',
-                role: 'client',
-                createdAt: '',
-              },
-          { statusFilter }
-        )
-      );
+      setMyRequests(getRequestsForUser(currentUser, { statusFilter }));
     }
   };
 
   useEffect(() => {
     loadData();
+
+    // Abonnement en direct aux demandes Firestore du client
+    let unsubRequests: (() => void) | undefined;
+    if (currentUser) {
+      unsubRequests = subscribeRequestsForUser(currentUser, (reqs: ServiceRequest[]) => {
+        if (statusFilter === 'all') {
+          setMyRequests(reqs);
+        } else {
+          setMyRequests(reqs.filter((r: ServiceRequest) => r.status === statusFilter));
+        }
+      });
+    }
+
     const handler = () => loadData();
     window.addEventListener('bukata-db-updated', handler);
-    return () => window.removeEventListener('bukata-db-updated', handler);
+    return () => {
+      if (unsubRequests) unsubRequests();
+      window.removeEventListener('bukata-db-updated', handler);
+    };
   }, [selectedVertical, currentUser, statusFilter]);
 
   const activeService = services.find((s) => s.id === selectedVertical) || services[0];
@@ -214,11 +217,11 @@ export const ClientSpace: React.FC = () => {
     }
   };
 
-  const handleDisputeSubmit = (e: React.FormEvent) => {
+  const handleDisputeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!disputeTargetReq || !currentUser) return;
     try {
-      createDispute({
+      await createDispute({
         actor: currentUser,
         requestId: disputeTargetReq.id,
         reason: disputeReason,
@@ -352,7 +355,17 @@ export const ClientSpace: React.FC = () => {
           </div>
 
           <div className="space-y-3">
-            {partners.map((partner) => {
+            {partners.length === 0 ? (
+              <div className="p-8 text-center bg-white rounded-2xl border border-slate-200 space-y-2">
+                <p className="text-sm font-semibold text-slate-700">
+                  Aucun partenaire disponible pour le moment
+                </p>
+                <p className="text-xs text-slate-500">
+                  Aucun prestataire actif n’est enregistré pour cette filière dans la base Firestore.
+                </p>
+              </div>
+            ) : (
+              partners.map((partner) => {
               const isChosen = partner.uid === selectedPartner?.uid;
               return (
                 <div
@@ -434,7 +447,8 @@ export const ClientSpace: React.FC = () => {
                   </div>
                 </div>
               );
-            })}
+            })
+          )}
           </div>
         </div>
 

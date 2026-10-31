@@ -21,6 +21,7 @@ import {
   getPartnerById,
   getRequestsForUser,
   isRequestOverdue48h,
+  subscribeRequestsForUser,
   updateRequestStatusByPartner,
 } from '../services/dataService';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
@@ -49,7 +50,7 @@ export const PartnerSpace: React.FC = () => {
   const [showPasswordModal, setShowPasswordModal] = useState(false);
 
   const effectivePartnerUid =
-    currentUser?.role === 'partner' ? currentUser.uid : 'partner-it-001';
+    currentUser?.role === 'partner' ? currentUser.uid : '';
 
   const [partnerData, setPartnerData] = useState<
     (PartnerProfile & { stats: PartnerAggregatedStats }) | null
@@ -66,6 +67,11 @@ export const PartnerSpace: React.FC = () => {
   const [simulateTamperedSubmission, setSimulateTamperedSubmission] = useState(false);
 
   const loadPartnerWorkspace = () => {
+    if (!effectivePartnerUid) {
+      setPartnerData(null);
+      setRequests([]);
+      return;
+    }
     const profile = getPartnerById(effectivePartnerUid);
     setPartnerData(profile);
     if (profile) {
@@ -87,13 +93,36 @@ export const PartnerSpace: React.FC = () => {
 
   useEffect(() => {
     loadPartnerWorkspace();
+
+    // Abonnement temps réel aux demandes assignées au partenaire
+    let unsub: (() => void) | undefined;
+    if (currentUser?.role === 'partner') {
+      unsub = subscribeRequestsForUser(currentUser, (reqs) => {
+        if (statusFilter === 'all') {
+          setRequests(reqs);
+        } else {
+          setRequests(reqs.filter((r) => r.status === statusFilter));
+        }
+      });
+    }
+
     const handler = () => loadPartnerWorkspace();
     window.addEventListener('bukata-db-updated', handler);
-    return () => window.removeEventListener('bukata-db-updated', handler);
-  }, [effectivePartnerUid, statusFilter]);
+    return () => {
+      if (unsub) unsub();
+      window.removeEventListener('bukata-db-updated', handler);
+    };
+  }, [effectivePartnerUid, statusFilter, currentUser]);
 
   if (!partnerData) {
-    return null;
+    return (
+      <div className="max-w-md mx-auto py-16 px-4 text-center space-y-3 bg-white rounded-2xl border border-slate-200 mt-8">
+        <h2 className="text-base font-bold text-slate-900">Espace Partenaire</h2>
+        <p className="text-xs text-slate-500">
+          Aucun profil partenaire actif associé à votre compte. Les profils partenaires sont activés par l'administrateur dans Firestore.
+        </p>
+      </div>
+    );
   }
 
   const commissionSettings = getCommissionSettings();

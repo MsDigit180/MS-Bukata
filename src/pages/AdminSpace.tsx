@@ -67,17 +67,7 @@ export const AdminSpace: React.FC = () => {
   const { currentUser } = useAuth();
   const [showPasswordModal, setShowPasswordModal] = useState(false);
 
-  const effectiveAdmin =
-    currentUser?.role === 'admin'
-      ? currentUser
-      : {
-          uid: 'admin-ms-001',
-          phone: '22790000000',
-          syntheticEmail: '22790000000@bukata.app',
-          fullName: 'MS (Administrateur Bukata)',
-          role: 'admin' as const,
-          createdAt: '',
-        };
+  const effectiveAdmin = currentUser as UserProfile;
 
   const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
   const [partners, setPartners] = useState<
@@ -98,16 +88,15 @@ export const AdminSpace: React.FC = () => {
   const [showCreatePartnerModal, setShowCreatePartnerModal] = useState(false);
   const [newPartnerName, setNewPartnerName] = useState('');
   const [newBusinessName, setNewBusinessName] = useState('');
-  const [newPhone, setNewPhone] = useState('97 88 99 00');
-  const [newTempPassword, setNewTempPassword] = useState('Partenaire2026!');
+  const [newPhone, setNewPhone] = useState('');
+  const [newTempPassword, setNewTempPassword] = useState('');
   const [newVertical, setNewVertical] = useState<VerticalId>('it_services');
-  const [newPriceLabel, setNewPriceLabel] = useState('15 000 – 35 000 FCFA / intervention');
-  const [newBasePrice, setNewBasePrice] = useState('15000');
+  const [newPriceLabel, setNewPriceLabel] = useState('');
+  const [newBasePrice, setNewBasePrice] = useState('');
   const [newBio, setNewBio] = useState('');
-  const [newAvailability, setNewAvailability] = useState('Lun–Sam · 08h00 à 19h00');
+  const [newAvailability, setNewAvailability] = useState('');
   const [newSelectedZones, setNewSelectedZones] = useState<string[]>([
     NIAMEY_ZONES[0],
-    NIAMEY_ZONES[1],
   ]);
   const [newCustomElecRate, setNewCustomElecRate] = useState('11');
   const [newInitialStatus, setNewInitialStatus] = useState<PartnerStatus>('actif');
@@ -128,11 +117,11 @@ export const AdminSpace: React.FC = () => {
 
   const services = getServices();
 
-  const handleCreateFiliere = (e: React.FormEvent) => {
+  const handleCreateFiliere = async (e: React.FormEvent) => {
     e.preventDefault();
     setBanner(null);
     try {
-      createServiceVertical(effectiveAdmin, {
+      await createServiceVertical(effectiveAdmin, {
         title: newFiliereTitle,
         description: newFiliereDesc,
         billingModelLabel: newFiliereBilling,
@@ -151,11 +140,11 @@ export const AdminSpace: React.FC = () => {
     }
   };
 
-  const handleDeleteFiliere = (filiereId: string, title: string) => {
+  const handleDeleteFiliere = async (filiereId: string, title: string) => {
     if (!window.confirm(`Êtes-vous sûr de vouloir supprimer la filière "${title}" ?`)) return;
     setBanner(null);
     try {
-      deleteServiceVertical(effectiveAdmin, filiereId);
+      await deleteServiceVertical(effectiveAdmin, filiereId);
       setBanner({ type: 'success', text: `Filière "${title}" supprimée.` });
       loadAdminData();
     } catch (err) {
@@ -341,7 +330,7 @@ export const AdminSpace: React.FC = () => {
     }
   };
 
-  const handleSaveCommissionGrid = (e: React.FormEvent) => {
+  const handleSaveCommissionGrid = async (e: React.FormEvent) => {
     e.preventDefault();
     setBanner(null);
     try {
@@ -349,7 +338,7 @@ export const AdminSpace: React.FC = () => {
       const tutVal = parseInt(tutRateInput, 10) || 10;
       const elecVal = Math.min(12, Math.max(10, parseInt(elecDefaultInput, 10) || 11));
 
-      updateCommissionSettings(effectiveAdmin, {
+      await updateCommissionSettings(effectiveAdmin, {
         it_services: { defaultRate: itVal, settlementCycle: 'hebdomadaire' },
         tutoring: { defaultRate: tutVal, settlementCycle: 'mensuel' },
         electrical: {
@@ -361,7 +350,7 @@ export const AdminSpace: React.FC = () => {
       });
       setBanner({
         type: 'success',
-        text: 'Grille settings/commissions mise à jour.',
+        text: 'Grille settings/commissions mise à jour avec succès.',
       });
       loadAdminData();
     } catch (err) {
@@ -372,11 +361,11 @@ export const AdminSpace: React.FC = () => {
     }
   };
 
-  const handleResolveDispute = (e: React.FormEvent) => {
+  const handleResolveDispute = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resolvingDispute) return;
     try {
-      resolveDisputeByAdmin({
+      await resolveDisputeByAdmin({
         adminUser: effectiveAdmin,
         disputeId: resolvingDispute.id,
         status: resolutionStatus,
@@ -402,6 +391,17 @@ export const AdminSpace: React.FC = () => {
       prev.includes(zone) ? prev.filter((z) => z !== zone) : [...prev, zone]
     );
   };
+
+  if (!effectiveAdmin || effectiveAdmin.role !== 'admin') {
+    return (
+      <div className="max-w-md mx-auto py-16 px-4 text-center space-y-3 bg-white rounded-2xl border border-slate-200 mt-8">
+        <h2 className="text-base font-bold text-slate-900">Console d'administration réservée</h2>
+        <p className="text-xs text-slate-500">
+          Vous devez être connecté avec un compte administrateur validé dans Firestore pour accéder à cette interface.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-8">
@@ -639,52 +639,58 @@ export const AdminSpace: React.FC = () => {
           </div>
 
           <div className="divide-y divide-slate-200">
-            {partners.map((p) => (
-              <div
-                key={p.uid}
-                className="py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-              >
-                <div className="space-y-1 max-w-3xl">
-                  <div className="flex items-center flex-wrap gap-2 text-xs">
-                    <span className="font-bold text-sm text-slate-900">
-                      {p.businessName}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="text-slate-500">{p.fullName}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums text-slate-500">+{p.phone}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className={`font-semibold ${p.status === 'actif' ? 'text-emerald-700' : p.status === 'suspendu' ? 'text-red-700' : 'text-amber-700'}`}>
-                      {p.status.toUpperCase()}
-                    </span>
+            {partners.length === 0 ? (
+              <p className="py-12 text-center text-xs text-slate-500">
+                Aucun compte partenaire enregistré dans la base Firestore.
+              </p>
+            ) : (
+              partners.map((p) => (
+                <div
+                  key={p.uid}
+                  className="py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                >
+                  <div className="space-y-1 max-w-3xl">
+                    <div className="flex items-center flex-wrap gap-2 text-xs">
+                      <span className="font-bold text-sm text-slate-900">
+                        {p.businessName}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-slate-500">{p.fullName}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums text-slate-500">+{p.phone}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className={`font-semibold ${p.status === 'actif' ? 'text-emerald-700' : p.status === 'suspendu' ? 'text-red-700' : 'text-amber-700'}`}>
+                        {p.status.toUpperCase()}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600">{p.bio || 'Aucune biographie renseignée.'}</p>
                   </div>
-                  <p className="text-xs text-slate-600">{p.bio}</p>
-                </div>
 
-                <div className="flex items-center flex-wrap gap-2 shrink-0">
-                  {p.status !== 'actif' && (
-                    <button
-                      type="button"
-                      onClick={() => handlePartnerStatusChange(p.uid, 'actif')}
-                      className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center gap-1 cursor-pointer"
-                    >
-                      <UserCheck className="w-3.5 h-3.5" />
-                      <span>Activer</span>
-                    </button>
-                  )}
-                  {p.status !== 'suspendu' && (
-                    <button
-                      type="button"
-                      onClick={() => handlePartnerStatusChange(p.uid, 'suspendu')}
-                      className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-red-700 bg-white border border-slate-200 hover:bg-red-50 rounded-lg flex items-center gap-1 cursor-pointer"
-                    >
-                      <UserX className="w-3.5 h-3.5" />
-                      <span>Suspendre</span>
-                    </button>
-                  )}
+                  <div className="flex items-center flex-wrap gap-2 shrink-0">
+                    {p.status !== 'actif' && (
+                      <button
+                        type="button"
+                        onClick={() => handlePartnerStatusChange(p.uid, 'actif')}
+                        className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center gap-1 cursor-pointer"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>Activer</span>
+                      </button>
+                    )}
+                    {p.status !== 'suspendu' && (
+                      <button
+                        type="button"
+                        onClick={() => handlePartnerStatusChange(p.uid, 'suspendu')}
+                        className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-red-700 bg-white border border-slate-200 hover:bg-red-50 rounded-lg flex items-center gap-1 cursor-pointer"
+                      >
+                        <UserX className="w-3.5 h-3.5" />
+                        <span>Suspendre</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </section>
       )}
@@ -697,30 +703,36 @@ export const AdminSpace: React.FC = () => {
               Commissions par partenaire
             </h2>
             <div className="divide-y divide-slate-200">
-              {partners.map((p) => (
-                <div
-                  key={p.uid}
-                  className="py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                >
-                  <div className="space-y-1">
-                    <p className="font-bold text-sm text-slate-900">{p.businessName}</p>
-                    <p className="text-xs font-mono tabular-nums text-slate-600">
-                      Total dû : <strong className="text-amber-800">{p.stats.unpaidCommissionTotal.toLocaleString('fr-FR')} FCFA</strong> · Réglé : {p.stats.paidCommissionTotal.toLocaleString('fr-FR')} FCFA
-                    </p>
-                  </div>
+              {partners.length === 0 ? (
+                <p className="py-8 text-center text-xs text-slate-500">
+                  Aucun partenaire enregistré pour le suivi des commissions.
+                </p>
+              ) : (
+                partners.map((p) => (
+                  <div
+                    key={p.uid}
+                    className="py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1">
+                      <p className="font-bold text-sm text-slate-900">{p.businessName}</p>
+                      <p className="text-xs font-mono tabular-nums text-slate-600">
+                        Total dû : <strong className="text-amber-800">{p.stats.unpaidCommissionTotal.toLocaleString('fr-FR')} FCFA</strong> · Réglé : {p.stats.paidCommissionTotal.toLocaleString('fr-FR')} FCFA
+                      </p>
+                    </div>
 
-                  {p.stats.unpaidCommissionTotal > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => handleMarkAllPartnerPaid(p.uid, p.businessName)}
-                      className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Wallet className="w-3.5 h-3.5" />
-                      <span>Marquer tout réglé</span>
-                    </button>
-                  )}
-                </div>
-              ))}
+                    {p.stats.unpaidCommissionTotal > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleMarkAllPartnerPaid(p.uid, p.businessName)}
+                        className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Wallet className="w-3.5 h-3.5" />
+                        <span>Marquer tout réglé</span>
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           </section>
 
@@ -798,30 +810,36 @@ export const AdminSpace: React.FC = () => {
           </div>
 
           <div className="divide-y divide-slate-200">
-            {disputes.map((d) => (
-              <div
-                key={d.id}
-                className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs"
-              >
-                <div>
-                  <p className="font-bold text-slate-900">
-                    #{d.id} · Demande #{d.requestId} ({d.status})
-                  </p>
-                  <p className="text-slate-600 mt-1">{d.reason}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setResolvingDispute(d);
-                    setResolutionStatus('resolu_client');
-                    setResolutionNote(d.adminResolutionNote || '');
-                  }}
-                  className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer shrink-0"
+            {disputes.length === 0 ? (
+              <p className="py-8 text-center text-xs text-slate-500">
+                Aucun litige signalé pour le moment.
+              </p>
+            ) : (
+              disputes.map((d) => (
+                <div
+                  key={d.id}
+                  className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs"
                 >
-                  Statuer
-                </button>
-              </div>
-            ))}
+                  <div>
+                    <p className="font-bold text-slate-900">
+                      #{d.id} · Demande #{d.requestId} ({d.status})
+                    </p>
+                    <p className="text-slate-600 mt-1">{d.reason}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResolvingDispute(d);
+                      setResolutionStatus('resolu_client');
+                      setResolutionNote(d.adminResolutionNote || '');
+                    }}
+                    className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer shrink-0"
+                  >
+                    Statuer
+                  </button>
+                </div>
+              ))
+            )}
           </div>
         </section>
       )}

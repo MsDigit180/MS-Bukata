@@ -21,7 +21,6 @@ import {
   getNotificationsForUser,
   markAllNotificationsRead,
   markNotificationRead,
-  resetDemoDatabase,
 } from '../services/dataService';
 import { formatNigerPhoneDisplay } from '../services/firebaseClient';
 import { AppNotification } from '../types/models';
@@ -227,21 +226,6 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               {unreadCount > 0 && (
                 <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-emerald-600 ring-2 ring-white"></span>
               )}
-            </button>
-          )}
-
-          {/* Reset button only visible to admin for easy pilot testing */}
-          {currentUser?.role === 'admin' && (
-            <button
-              type="button"
-              onClick={() => {
-                resetDemoDatabase();
-                refreshUserState();
-              }}
-              title="Réinitialiser la base de données de test"
-              className="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
             </button>
           )}
 

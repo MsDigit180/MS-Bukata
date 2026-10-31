@@ -2,13 +2,17 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Global Safety Net default-deny
+    // Default safety deny-all
     match /{document=**} {
       allow read, write: if false;
     }
 
     function isAuthenticated() {
       return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
     }
 
     function getUserData() {
@@ -23,13 +27,6 @@ service cloud.firestore {
       );
     }
 
-    function isClient() {
-      return isAuthenticated() && (
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && getUserData().role == 'client') ||
-        isAdmin()
-      );
-    }
-
     function isPartner() {
       return isAuthenticated() && (
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && getUserData().role == 'partner') ||
@@ -37,30 +34,34 @@ service cloud.firestore {
       );
     }
 
-    function isValidId(id) {
-      return id is string && id.size() > 0 && id.size() <= 128;
-    }
-
-    // Collection: users/{userId}
+    // =========================================================================
+    // 1. USERS COLLECTION (users/{userId})
+    // Un utilisateur ne peut lire et modifier que ses propres données.
+    // L'attribution de 'admin' est strictement bloquée pour un utilisateur ordinaire.
+    // =========================================================================
     match /users/{userId} {
-      allow read: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+      allow read: if isAuthenticated() && (isOwner(userId) || isAdmin());
 
       allow create: if isAuthenticated() && (
-        (request.auth.uid == userId && request.resource.data.role == 'client') ||
+        (isOwner(userId) && request.resource.data.role == 'client') ||
         isAdmin()
       );
 
       allow update: if isAuthenticated() && (
-        (request.auth.uid == userId && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'uid', 'createdAt'])) ||
+        (isOwner(userId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'uid', 'createdAt'])) ||
         isAdmin()
       );
 
       allow delete: if isAdmin();
     }
 
-    // Collection: partners/{partnerId}
+    // =========================================================================
+    // 2. PARTNERS COLLECTION (partners/{partnerId})
+    // Lecture publique pour afficher les professionnels vérifiés sur la vitrine.
+    // Gestion réservée à l'administrateur ou modifications non sensibles par le partenaire lui-même.
+    // =========================================================================
     match /partners/{partnerId} {
-      allow read: if isAuthenticated();
+      allow read: if true;
       allow create, delete: if isAdmin();
       allow update: if isAdmin() || (
         isPartner() && request.auth.uid == partnerId &&
@@ -68,13 +69,31 @@ service cloud.firestore {
       );
     }
 
-    // Collection: settings/{docId}
-    match /settings/{docId} {
-      allow read: if isAuthenticated();
+    // =========================================================================
+    // 3. SERVICES VERTICALS COLLECTION (services/{serviceId})
+    // Lecture publique pour permettre la navigation sans compte sur l'accueil.
+    // Création / modification / suppression réservées à l'administrateur.
+    // =========================================================================
+    match /services/{serviceId} {
+      allow read: if true;
       allow write: if isAdmin();
     }
 
-    // Collection: requests/{requestId}
+    // =========================================================================
+    // 4. SETTINGS COLLECTION (settings/{docId})
+    // Grille de commissions et configurations. Lecture publique, écriture admin.
+    // =========================================================================
+    match /settings/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // =========================================================================
+    // 5. SERVICE REQUESTS COLLECTION (requests/{requestId})
+    // Client crée et lit ses propres demandes.
+    // Partenaire voit et met à jour les demandes qui lui sont assignées.
+    // Administrateur a un accès complet.
+    // =========================================================================
     match /requests/{requestId} {
       allow read: if isAuthenticated() && (
         resource.data.clientId == request.auth.uid ||
@@ -83,14 +102,17 @@ service cloud.firestore {
       );
 
       allow create: if isAuthenticated() && (
-        request.resource.data.clientId == request.auth.uid || isAdmin()
+        (request.resource.data.clientId == request.auth.uid && request.resource.data.status == 'en_attente') ||
+        isAdmin()
       );
 
       allow update: if isAuthenticated() && (
+        // Client : peut annuler si en_attente, ou marquer hasReview après clôture
         (resource.data.clientId == request.auth.uid && (
           (resource.data.status == 'en_attente' && request.resource.data.status == 'annulee') ||
           (resource.data.status == 'terminee' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hasReview', 'updatedAt']))
         )) ||
+        // Partenaire assigné : transition d'état et déclaration de fin de mission
         (resource.data.partnerId == request.auth.uid && (
           (resource.data.status == 'en_attente' && request.resource.data.status in ['acceptee', 'refusee']) ||
           (resource.data.status == 'acceptee' && request.resource.data.status == 'en_cours') ||
@@ -102,16 +124,23 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Collection: reviews/{requestId}
+    // =========================================================================
+    // 6. REVIEWS COLLECTION (reviews/{requestId})
+    // Lecture publique pour la confiance client.
+    // Écriture par le client ayant effectué la demande ou l'admin.
+    // =========================================================================
     match /reviews/{requestId} {
-      allow read: if isAuthenticated();
+      allow read: if true;
       allow create: if isAuthenticated() && (
         request.resource.data.clientId == request.auth.uid || isAdmin()
       );
       allow update, delete: if isAdmin();
     }
 
-    // Collection: disputes/{disputeId}
+    // =========================================================================
+    // 7. DISPUTES COLLECTION (disputes/{disputeId})
+    // Gestion des litiges et médiations.
+    // =========================================================================
     match /disputes/{disputeId} {
       allow read: if isAuthenticated() && (
         resource.data.openedByUid == request.auth.uid ||
@@ -119,11 +148,16 @@ service cloud.firestore {
         resource.data.partnerId == request.auth.uid ||
         isAdmin()
       );
-      allow create: if isAuthenticated();
+      allow create: if isAuthenticated() && (
+        request.resource.data.openedByUid == request.auth.uid || isAdmin()
+      );
       allow update, delete: if isAdmin();
     }
 
-    // Collection: notifications/{notificationId}
+    // =========================================================================
+    // 8. NOTIFICATIONS COLLECTION (notifications/{notificationId})
+    // Notifications in-app pour chaque utilisateur.
+    // =========================================================================
     match /notifications/{notificationId} {
       allow read: if isAuthenticated() && (
         resource.data.recipientId == request.auth.uid || isAdmin()
@@ -133,7 +167,9 @@ service cloud.firestore {
         (resource.data.recipientId == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])) ||
         isAdmin()
       );
-      allow delete: if isAdmin();
+      allow delete: if isAuthenticated() && (
+        resource.data.recipientId == request.auth.uid || isAdmin()
+      );
     }
   }
 }

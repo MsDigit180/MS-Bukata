@@ -10,15 +10,27 @@ interface RoleGuardProps {
 
 /**
  * RoleGuard : protège les espaces client, partenaire et admin.
- * Si l'utilisateur n'est pas connecté ou ne possède pas le rôle requis,
- * il est silencieusement redirigé sans révéler l'existence ou la structure interne.
+ * Attend la restauration de la session Firebase avant de décider d'une redirection,
+ * évitant toute éjection prématurée au rechargement de page.
  */
 export const RoleGuard: React.FC<RoleGuardProps> = ({ children, allowedRoles }) => {
-  const { currentUser } = useAuth();
+  const { currentUser, isAuthReady } = useAuth();
   const location = useLocation();
 
+  // Attendre la fin de l'initialisation de la session Firebase
+  if (!isAuthReady) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center space-y-3 px-4">
+        <div className="w-8 h-8 rounded-full border-2 border-slate-900 border-t-transparent animate-spin"></div>
+        <p className="text-xs text-slate-500 font-medium">
+          Restauration sécurisée de votre session...
+        </p>
+      </div>
+    );
+  }
+
   if (!currentUser) {
-    // Non authentifié : redirection vers la page de connexion unique en préservant l'intention
+    // Non authentifié : redirection vers la page de connexion avec préservation de l'intention
     return (
       <Navigate
         to="/connexion"
@@ -29,7 +41,7 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({ children, allowedRoles }) 
   }
 
   if (!allowedRoles.includes(currentUser.role)) {
-    // Rôle non autorisé : redirection furtive sans message révélateur
+    // Rôle non autorisé : redirection appropriée
     if (currentUser.role === 'client') return <Navigate to="/client" replace />;
     if (currentUser.role === 'partner') return <Navigate to="/partenaire" replace />;
     if (currentUser.role === 'admin') return <Navigate to="/admin" replace />;

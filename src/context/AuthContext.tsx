@@ -1,20 +1,24 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
   GoogleAuthProvider,
+  User as FirebaseUser,
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
-  onAuthStateChanged,
-  User as FirebaseUser,
 } from 'firebase/auth';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import {
-  getAllUsers,
+  fetchUserProfileFromFirestore,
   getPartnerById,
+  initFirestoreConfiguration,
   registerNewClientProfile,
-  syncInitialDataToFirestore,
   updateUserPassword,
 } from '../services/dataService';
 import {
   auth,
+  db,
   normalizeNigerPhone,
   phoneToSyntheticEmail,
   testConnection,
@@ -25,10 +29,10 @@ interface AuthContextValue {
   currentUser: UserProfile | null;
   firebaseUser: FirebaseUser | null;
   partnerProfile: (PartnerProfile & { stats: PartnerAggregatedStats }) | null;
+  isAuthReady: boolean;
   loginWithGoogle: () => Promise<UserProfile | null>;
   loginWithPhone: (phone: string, password: string) => Promise<UserProfile>;
   changePassword: (oldPassword: string, newPassword: string) => Promise<void>;
-  loginAsDemoUser: (uid: string) => UserProfile;
   registerClient: (params: {
     phone: string;
     password: string;
@@ -38,59 +42,79 @@ interface AuthContextValue {
     gpsLocation?: { lat: number; lng: number };
   }) => Promise<UserProfile>;
   logout: () => void;
-  switchDemoUser: (uid: string) => void;
   refreshUserState: () => void;
-  availableDemoUsers: UserProfile[];
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
-const ACTIVE_UID_KEY = 'ms_bukata_active_uid_v1';
-
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [users, setUsers] = useState<UserProfile[]>(() => getAllUsers());
-  const [currentUid, setCurrentUid] = useState<string | null>(() => {
-    return localStorage.getItem(ACTIVE_UID_KEY) || null;
-  });
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [partnerProfile, setPartnerProfile] = useState<
+    (PartnerProfile & { stats: PartnerAggregatedStats }) | null
+  >(null);
+  const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
+
+  // Recharge les données de l'espace partenaire si l'utilisateur possède ce rôle
+  const loadPartnerData = (uid: string) => {
+    const partner = getPartnerById(uid);
+    setPartnerProfile(partner);
+  };
 
   useEffect(() => {
-    // Initial connection test & Firestore seed
-    testConnection().then(() => syncInitialDataToFirestore());
+    // 1. Initialiser la connexion et synchroniser la configuration Firestore si nécessaire
+    testConnection().then(() => initFirestoreConfiguration());
 
-    const unsubscribe = onAuthStateChanged(auth, (fbUser: FirebaseUser | null) => {
+    // 2. Écouter la session Firebase Auth réelle et persistante
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser: FirebaseUser | null) => {
       setFirebaseUser(fbUser);
+
       if (fbUser) {
-        // If logged in via Google (e.g. MsLawali85@gmail.com)
-        const all = getAllUsers();
-        const existing = all.find(
-          (u) => u.uid === fbUser.uid || u.recoveryEmail === fbUser.email
-        );
-        if (existing) {
-          setCurrentUid(existing.uid);
-          localStorage.setItem(ACTIVE_UID_KEY, existing.uid);
-        } else {
-          // Add profile
-          const isAdminUser = fbUser.email === 'MsLawali85@gmail.com';
-          const newProfile: UserProfile = {
-            uid: fbUser.uid,
-            phone: '22790000000',
-            syntheticEmail: fbUser.email || 'user@bukata.app',
-            recoveryEmail: fbUser.email || undefined,
-            fullName: fbUser.displayName || 'Utilisateur Google',
-            role: isAdminUser ? 'admin' : 'client',
-            createdAt: new Date().toISOString(),
-          };
-          users.push(newProfile);
-          setUsers([...users]);
-          setCurrentUid(newProfile.uid);
-          localStorage.setItem(ACTIVE_UID_KEY, newProfile.uid);
+        try {
+          // Recharger le document utilisateur depuis Firestore users/{uid}
+          const userDocRef = doc(db, 'users', fbUser.uid);
+          const snap = await getDoc(userDocRef);
+
+          if (snap.exists()) {
+            const profile = snap.data() as UserProfile;
+            setCurrentUser(profile);
+            if (profile.role === 'partner') {
+              loadPartnerData(profile.uid);
+            } else {
+              setPartnerProfile(null);
+            }
+          } else {
+            // Création automatique du profil client par défaut (sans faux rôle admin)
+            const newProfile: UserProfile = {
+              uid: fbUser.uid,
+              phone: '22790000000',
+              syntheticEmail: fbUser.email || `${fbUser.uid}@bukata.app`,
+              recoveryEmail: fbUser.email || undefined,
+              fullName: fbUser.displayName || 'Utilisateur MS-Bukata',
+              role: 'client',
+              niameyZone: 'Plateau (Commune I)',
+              createdAt: new Date().toISOString(),
+            };
+
+            await setDoc(userDocRef, newProfile);
+            setCurrentUser(newProfile);
+            setPartnerProfile(null);
+          }
+        } catch (err) {
+          console.warn('Erreur chargement profil Firestore :', err);
         }
+      } else {
+        setCurrentUser(null);
+        setPartnerProfile(null);
       }
+
+      setIsAuthReady(true);
     });
 
     const handleDbUpdate = () => {
-      setUsers(getAllUsers());
+      if (currentUser?.role === 'partner') {
+        loadPartnerData(currentUser.uid);
+      }
     };
     window.addEventListener('bukata-db-updated', handleDbUpdate);
 
@@ -100,81 +124,70 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  const currentUser = users.find((u) => u.uid === currentUid) || null;
-  const partnerProfile =
-    currentUser?.role === 'partner' ? getPartnerById(currentUser.uid) : null;
-
   const loginWithGoogle = async (): Promise<UserProfile | null> => {
     const provider = new GoogleAuthProvider();
     const cred = await signInWithPopup(auth, provider);
-    const all = getAllUsers();
-    return all.find((u) => u.uid === cred.user.uid || u.recoveryEmail === cred.user.email) || null;
-  };
+    const userDocRef = doc(db, 'users', cred.user.uid);
+    const snap = await getDoc(userDocRef);
 
-  const switchDemoUser = (uid: string) => {
-    localStorage.setItem(ACTIVE_UID_KEY, uid);
-    setCurrentUid(uid);
-  };
+    if (snap.exists()) {
+      const profile = snap.data() as UserProfile;
+      setCurrentUser(profile);
+      if (profile.role === 'partner') loadPartnerData(profile.uid);
+      return profile;
+    }
 
-  const loginAsDemoUser = (uid: string): UserProfile => {
-    const all = getAllUsers();
-    const matched = all.find((u) => u.uid === uid);
-    if (!matched) throw new Error('Identifiants incorrects.');
-    localStorage.setItem(ACTIVE_UID_KEY, matched.uid);
-    setCurrentUid(matched.uid);
-    return matched;
+    const newProfile: UserProfile = {
+      uid: cred.user.uid,
+      phone: '22790000000',
+      syntheticEmail: cred.user.email || `${cred.user.uid}@bukata.app`,
+      recoveryEmail: cred.user.email || undefined,
+      fullName: cred.user.displayName || 'Client Google',
+      role: 'client',
+      niameyZone: 'Plateau (Commune I)',
+      createdAt: new Date().toISOString(),
+    };
+
+    await setDoc(userDocRef, newProfile);
+    setCurrentUser(newProfile);
+    return newProfile;
   };
 
   const loginWithPhone = async (phone: string, password: string): Promise<UserProfile> => {
     if (!password || password.trim().length === 0) {
-      throw new Error('Identifiants incorrects.');
+      throw new Error('Veuillez renseigner un mot de passe.');
     }
+
     const cleanPhone = phone.trim();
-    const rawDigits = cleanPhone.replace(/\D/g, '');
     const normPhone = normalizeNigerPhone(cleanPhone);
-    const synthetic = phoneToSyntheticEmail(cleanPhone);
+    const syntheticEmail = phoneToSyntheticEmail(normPhone);
 
-    const all = getAllUsers();
-    const matched = all.find(
-      (u) =>
-        u.phone === normPhone ||
-        u.phone === rawDigits ||
-        (u.phone.startsWith('227') && u.phone.slice(3) === rawDigits) ||
-        (rawDigits.startsWith('227') && u.phone === rawDigits.slice(3)) ||
-        u.syntheticEmail === synthetic ||
-        u.syntheticEmail === `${normPhone}@bukata.app`
-    );
-    if (!matched) {
-      // Message générique sans révéler si le compte existe ou non
-      throw new Error('Identifiants incorrects.');
+    try {
+      const cred = await signInWithEmailAndPassword(auth, syntheticEmail, password.trim());
+      const profile = await fetchUserProfileFromFirestore(cred.user.uid);
+      if (profile) {
+        setCurrentUser(profile);
+        if (profile.role === 'partner') loadPartnerData(profile.uid);
+        return profile;
+      }
+      throw new Error('Profil utilisateur introuvable dans la base Firestore.');
+    } catch (authError: unknown) {
+      const errorCode = (authError as { code?: string })?.code;
+      if (
+        errorCode === 'auth/wrong-password' ||
+        errorCode === 'auth/invalid-credential' ||
+        errorCode === 'auth/user-not-found'
+      ) {
+        throw new Error('Numéro de téléphone ou mot de passe incorrect.');
+      } else if (errorCode === 'auth/too-many-requests') {
+        throw new Error('Trop de tentatives. Veuillez patienter un instant.');
+      }
+      throw new Error(
+        authError instanceof Error
+          ? authError.message
+          : 'Numéro de téléphone ou mot de passe incorrect.'
+      );
     }
-
-    const expectedPassword =
-      matched.password || (matched.role === 'admin' ? '1234' : 'bukata2026');
-    const isPasswordValid =
-      password.trim() === expectedPassword ||
-      (matched.role === 'admin' &&
-        (expectedPassword === 'admin2026' || !matched.password) &&
-        password.trim() === '1234');
-
-    if (!isPasswordValid) {
-      throw new Error('Identifiants incorrects.');
-    }
-
-    localStorage.setItem(ACTIVE_UID_KEY, matched.uid);
-    setCurrentUid(matched.uid);
-    return matched;
-  };
-
-  const changePassword = async (oldPassword: string, newPassword: string): Promise<void> => {
-    if (!currentUser) throw new Error('Vous devez être connecté pour changer votre mot de passe.');
-    const updated = await updateUserPassword({
-      uid: currentUser.uid,
-      oldPassword,
-      newPassword,
-    });
-    setUsers(getAllUsers());
-    setCurrentUid(updated.uid);
   };
 
   const registerClient = async (params: {
@@ -185,31 +198,72 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     niameyZone: string;
     gpsLocation?: { lat: number; lng: number };
   }): Promise<UserProfile> => {
-    if (params.password.length < 4) {
+    if (params.password.trim().length < 4) {
       throw new Error('Le mot de passe doit comporter au moins 4 caractères.');
     }
-    const created = registerNewClientProfile({
-      phone: params.phone,
+
+    const normPhone = normalizeNigerPhone(params.phone);
+    const syntheticEmail = phoneToSyntheticEmail(normPhone);
+
+    let uid = '';
+    try {
+      const cred = await createUserWithEmailAndPassword(
+        auth,
+        syntheticEmail,
+        params.password.trim()
+      );
+      uid = cred.user.uid;
+    } catch (authErr: unknown) {
+      const code = (authErr as { code?: string })?.code;
+      if (code === 'auth/email-already-in-use') {
+        throw new Error('Ce numéro de téléphone est déjà enregistré. Veuillez vous connecter.');
+      }
+      throw new Error(
+        authErr instanceof Error
+          ? authErr.message
+          : 'Erreur lors de la création de votre compte sécurisé.'
+      );
+    }
+
+    const created = await registerNewClientProfile({
+      uid,
+      phone: normPhone,
       fullName: params.fullName,
       recoveryEmail: params.recoveryEmail,
       niameyZone: params.niameyZone,
       gpsLocation: params.gpsLocation,
       password: params.password,
     });
-    setUsers(getAllUsers());
-    localStorage.setItem(ACTIVE_UID_KEY, created.uid);
-    setCurrentUid(created.uid);
+
+    setCurrentUser(created);
     return created;
+  };
+
+  const changePassword = async (oldPassword: string, newPassword: string): Promise<void> => {
+    if (!currentUser) throw new Error('Vous devez être connecté pour changer votre mot de passe.');
+    const updated = await updateUserPassword({
+      uid: currentUser.uid,
+      oldPassword,
+      newPassword,
+    });
+    setCurrentUser(updated);
   };
 
   const logout = () => {
     firebaseSignOut(auth).catch(() => {});
-    localStorage.removeItem(ACTIVE_UID_KEY);
-    setCurrentUid(null);
+    setCurrentUser(null);
+    setPartnerProfile(null);
   };
 
   const refreshUserState = () => {
-    setUsers(getAllUsers());
+    if (currentUser) {
+      fetchUserProfileFromFirestore(currentUser.uid).then((p) => {
+        if (p) setCurrentUser(p);
+      });
+      if (currentUser.role === 'partner') {
+        loadPartnerData(currentUser.uid);
+      }
+    }
   };
 
   return (
@@ -218,15 +272,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         currentUser,
         firebaseUser,
         partnerProfile,
+        isAuthReady,
         loginWithGoogle,
         loginWithPhone,
         changePassword,
-        loginAsDemoUser,
         registerClient,
         logout,
-        switchDemoUser,
         refreshUserState,
-        availableDemoUsers: users,
       }}
     >
       {children}

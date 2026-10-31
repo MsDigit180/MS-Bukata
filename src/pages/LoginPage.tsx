@@ -100,9 +100,14 @@ export const LoginPage: React.FC = () => {
         });
         routeByUserRole(user);
       }
-    } catch {
-      // Architectural requirement: always show generic error message
-      setErrorMessage('Identifiants incorrects.');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : mode === 'login'
+          ? 'Identifiants incorrects.'
+          : 'Erreur lors de la création de votre compte.'
+      );
     } finally {
       setLoading(false);
     }

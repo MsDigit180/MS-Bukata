@@ -1,23 +1,16 @@
 import React, { useState } from 'react';
 import {
-  CheckCircle2,
-  Copy,
-  FileCode2,
   PlayCircle,
-  ShieldAlert,
   ShieldCheck,
-  Terminal,
   XCircle,
 } from 'lucide-react';
 import {
   getCommissionSettings,
-  getPartnerById,
-  getRequestsForUser,
   validateClosureSecurityRules,
 } from '../services/dataService';
+import { PartnerProfile, ServiceRequest } from '../types/models';
 
 export const ArchitectureDocsPage: React.FC = () => {
-  const [copied, setCopied] = useState(false);
   const [simulationResults, setSimulationResults] = useState<Array<{
     id: string;
     title: string;
@@ -27,22 +20,53 @@ export const ArchitectureDocsPage: React.FC = () => {
 
   const runAllSecuritySimulations = () => {
     const settings = getCommissionSettings();
-    const partnerIt = getPartnerById('partner-it-001') || undefined;
-    const allReqs = getRequestsForUser({
-      uid: 'admin-ms-001',
-      phone: '22790000000',
-      syntheticEmail: '22790000000@bukata.app',
-      fullName: 'MS',
-      role: 'admin',
-      createdAt: '',
-    });
-    const sampleReq = allReqs.find((r) => r.status === 'en_cours') || allReqs[0];
+    const samplePartner: PartnerProfile = {
+      uid: 'sim-partner-001',
+      fullName: 'Partenaire Test',
+      businessName: 'Test IT Niamey',
+      phone: '22790000002',
+      verticalId: 'it_services',
+      status: 'actif',
+      isExclusive: true,
+      indicativePriceLabel: '25 000 FCFA',
+      basePriceFcfa: 25000,
+      zones: ['Plateau (Commune I)'],
+      bio: 'Test',
+      availabilityNote: 'Disponible 7j/7',
+      warningCount: 0,
+      antiBypassAcceptedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+    };
+
+    const sampleReq: ServiceRequest = {
+      id: 'sim-req-001',
+      clientId: 'sim-client-001',
+      clientName: 'Client Test',
+      clientPhone: '22790000001',
+      partnerId: 'sim-partner-001',
+      partnerName: 'Partenaire Test',
+      partnerBusinessName: 'Test IT Niamey',
+      partnerPhone: '22790000002',
+      verticalId: 'it_services',
+      description: 'Prestation test',
+      urgency: 'normale',
+      status: 'en_cours',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      startedAt: new Date().toISOString(),
+      niameyZone: 'Plateau (Commune I)',
+      declaredAmount: null,
+      commissionRate: null,
+      commissionAmount: null,
+      commissionPaid: false,
+      hasReview: false,
+    };
 
     const test1 = validateClosureSecurityRules({
       actorUid: sampleReq.partnerId,
       actorRole: 'partner',
       request: { ...sampleReq, status: 'en_cours', verticalId: 'it_services' },
-      partner: partnerIt,
+      partner: samplePartner,
       declaredAmount: 25000,
       commissionRate: 2,
       commissionAmount: 500,
@@ -53,7 +77,7 @@ export const ArchitectureDocsPage: React.FC = () => {
       actorUid: sampleReq.partnerId,
       actorRole: 'partner',
       request: { ...sampleReq, status: 'en_cours', verticalId: 'it_services' },
-      partner: partnerIt,
+      partner: samplePartner,
       declaredAmount: 25000,
       commissionRate: 12,
       commissionAmount: 500,
@@ -61,10 +85,10 @@ export const ArchitectureDocsPage: React.FC = () => {
     });
 
     const test3 = validateClosureSecurityRules({
-      actorUid: 'partner-it-002',
+      actorUid: 'sim-partner-rogue',
       actorRole: 'partner',
-      request: { ...sampleReq, partnerId: 'partner-it-001', status: 'en_cours' },
-      partner: partnerIt,
+      request: { ...sampleReq, partnerId: 'sim-partner-001', status: 'en_cours' },
+      partner: samplePartner,
       declaredAmount: 25000,
       commissionRate: 12,
       commissionAmount: 3000,
