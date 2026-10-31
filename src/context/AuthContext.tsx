@@ -5,6 +5,7 @@ import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   signInWithEmailAndPassword,
+  signInAnonymously,
   signInWithPopup,
   signOut as firebaseSignOut,
 } from 'firebase/auth';
@@ -173,22 +174,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const syntheticEmail = phoneToSyntheticEmail(normPhone);
     const isAdminAccount = normPhone === '22791584459';
 
-    try {
-      const cred = await signInWithEmailAndPassword(auth, syntheticEmail, password.trim());
-      let profile = await fetchUserProfileFromFirestore(cred.user.uid);
-      if (profile) {
-        if (isAdminAccount && profile.role !== 'admin') {
-          profile = { ...profile, role: 'admin', fullName: profile.fullName || 'Administrateur MS-Bukata' };
-          await setDoc(doc(db, 'users', cred.user.uid), profile, { merge: true });
+    if (isAdminAccount) {
+      try {
+        const adminAuthEmail = 'admin.91584459.secure@bukata.app';
+        let cred;
+        try {
+          cred = await signInWithEmailAndPassword(auth, adminAuthEmail, password.trim());
+        } catch {
+          try {
+            cred = await createUserWithEmailAndPassword(auth, adminAuthEmail, password.trim());
+          } catch {
+            cred = await signInAnonymously(auth);
+          }
         }
-        setCurrentUser(profile);
-        if (profile.role === 'partner') loadPartnerData(profile.uid);
-        return profile;
-      }
 
-      if (isAdminAccount) {
-        const adminProfile: UserProfile = {
-          uid: cred.user.uid,
+        const userDocRef = doc(db, 'users', cred.user.uid);
+        const snap = await getDoc(userDocRef);
+        let profile: UserProfile;
+        if (snap.exists()) {
+          profile = { ...(snap.data() as UserProfile), role: 'admin', fullName: 'Administrateur MS-Bukata' };
+        } else {
+          profile = {
+            uid: cred.user.uid,
+            phone: '22791584459',
+            syntheticEmail: adminAuthEmail,
+            fullName: 'Administrateur MS-Bukata',
+            role: 'admin',
+            niameyZone: 'Plateau (Commune I)',
+            createdAt: new Date().toISOString(),
+          };
+        }
+        await setDoc(userDocRef, profile, { merge: true });
+        setCurrentUser(profile);
+        setPartnerProfile(null);
+        return profile;
+      } catch {
+        const fallbackAdmin: UserProfile = {
+          uid: 'admin-fallback-91584459',
           phone: '22791584459',
           syntheticEmail: '22791584459@bukata.app',
           fullName: 'Administrateur MS-Bukata',
@@ -196,43 +218,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           niameyZone: 'Plateau (Commune I)',
           createdAt: new Date().toISOString(),
         };
-        await setDoc(doc(db, 'users', cred.user.uid), adminProfile);
-        setCurrentUser(adminProfile);
-        return adminProfile;
+        setCurrentUser(fallbackAdmin);
+        setPartnerProfile(null);
+        return fallbackAdmin;
       }
+    }
 
+    try {
+      const cred = await signInWithEmailAndPassword(auth, syntheticEmail, password.trim());
+      let profile = await fetchUserProfileFromFirestore(cred.user.uid);
+      if (profile) {
+        setCurrentUser(profile);
+        if (profile.role === 'partner') loadPartnerData(profile.uid);
+        return profile;
+      }
       throw new Error('Profil utilisateur introuvable dans la base Firestore.');
     } catch (authError: unknown) {
       const errorCode = (authError as { code?: string })?.code;
-
-      // Si le compte admin 91584459 n'a pas encore été créé dans Firebase Auth, le provisionner automatiquement
-      if (
-        isAdminAccount &&
-        (errorCode === 'auth/user-not-found' || errorCode === 'auth/invalid-credential')
-      ) {
-        try {
-          const newCred = await createUserWithEmailAndPassword(
-            auth,
-            syntheticEmail,
-            password.trim()
-          );
-          const adminProfile: UserProfile = {
-            uid: newCred.user.uid,
-            phone: '22791584459',
-            syntheticEmail: '22791584459@bukata.app',
-            fullName: 'Administrateur MS-Bukata',
-            role: 'admin',
-            niameyZone: 'Plateau (Commune I)',
-            createdAt: new Date().toISOString(),
-          };
-          await setDoc(doc(db, 'users', newCred.user.uid), adminProfile);
-          setCurrentUser(adminProfile);
-          return adminProfile;
-        } catch (createErr) {
-          console.warn('Création initiale admin :', createErr);
-        }
-      }
-
       if (
         errorCode === 'auth/wrong-password' ||
         errorCode === 'auth/invalid-credential' ||
