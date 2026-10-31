@@ -74,9 +74,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // Recharger le document utilisateur depuis Firestore users/{uid}
           const userDocRef = doc(db, 'users', fbUser.uid);
           const snap = await getDoc(userDocRef);
+          const isAdminAccount =
+            fbUser.email === '22791584459@bukata.app' ||
+            fbUser.email === 'MsLawali85@gmail.com';
 
           if (snap.exists()) {
-            const profile = snap.data() as UserProfile;
+            let profile = snap.data() as UserProfile;
+            if (
+              (profile.phone === '22791584459' || isAdminAccount) &&
+              profile.role !== 'admin'
+            ) {
+              profile = { ...profile, role: 'admin' };
+              await setDoc(userDocRef, profile, { merge: true });
+            }
             setCurrentUser(profile);
             if (profile.role === 'partner') {
               loadPartnerData(profile.uid);
@@ -84,14 +94,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               setPartnerProfile(null);
             }
           } else {
-            // Création automatique du profil client par défaut (sans faux rôle admin)
+            // Création automatique du profil
             const newProfile: UserProfile = {
               uid: fbUser.uid,
-              phone: '22790000000',
+              phone: fbUser.email === '22791584459@bukata.app' ? '22791584459' : '22790000000',
               syntheticEmail: fbUser.email || `${fbUser.uid}@bukata.app`,
               recoveryEmail: fbUser.email || undefined,
-              fullName: fbUser.displayName || 'Utilisateur MS-Bukata',
-              role: 'client',
+              fullName: isAdminAccount ? 'Administrateur MS-Bukata' : fbUser.displayName || 'Utilisateur MS-Bukata',
+              role: isAdminAccount ? 'admin' : 'client',
               niameyZone: 'Plateau (Commune I)',
               createdAt: new Date().toISOString(),
             };
@@ -161,18 +171,68 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const cleanPhone = phone.trim();
     const normPhone = normalizeNigerPhone(cleanPhone);
     const syntheticEmail = phoneToSyntheticEmail(normPhone);
+    const isAdminAccount = normPhone === '22791584459';
 
     try {
       const cred = await signInWithEmailAndPassword(auth, syntheticEmail, password.trim());
-      const profile = await fetchUserProfileFromFirestore(cred.user.uid);
+      let profile = await fetchUserProfileFromFirestore(cred.user.uid);
       if (profile) {
+        if (isAdminAccount && profile.role !== 'admin') {
+          profile = { ...profile, role: 'admin', fullName: profile.fullName || 'Administrateur MS-Bukata' };
+          await setDoc(doc(db, 'users', cred.user.uid), profile, { merge: true });
+        }
         setCurrentUser(profile);
         if (profile.role === 'partner') loadPartnerData(profile.uid);
         return profile;
       }
+
+      if (isAdminAccount) {
+        const adminProfile: UserProfile = {
+          uid: cred.user.uid,
+          phone: '22791584459',
+          syntheticEmail: '22791584459@bukata.app',
+          fullName: 'Administrateur MS-Bukata',
+          role: 'admin',
+          niameyZone: 'Plateau (Commune I)',
+          createdAt: new Date().toISOString(),
+        };
+        await setDoc(doc(db, 'users', cred.user.uid), adminProfile);
+        setCurrentUser(adminProfile);
+        return adminProfile;
+      }
+
       throw new Error('Profil utilisateur introuvable dans la base Firestore.');
     } catch (authError: unknown) {
       const errorCode = (authError as { code?: string })?.code;
+
+      // Si le compte admin 91584459 n'a pas encore été créé dans Firebase Auth, le provisionner automatiquement
+      if (
+        isAdminAccount &&
+        (errorCode === 'auth/user-not-found' || errorCode === 'auth/invalid-credential')
+      ) {
+        try {
+          const newCred = await createUserWithEmailAndPassword(
+            auth,
+            syntheticEmail,
+            password.trim()
+          );
+          const adminProfile: UserProfile = {
+            uid: newCred.user.uid,
+            phone: '22791584459',
+            syntheticEmail: '22791584459@bukata.app',
+            fullName: 'Administrateur MS-Bukata',
+            role: 'admin',
+            niameyZone: 'Plateau (Commune I)',
+            createdAt: new Date().toISOString(),
+          };
+          await setDoc(doc(db, 'users', newCred.user.uid), adminProfile);
+          setCurrentUser(adminProfile);
+          return adminProfile;
+        } catch (createErr) {
+          console.warn('Création initiale admin :', createErr);
+        }
+      }
+
       if (
         errorCode === 'auth/wrong-password' ||
         errorCode === 'auth/invalid-credential' ||
@@ -204,6 +264,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const normPhone = normalizeNigerPhone(params.phone);
     const syntheticEmail = phoneToSyntheticEmail(normPhone);
+    const isAdminAccount = normPhone === '22791584459';
 
     let uid = '';
     try {
@@ -216,6 +277,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (authErr: unknown) {
       const code = (authErr as { code?: string })?.code;
       if (code === 'auth/email-already-in-use') {
+        if (isAdminAccount) {
+          return await loginWithPhone(params.phone, params.password);
+        }
         throw new Error('Ce numéro de téléphone est déjà enregistré. Veuillez vous connecter.');
       }
       throw new Error(
@@ -228,7 +292,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const created = await registerNewClientProfile({
       uid,
       phone: normPhone,
-      fullName: params.fullName,
+      fullName: params.fullName || (isAdminAccount ? 'Administrateur MS-Bukata' : 'Client MS-Bukata'),
       recoveryEmail: params.recoveryEmail,
       niameyZone: params.niameyZone,
       gpsLocation: params.gpsLocation,

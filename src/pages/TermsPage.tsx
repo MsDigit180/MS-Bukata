@@ -55,9 +55,7 @@ export const TermsPage: React.FC = () => {
             </p>
             <p>
               Le prestataire s'engage à déclarer en toute loyauté le montant réel facturé sur
-              son compte MS-Bukata. La plateforme prélève une commission de service (10 % à 12 %
-              selon la filière) afin de financer la mise en relation, la vérification et
-              l'assistance technique.
+              son compte MS-Bukata. La plateforme applique des conditions convenues avec le prestataire afin de financer la mise en relation, la vérification et l'assistance technique.
             </p>
           </section>
 

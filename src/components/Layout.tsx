@@ -507,17 +507,17 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             <ul className="space-y-1.5 text-slate-600">
               <li>
                 <a href="/#services" className="hover:text-slate-900">
-                  Services informatiques (12%)
+                  Services informatiques
                 </a>
               </li>
               <li>
                 <a href="/#services" className="hover:text-slate-900">
-                  Encadrement scolaire (10%)
+                  Encadrement scolaire
                 </a>
               </li>
               <li>
                 <a href="/#services" className="hover:text-slate-900">
-                  Dépannage électrique (11%)
+                  Dépannage électrique
                 </a>
               </li>
             </ul>

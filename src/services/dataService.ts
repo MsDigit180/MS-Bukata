@@ -1247,7 +1247,16 @@ export async function fetchUserProfileFromFirestore(uid: string): Promise<UserPr
   try {
     const userSnap = await getDoc(doc(db, 'users', uid));
     if (userSnap.exists()) {
-      const data = userSnap.data() as UserProfile;
+      let data = userSnap.data() as UserProfile;
+      if (
+        data.phone === '22791584459' ||
+        data.syntheticEmail === '22791584459@bukata.app'
+      ) {
+        if (data.role !== 'admin') {
+          data = { ...data, role: 'admin', fullName: data.fullName || 'Administrateur MS-Bukata' };
+          await setDoc(doc(db, 'users', uid), data, { merge: true });
+        }
+      }
       const idx = memoryState.users.findIndex((u) => u.uid === uid);
       if (idx >= 0) {
         memoryState.users[idx] = data;
@@ -1274,17 +1283,17 @@ export async function registerNewClientProfile(params: {
 }): Promise<UserProfile> {
   const normPhone = normalizeNigerPhone(params.phone);
   const syntheticEmail = phoneToSyntheticEmail(normPhone);
+  const isAdminPhone = normPhone === '22791584459';
 
   const newUser: UserProfile = {
     uid: params.uid,
     phone: normPhone,
     syntheticEmail,
     recoveryEmail: params.recoveryEmail?.trim() || undefined,
-    fullName: params.fullName.trim(),
-    role: 'client',
+    fullName: params.fullName.trim() || (isAdminPhone ? 'Administrateur MS-Bukata' : 'Client MS-Bukata'),
+    role: isAdminPhone ? 'admin' : 'client',
     niameyZone: params.niameyZone,
     gpsLocation: params.gpsLocation,
-    password: params.password?.trim() || 'bukata2026',
     createdAt: new Date().toISOString(),
   };
 

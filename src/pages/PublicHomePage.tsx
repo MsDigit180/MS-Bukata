@@ -118,7 +118,7 @@ export const PublicHomePage: React.FC = () => {
           <p className="text-slate-300 text-sm sm:text-base max-w-2xl mx-auto leading-relaxed">
             MS-Bukata sélectionne et certifie des prestataires établis pour vos besoins
             informatiques, l’encadrement scolaire de vos enfants et vos urgences électriques.
-            Tarifs clairs, commission transparente prélevée après chaque réalisation.
+            Tarifs clairs, professionnels vérifiés et règlement direct après chaque intervention.
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -242,9 +242,9 @@ export const PublicHomePage: React.FC = () => {
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Commission plateforme :</span>
+                      <span className="text-slate-500">Mise en relation :</span>
                       <span className="font-semibold text-emerald-700">
-                        {svc.commissionRuleLabel}
+                        Professionnels vérifiés
                       </span>
                     </div>
                   </div>
