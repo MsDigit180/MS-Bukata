@@ -92,7 +92,7 @@ export const AdminSpace: React.FC = () => {
   const [newBusinessName, setNewBusinessName] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newTempPassword, setNewTempPassword] = useState('');
-  const [newVertical, setNewVertical] = useState<VerticalId>('it_services');
+  const [newCommissionRate, setNewCommissionRate] = useState('12');
   const [newPriceLabel, setNewPriceLabel] = useState('');
   const [newBasePrice, setNewBasePrice] = useState('');
   const [newBio, setNewBio] = useState('');
@@ -100,7 +100,6 @@ export const AdminSpace: React.FC = () => {
   const [newSelectedZones, setNewSelectedZones] = useState<string[]>([
     NIAMEY_ZONES[0],
   ]);
-  const [newCustomElecRate, setNewCustomElecRate] = useState('11');
   const [newInitialStatus, setNewInitialStatus] = useState<PartnerStatus>('actif');
 
   const [resolvingDispute, setResolvingDispute] = useState<Dispute | null>(null);
@@ -223,17 +222,14 @@ export const AdminSpace: React.FC = () => {
         businessName: newBusinessName,
         phone: newPhone,
         tempPassword: newTempPassword,
-        verticalId: newVertical,
+        verticalId: 'it_services',
         indicativePriceLabel: newPriceLabel,
         basePriceFcfa: parseInt(newBasePrice || '15000', 10),
         zones: newSelectedZones.length > 0 ? newSelectedZones : [NIAMEY_ZONES[0]],
         bio: newBio,
         availabilityNote: newAvailability,
-        isExclusive: newVertical === 'electrical',
-        customCommissionRate:
-          newVertical === 'electrical'
-            ? parseInt(newCustomElecRate || '11', 10)
-            : undefined,
+        isExclusive: false,
+        customCommissionRate: parseInt(newCommissionRate || '12', 10),
         initialStatus: newInitialStatus,
       });
 
@@ -1086,19 +1082,18 @@ export const AdminSpace: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Verticale *
+                    Pourcentage (%) *
                   </label>
-                  <select
-                    value={newVertical}
-                    onChange={(e) => setNewVertical(e.target.value as VerticalId)}
-                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
-                  >
-                    {services.map((srv) => (
-                      <option key={srv.id} value={srv.id}>
-                        {srv.title}
-                      </option>
-                    ))}
-                  </select>
+                  <input
+                    type="number"
+                    min="1"
+                    max="100"
+                    required
+                    placeholder="12"
+                    value={newCommissionRate}
+                    onChange={(e) => setNewCommissionRate(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg font-mono"
+                  />
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
