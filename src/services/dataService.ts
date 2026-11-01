@@ -544,19 +544,7 @@ export async function createPartnerByAdmin(params: {
   const normalizedPhone = normalizeNigerPhone(phone);
   const syntheticEmail = phoneToSyntheticEmail(normalizedPhone);
 
-  let newUid = `partner-${verticalId.slice(0, 3)}-${Date.now().toString().slice(-4)}`;
-
-  try {
-    const cred = await createUserWithEmailAndPassword(
-      secondaryPartnerAuth,
-      syntheticEmail,
-      tempPassword
-    );
-    newUid = cred.user.uid;
-    await firebaseSignOut(secondaryPartnerAuth);
-  } catch (authError) {
-    console.info('Compte auth partenaire :', authError);
-  }
+  const newUid = `partner-${verticalId.slice(0, 3)}-${Date.now().toString().slice(-4)}`;
 
   const now = new Date().toISOString();
   const newUserDoc: UserProfile = {

@@ -45,6 +45,7 @@ import {
   resolveDisputeByAdmin,
   updateCommissionSettings,
   updatePartnerStatusByAdmin,
+  subscribeServices,
 } from '../services/dataService';
 import {
   CommissionSettings,
@@ -56,6 +57,7 @@ import {
   PartnerStatus,
   Review,
   ServiceRequest,
+  ServiceVertical,
   UserProfile,
   VerticalId,
 } from '../types/models';
@@ -115,7 +117,7 @@ export const AdminSpace: React.FC = () => {
   const [newFiliereDesc, setNewFiliereDesc] = useState('');
   const [newFiliereBilling, setNewFiliereBilling] = useState('Prestation ponctuelle');
 
-  const services = getServices();
+  const [services, setServices] = useState<ServiceVertical[]>(() => getServices());
 
   const handleCreateFiliere = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -166,9 +168,13 @@ export const AdminSpace: React.FC = () => {
 
   useEffect(() => {
     loadAdminData();
+    const unsubServices = subscribeServices((list) => setServices(list));
     const handler = () => loadAdminData();
     window.addEventListener('bukata-db-updated', handler);
-    return () => window.removeEventListener('bukata-db-updated', handler);
+    return () => {
+      unsubServices();
+      window.removeEventListener('bukata-db-updated', handler);
+    };
   }, []);
 
   const verticalStatsData = services.map((srv) => {
