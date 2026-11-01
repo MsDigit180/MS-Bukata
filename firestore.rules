@@ -7,51 +7,45 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    function isAuthenticated() {
+    function isSignedIn() {
       return request.auth != null;
     }
 
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
-    }
-
-    function getUserData() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function isAdmin() {
-      return isAuthenticated() && (
+      return isSignedIn() && (
         request.auth.token.email == 'MsLawali85@gmail.com' ||
         request.auth.token.email == '22791584459@bukata.app' ||
         request.auth.token.email == 'admin.91584459.secure@bukata.app' ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin') ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
         request.auth.uid == 'admin-fallback-91584459'
       );
     }
 
     function isPartner() {
-      return isAuthenticated() && (
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && getUserData().role == 'partner') ||
+      return isSignedIn() && (
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'partner') ||
         isAdmin()
       );
     }
 
     // =========================================================================
     // 1. USERS COLLECTION (users/{userId})
-    // Un utilisateur ne peut lire et modifier que ses propres données.
-    // L'attribution de 'admin' est strictement bloquée pour un utilisateur ordinaire.
     // =========================================================================
     match /users/{userId} {
-      allow read: if isAuthenticated() && (isOwner(userId) || isAdmin());
+      allow read: if isSignedIn() && (isOwner(userId) || isAdmin());
 
-      allow create: if isAuthenticated() && (
+      allow create: if isSignedIn() && (
         (isOwner(userId) && request.resource.data.role == 'client') ||
         isAdmin()
       );
 
-      allow update: if isAuthenticated() && (
+      allow update: if isSignedIn() && (
         (isOwner(userId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'uid', 'createdAt'])) ||
         isAdmin()
       );
@@ -61,22 +55,20 @@ service cloud.firestore {
 
     // =========================================================================
     // 2. PARTNERS COLLECTION (partners/{partnerId})
-    // Lecture publique pour afficher les professionnels vérifiés sur la vitrine.
-    // Gestion réservée à l'administrateur ou modifications non sensibles par le partenaire lui-même.
     // =========================================================================
     match /partners/{partnerId} {
       allow read: if true;
+      
       allow create, delete: if isAdmin();
+
       allow update: if isAdmin() || (
-        isPartner() && request.auth.uid == partnerId &&
-        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'status', 'verticalId', 'isExclusive', 'createdAt'])
+        isSignedIn() && request.auth.uid == partnerId &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'status', 'verticalId', 'isExclusive', 'createdAt', 'customCommissionRate'])
       );
     }
 
     // =========================================================================
     // 3. SERVICES VERTICALS COLLECTION (services/{serviceId})
-    // Lecture publique pour permettre la navigation sans compte sur l'accueil.
-    // Création / modification / suppression réservées à l'administrateur.
     // =========================================================================
     match /services/{serviceId} {
       allow read: if true;
@@ -85,7 +77,6 @@ service cloud.firestore {
 
     // =========================================================================
     // 4. SETTINGS COLLECTION (settings/{docId})
-    // Grille de commissions et configurations. Lecture publique, écriture admin.
     // =========================================================================
     match /settings/{docId} {
       allow read: if true;
@@ -94,29 +85,24 @@ service cloud.firestore {
 
     // =========================================================================
     // 5. SERVICE REQUESTS COLLECTION (requests/{requestId})
-    // Client crée et lit ses propres demandes.
-    // Partenaire voit et met à jour les demandes qui lui sont assignées.
-    // Administrateur a un accès complet.
     // =========================================================================
     match /requests/{requestId} {
-      allow read: if isAuthenticated() && (
+      allow read: if isSignedIn() && (
         resource.data.clientId == request.auth.uid ||
         resource.data.partnerId == request.auth.uid ||
         isAdmin()
       );
 
-      allow create: if isAuthenticated() && (
+      allow create: if isSignedIn() && (
         (request.resource.data.clientId == request.auth.uid && request.resource.data.status == 'en_attente') ||
         isAdmin()
       );
 
-      allow update: if isAuthenticated() && (
-        // Client : peut annuler si en_attente, ou marquer hasReview après clôture
+      allow update: if isSignedIn() && (
         (resource.data.clientId == request.auth.uid && (
           (resource.data.status == 'en_attente' && request.resource.data.status == 'annulee') ||
           (resource.data.status == 'terminee' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hasReview', 'updatedAt']))
         )) ||
-        // Partenaire assigné : transition d'état et déclaration de fin de mission
         (resource.data.partnerId == request.auth.uid && (
           (resource.data.status == 'en_attente' && request.resource.data.status in ['acceptee', 'refusee']) ||
           (resource.data.status == 'acceptee' && request.resource.data.status == 'en_cours') ||
@@ -130,12 +116,10 @@ service cloud.firestore {
 
     // =========================================================================
     // 6. REVIEWS COLLECTION (reviews/{requestId})
-    // Lecture publique pour la confiance client.
-    // Écriture par le client ayant effectué la demande ou l'admin.
     // =========================================================================
     match /reviews/{requestId} {
       allow read: if true;
-      allow create: if isAuthenticated() && (
+      allow create: if isSignedIn() && (
         request.resource.data.clientId == request.auth.uid || isAdmin()
       );
       allow update, delete: if isAdmin();
@@ -143,37 +127,18 @@ service cloud.firestore {
 
     // =========================================================================
     // 7. DISPUTES COLLECTION (disputes/{disputeId})
-    // Gestion des litiges et médiations.
     // =========================================================================
     match /disputes/{disputeId} {
-      allow read: if isAuthenticated() && (
+      allow read: if isSignedIn() && (
         resource.data.openedByUid == request.auth.uid ||
-        resource.data.clientId == request.auth.uid ||
         resource.data.partnerId == request.auth.uid ||
         isAdmin()
       );
-      allow create: if isAuthenticated() && (
-        request.resource.data.openedByUid == request.auth.uid || isAdmin()
+      allow create: if isSignedIn();
+      allow update: if isAdmin() || (
+        isSignedIn() && resource.data.openedByUid == request.auth.uid
       );
-      allow update, delete: if isAdmin();
-    }
-
-    // =========================================================================
-    // 8. NOTIFICATIONS COLLECTION (notifications/{notificationId})
-    // Notifications in-app pour chaque utilisateur.
-    // =========================================================================
-    match /notifications/{notificationId} {
-      allow read: if isAuthenticated() && (
-        resource.data.recipientId == request.auth.uid || isAdmin()
-      );
-      allow create: if isAuthenticated();
-      allow update: if isAuthenticated() && (
-        (resource.data.recipientId == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])) ||
-        isAdmin()
-      );
-      allow delete: if isAuthenticated() && (
-        resource.data.recipientId == request.auth.uid || isAdmin()
-      );
+      allow delete: if isAdmin();
     }
   }
 }

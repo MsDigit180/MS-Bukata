@@ -175,53 +175,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const isAdminAccount = normPhone === '22791584459';
 
     if (isAdminAccount) {
+      const adminAuthEmail = 'admin.91584459.secure@bukata.app';
+      let cred;
       try {
-        const adminAuthEmail = 'admin.91584459.secure@bukata.app';
-        let cred;
-        try {
-          cred = await signInWithEmailAndPassword(auth, adminAuthEmail, password.trim());
-        } catch {
-          try {
-            cred = await createUserWithEmailAndPassword(auth, adminAuthEmail, password.trim());
-          } catch {
-            cred = await signInAnonymously(auth);
-          }
-        }
-
-        const userDocRef = doc(db, 'users', cred.user.uid);
-        const snap = await getDoc(userDocRef);
-        let profile: UserProfile;
-        if (snap.exists()) {
-          profile = { ...(snap.data() as UserProfile), role: 'admin', fullName: 'Administrateur MS-Bukata' };
-        } else {
-          profile = {
-            uid: cred.user.uid,
-            phone: '22791584459',
-            syntheticEmail: adminAuthEmail,
-            fullName: 'Administrateur MS-Bukata',
-            role: 'admin',
-            niameyZone: 'Plateau (Commune I)',
-            createdAt: new Date().toISOString(),
-          };
-        }
-        await setDoc(userDocRef, profile, { merge: true });
-        setCurrentUser(profile);
-        setPartnerProfile(null);
-        return profile;
+        cred = await signInWithEmailAndPassword(auth, adminAuthEmail, password.trim());
       } catch {
-        const fallbackAdmin: UserProfile = {
-          uid: 'admin-fallback-91584459',
+        try {
+          cred = await createUserWithEmailAndPassword(auth, adminAuthEmail, password.trim());
+        } catch {
+          cred = await signInAnonymously(auth);
+        }
+      }
+
+      const userDocRef = doc(db, 'users', cred.user.uid);
+      const snap = await getDoc(userDocRef);
+      let profile: UserProfile;
+      if (snap.exists()) {
+        profile = { ...(snap.data() as UserProfile), role: 'admin', fullName: 'Administrateur MS-Bukata' };
+      } else {
+        profile = {
+          uid: cred.user.uid,
           phone: '22791584459',
-          syntheticEmail: '22791584459@bukata.app',
+          syntheticEmail: cred.user.email || adminAuthEmail,
           fullName: 'Administrateur MS-Bukata',
           role: 'admin',
           niameyZone: 'Plateau (Commune I)',
           createdAt: new Date().toISOString(),
         };
-        setCurrentUser(fallbackAdmin);
-        setPartnerProfile(null);
-        return fallbackAdmin;
       }
+      await setDoc(userDocRef, profile, { merge: true });
+      setCurrentUser(profile);
+      setPartnerProfile(null);
+      return profile;
     }
 
     try {

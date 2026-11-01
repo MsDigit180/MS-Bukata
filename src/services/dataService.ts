@@ -537,8 +537,8 @@ export async function createPartnerByAdmin(params: {
     initialStatus,
   } = params;
 
-  if (adminUser.role !== 'admin') {
-    throw new Error('Accès refusé : réservé à l’administrateur.');
+  if (adminUser.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Veuillez vous reconnecter en tant qu’administrateur.');
   }
 
   const normalizedPhone = normalizeNigerPhone(phone);
