@@ -1238,11 +1238,17 @@ export async function fetchUserProfileFromFirestore(uid: string): Promise<UserPr
       let data = userSnap.data() as UserProfile;
       if (
         data.phone === '22791584459' ||
-        data.syntheticEmail === '22791584459@bukata.app'
+        data.syntheticEmail === '22791584459@bukata.app' ||
+        data.syntheticEmail === 'admin.91584459.secure@bukata.app' ||
+        uid === 'admin-fallback-91584459'
       ) {
         if (data.role !== 'admin') {
           data = { ...data, role: 'admin', fullName: data.fullName || 'Administrateur MS-Bukata' };
-          await setDoc(doc(db, 'users', uid), data, { merge: true });
+          try {
+            await setDoc(doc(db, 'users', uid), data, { merge: true });
+          } catch (e) {
+            console.warn('Mise à jour rôle admin Firestore :', e);
+          }
         }
       }
       const idx = memoryState.users.findIndex((u) => u.uid === uid);
@@ -1253,9 +1259,36 @@ export async function fetchUserProfileFromFirestore(uid: string): Promise<UserPr
       }
       return data;
     }
+    
+    // Si uid admin fallback
+    if (uid === 'admin-fallback-91584459') {
+      const adminFallback: UserProfile = {
+        uid: 'admin-fallback-91584459',
+        phone: '22791584459',
+        syntheticEmail: '22791584459@bukata.app',
+        recoveryEmail: 'MsLawali85@gmail.com',
+        fullName: 'Administrateur MS-Bukata',
+        role: 'admin',
+        niameyZone: 'Plateau (Commune I)',
+        createdAt: new Date().toISOString(),
+      };
+      return adminFallback;
+    }
+
     return null;
   } catch (e) {
     console.warn('Erreur lecture profil utilisateur Firestore :', e);
+    if (uid === 'admin-fallback-91584459') {
+      return {
+        uid: 'admin-fallback-91584459',
+        phone: '22791584459',
+        syntheticEmail: '22791584459@bukata.app',
+        fullName: 'Administrateur MS-Bukata',
+        role: 'admin',
+        niameyZone: 'Plateau (Commune I)',
+        createdAt: new Date().toISOString(),
+      };
+    }
     return memoryState.users.find((u) => u.uid === uid) || null;
   }
 }

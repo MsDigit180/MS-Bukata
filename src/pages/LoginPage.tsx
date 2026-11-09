@@ -183,6 +183,32 @@ export const LoginPage: React.FC = () => {
           </button>
         </div>
 
+        {/* Identifiants Administrateur configurés */}
+        {mode === 'login' && (
+          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-1.5 font-semibold text-slate-800">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Compte Administrateur :</span>
+              </div>
+              <p className="text-[11px] text-slate-600">
+                N° <span className="font-mono font-medium text-slate-900">91584459</span> • Pass : <span className="font-mono font-medium text-slate-900">100111</span>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPhone('91584459');
+                setPassword('100111');
+                setErrorMessage(null);
+              }}
+              className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-medium rounded-lg text-[11px] transition-colors cursor-pointer shrink-0"
+            >
+              Remplir
+            </button>
+          </div>
+        )}
+
         {/* Generic Error Notification */}
         {errorMessage && (
           <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 font-medium">

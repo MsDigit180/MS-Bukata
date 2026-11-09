@@ -412,12 +412,16 @@ export const AdminSpace: React.FC = () => {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-slate-200">
           <div className="flex flex-col sm:flex-row sm:items-center gap-4">
             <div>
-              <p className="text-xs font-semibold text-emerald-700">
+              <p className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
                 Supervision Pilote Niamey · Base Cloud Firestore
               </p>
               <h1 className="text-2xl font-bold text-slate-900 mt-1">
                 Administration MS-Bukata
               </h1>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Connecté en tant que Super Administrateur (<span className="font-mono font-medium text-slate-800">+227 91 58 44 59</span>)
+              </p>
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
