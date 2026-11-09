@@ -61,6 +61,7 @@ import {
   UserProfile,
   VerticalId,
 } from '../types/models';
+import { formatNigerPhoneDisplay } from '../services/firebaseClient';
 import { getAdminToPartnerReminderWhatsAppUrl } from '../utils/whatsapp';
 
 type AdminTab = 'dashboard' | 'partners' | 'clients' | 'services' | 'commissions' | 'disputes';
@@ -420,7 +421,7 @@ export const AdminSpace: React.FC = () => {
                 Administration MS-Bukata
               </h1>
               <p className="text-xs text-slate-500 mt-0.5">
-                Connecté en tant que Super Administrateur (<span className="font-mono font-medium text-slate-800">+227 91 58 44 59</span>)
+                Connecté en tant que Super Administrateur ({effectiveAdmin.phone ? formatNigerPhoneDisplay(effectiveAdmin.phone) : (effectiveAdmin.fullName || 'Administrateur')})
               </p>
             </div>
 

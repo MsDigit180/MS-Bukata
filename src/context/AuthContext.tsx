@@ -91,31 +91,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // Recharger le document utilisateur depuis Firestore users/{uid}
           const userDocRef = doc(db, 'users', fbUser.uid);
           const snap = await getDoc(userDocRef);
-          const isAdminAccount =
-            fbUser.email === '22791584459@bukata.app' ||
-            fbUser.email === 'admin.91584459.secure@bukata.app' ||
-            fbUser.email === 'MsLawali85@gmail.com' ||
-            fbUser.uid === 'admin-fallback-91584459';
+          const isBootstrappedAdmin = fbUser.email === 'MsLawali85@gmail.com';
 
           let profile: UserProfile;
           if (snap.exists()) {
             profile = snap.data() as UserProfile;
-            if (
-              (profile.phone === '22791584459' || isAdminAccount) &&
-              profile.role !== 'admin'
-            ) {
+            if (isBootstrappedAdmin && profile.role !== 'admin') {
               profile = { ...profile, role: 'admin' };
               await setDoc(userDocRef, profile, { merge: true });
             }
           } else {
-            // Création automatique du profil
+            // Création automatique du profil lors de la première connexion
             profile = {
               uid: fbUser.uid,
-              phone: isAdminAccount ? '22791584459' : (fbUser.phoneNumber || '22790000000'),
+              phone: fbUser.phoneNumber ? normalizeNigerPhone(fbUser.phoneNumber) : '22790000000',
               syntheticEmail: fbUser.email || `${fbUser.uid}@bukata.app`,
               recoveryEmail: fbUser.email || undefined,
-              fullName: isAdminAccount ? 'Administrateur MS-Bukata' : (fbUser.displayName || 'Utilisateur MS-Bukata'),
-              role: isAdminAccount ? 'admin' : 'client',
+              fullName: isBootstrappedAdmin ? 'Administrateur MS-Bukata' : (fbUser.displayName || 'Utilisateur MS-Bukata'),
+              role: isBootstrappedAdmin ? 'admin' : 'client',
               niameyZone: 'Plateau (Commune I)',
               createdAt: new Date().toISOString(),
             };
@@ -138,28 +131,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           console.warn('Erreur chargement profil Firestore :', err);
         }
       } else {
-        // Si aucun utilisateur Firebase Auth n'est connecté, vérifier s'il existe une session locale active
-        const localSession = localStorage.getItem('msbukata_session');
-        if (localSession) {
-          try {
-            const parsed = JSON.parse(localSession) as UserProfile;
-            if (parsed && parsed.phone) {
-              setCurrentUser(parsed);
-              if (parsed.role === 'partner') {
-                loadPartnerData(parsed.uid);
-              }
-            } else {
-              setCurrentUser(null);
-              setPartnerProfile(null);
-            }
-          } catch {
-            setCurrentUser(null);
-            setPartnerProfile(null);
-          }
-        } else {
-          setCurrentUser(null);
-          setPartnerProfile(null);
-        }
+        localStorage.removeItem('msbukata_session');
+        setCurrentUser(null);
+        setPartnerProfile(null);
       }
 
       setIsAuthReady(true);
@@ -192,13 +166,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return profile;
     }
 
+    const isBootstrappedAdmin = cred.user.email === 'MsLawali85@gmail.com';
     const newProfile: UserProfile = {
       uid: cred.user.uid,
       phone: '22790000000',
       syntheticEmail: cred.user.email || `${cred.user.uid}@bukata.app`,
       recoveryEmail: cred.user.email || undefined,
-      fullName: cred.user.displayName || 'Client Google',
-      role: 'client',
+      fullName: isBootstrappedAdmin ? 'Administrateur MS-Bukata' : (cred.user.displayName || 'Client Google'),
+      role: isBootstrappedAdmin ? 'admin' : 'client',
       niameyZone: 'Plateau (Commune I)',
       createdAt: new Date().toISOString(),
     };
@@ -210,85 +185,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const loginWithPhone = async (phone: string, password: string): Promise<UserProfile> => {
+    if (!phone || phone.trim().length === 0) {
+      throw new Error('Veuillez renseigner votre numéro de téléphone.');
+    }
     if (!password || password.trim().length === 0) {
       throw new Error('Veuillez renseigner un mot de passe.');
     }
 
     const cleanPhone = phone.trim();
     const normPhone = normalizeNigerPhone(cleanPhone);
-    const isAdminAccount = normPhone === '22791584459';
-
-    // Cas Administrateur dédié (Numéro : 91584459 / Mot de passe : 100111)
-    if (isAdminAccount) {
-      const storedAdminPassword = localStorage.getItem('msbukata_admin_pass') || '100111';
-      if (password.trim() !== storedAdminPassword) {
-        throw new Error('Numéro de téléphone ou mot de passe incorrect.');
-      }
-
-      const adminAuthEmail = '22791584459@bukata.app';
-      let authUid = 'admin-fallback-91584459';
-
-      // 1. Tenter la connexion / création sur Firebase Auth pour synchronisation cloud
-      try {
-        const cred = await signInWithEmailAndPassword(auth, adminAuthEmail, password.trim());
-        authUid = cred.user.uid;
-      } catch (authErr: unknown) {
-        const code = (authErr as { code?: string })?.code;
-        if (
-          code === 'auth/user-not-found' ||
-          code === 'auth/invalid-credential' ||
-          code === 'auth/invalid-email'
-        ) {
-          try {
-            const newCred = await createUserWithEmailAndPassword(auth, adminAuthEmail, password.trim());
-            authUid = newCred.user.uid;
-          } catch (createErr) {
-            console.warn('Info création compte Firebase Auth :', createErr);
-          }
-        } else if (code === 'auth/operation-not-allowed') {
-          console.info(
-            "Firebase Auth Email/Password requiert l'activation dans la console Firebase. Session locale administrateur active."
-          );
-        } else {
-          console.warn('Info Firebase Auth admin :', authErr);
-        }
-      }
-
-      // 2. Préparer le profil administrateur
-      let profile: UserProfile = {
-        uid: authUid,
-        phone: '22791584459',
-        syntheticEmail: adminAuthEmail,
-        recoveryEmail: 'MsLawali85@gmail.com',
-        fullName: 'Administrateur MS-Bukata',
-        role: 'admin',
-        niameyZone: 'Plateau (Commune I)',
-        createdAt: new Date().toISOString(),
-      };
-
-      // 3. Synchroniser avec Firestore si disponible
-      try {
-        const userDocRef = doc(db, 'users', authUid);
-        const snap = await getDoc(userDocRef);
-        if (snap.exists()) {
-          profile = { ...(snap.data() as UserProfile), role: 'admin', phone: '22791584459' };
-        } else {
-          await setDoc(userDocRef, profile, { merge: true });
-        }
-      } catch (fsErr) {
-        console.warn('Info synchronisation Firestore profil admin :', fsErr);
-      }
-
-      // 4. Mémoriser la session locale persistante
-      localStorage.setItem('msbukata_session', JSON.stringify(profile));
-      localStorage.setItem('msbukata_admin_pass', storedAdminPassword);
-      setCurrentUser(profile);
-      setPartnerProfile(null);
-      return profile;
-    }
-
-    // Utilisateurs clients et partenaires standard
     const syntheticEmail = phoneToSyntheticEmail(normPhone);
+
     try {
       const cred = await signInWithEmailAndPassword(auth, syntheticEmail, password.trim());
       let profile = await fetchUserProfileFromFirestore(cred.user.uid);
@@ -298,7 +205,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (profile.role === 'partner') loadPartnerData(profile.uid);
         return profile;
       }
-      throw new Error('Profil utilisateur introuvable dans la base Firestore.');
+      throw new Error('Profil utilisateur introuvable dans la base de données.');
     } catch (authError: unknown) {
       const errorCode = (authError as { code?: string })?.code;
       if (
@@ -309,7 +216,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw new Error('Numéro de téléphone ou mot de passe incorrect.');
       } else if (errorCode === 'auth/operation-not-allowed') {
         throw new Error(
-          "L'authentification par numéro/mot de passe requiert l'activation du fournisseur 'Adresse e-mail/Mot de passe' dans la console Firebase."
+          "L'authentification par mot de passe requiert l'activation du fournisseur 'Adresse e-mail/Mot de passe' dans votre console Firebase (Authentication > Sign-in method). Vous pouvez également vous connecter avec Google."
         );
       } else if (errorCode === 'auth/too-many-requests') {
         throw new Error('Trop de tentatives. Veuillez patienter un instant.');
@@ -336,11 +243,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const normPhone = normalizeNigerPhone(params.phone);
     const syntheticEmail = phoneToSyntheticEmail(normPhone);
-    const isAdminAccount = normPhone === '22791584459';
-
-    if (isAdminAccount) {
-      return await loginWithPhone(params.phone, params.password);
-    }
 
     let uid = '';
     try {
@@ -356,15 +258,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return await loginWithPhone(params.phone, params.password);
       }
       if (code === 'auth/operation-not-allowed') {
-        // Si Firebase Email/Password n'est pas encore actif en console, créer un uid local
-        uid = `client-${normPhone}`;
-      } else {
         throw new Error(
-          authErr instanceof Error
-            ? authErr.message
-            : 'Erreur lors de la création de votre compte sécurisé.'
+          "La création de compte par mot de passe requiert l'activation du fournisseur 'Adresse e-mail/Mot de passe' dans la console Firebase (Authentication > Sign-in method)."
         );
       }
+      throw new Error(
+        authErr instanceof Error
+          ? authErr.message
+          : 'Erreur lors de la création de votre compte sécurisé.'
+      );
     }
 
     const created = await registerNewClientProfile({
@@ -384,14 +286,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const changePassword = async (oldPassword: string, newPassword: string): Promise<void> => {
     if (!currentUser) throw new Error('Vous devez être connecté pour changer votre mot de passe.');
-
-    if (currentUser.phone === '22791584459') {
-      const currentPass = localStorage.getItem('msbukata_admin_pass') || '100111';
-      if (oldPassword.trim() !== currentPass) {
-        throw new Error("L'ancien mot de passe actuel est incorrect.");
-      }
-      localStorage.setItem('msbukata_admin_pass', newPassword.trim());
-    }
 
     const updated = await updateUserPassword({
       uid: currentUser.uid,
