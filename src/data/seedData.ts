@@ -1,4 +1,10 @@
-import { CommissionSettings, ServiceVertical } from '../types/models';
+import {
+  CommissionSettings,
+  NIAMEY_ZONES,
+  NiameyZoneDoc,
+  PlatformSettingsDoc,
+  ServiceVertical,
+} from '../types/models';
 
 /**
  * Configuration par défaut des commissions de la plateforme MS-Bukata
@@ -19,6 +25,19 @@ export const DEFAULT_COMMISSION_SETTINGS: CommissionSettings = {
     defaultRate: 11,
     settlementCycle: 'apres_intervention',
   },
+  updatedAt: new Date().toISOString(),
+  updatedByUid: 'system',
+};
+
+/**
+ * Paramètres généraux de la plateforme MS-Bukata
+ * Stockés dans le document Firestore `settings/platform`.
+ */
+export const DEFAULT_PLATFORM_SETTINGS: PlatformSettingsDoc = {
+  platformName: 'MS-Bukata Niamey',
+  city: 'Niamey, Niger',
+  supportPhone: '22790000000',
+  slaHours: 48,
   updatedAt: new Date().toISOString(),
   updatedByUid: 'system',
 };
@@ -78,5 +97,105 @@ export const DEFAULT_SERVICES: ServiceVertical[] = [
       'Remplacement disjoncteur & sécurisation tableau',
       'Installation régulateur de tension & inverseur solaire',
     ],
+  },
+];
+
+function buildZoneId(name: string, idx: number): string {
+  const slug = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  return `zone_${idx + 1}_${slug}`;
+}
+
+function extractCommune(name: string): string {
+  const match = name.match(/\(([^)]+)\)/);
+  return match ? match[1] : 'Niamey';
+}
+
+/**
+ * Zones géographiques officielles de Niamey stockées dans `zones/{zoneId}`.
+ */
+export const DEFAULT_NIAMEY_ZONES: NiameyZoneDoc[] = NIAMEY_ZONES.map((name, idx) => ({
+  id: buildZoneId(name, idx),
+  name,
+  commune: extractCommune(name),
+  isActive: true,
+  order: idx + 1,
+  createdAt: new Date().toISOString(),
+}));
+
+/**
+ * Catalogue complet des 11 collections Firestore définies dans l'architecture MS-Bukata.
+ */
+export const FIRESTORE_COLLECTIONS_CATALOG = [
+  {
+    name: 'users',
+    label: 'Utilisateurs (users)',
+    description: 'Profils des clients, partenaires et administrateurs (PII protégée).',
+    category: 'security' as const,
+  },
+  {
+    name: 'admins',
+    label: 'Administrateurs (admins)',
+    description: 'Registre explicite des comptes administrateurs autorisés.',
+    category: 'security' as const,
+  },
+  {
+    name: 'settings',
+    label: 'Paramètres (settings)',
+    description: 'Grille de commissions (commissions) et configuration globale (platform).',
+    category: 'config' as const,
+  },
+  {
+    name: 'services',
+    label: 'Filières de services (services)',
+    description: 'Catalogue des filières spécialisées (Informatique, Tutorat, Électricité).',
+    category: 'config' as const,
+  },
+  {
+    name: 'zones',
+    label: 'Zones de Niamey (zones)',
+    description: 'Communes et quartiers couverts à Niamey.',
+    category: 'config' as const,
+  },
+  {
+    name: 'partners',
+    label: 'Partenaires (partners)',
+    description: 'Fiches publiques des prestataires audités et certifiés.',
+    category: 'business' as const,
+  },
+  {
+    name: 'requests',
+    label: 'Demandes (requests)',
+    description: 'Demandes de prestations clients, statuts et commissions.',
+    category: 'business' as const,
+  },
+  {
+    name: 'reviews',
+    label: 'Avis clients (reviews)',
+    description: 'Évaluations vérifiées (1 avis par prestation terminée).',
+    category: 'business' as const,
+  },
+  {
+    name: 'disputes',
+    label: 'Litiges (disputes)',
+    description: 'Dossiers de médiation et arbitrage administratif.',
+    category: 'business' as const,
+  },
+  {
+    name: 'notifications',
+    label: 'Notifications (notifications)',
+    description: 'Alertes temps réel pour clients, partenaires et administrateurs.',
+    category: 'business' as const,
+  },
+  {
+    name: 'auditLogs',
+    label: 'Journal d’audit (auditLogs)',
+    description: 'Historique immuable des opérations administratives.',
+    category: 'security' as const,
   },
 ];

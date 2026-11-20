@@ -14,6 +14,7 @@ import {
   fetchUserProfileFromFirestore,
   getPartnerById,
   initFirestoreConfiguration,
+  refreshAllMemoryCacheFromFirestore,
   registerNewClientProfile,
   updateUserPassword,
 } from '../services/dataService';
@@ -63,8 +64,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   useEffect(() => {
-    // 1. Initialiser la connexion et synchroniser la configuration Firestore si nécessaire
-    testConnection().then(() => initFirestoreConfiguration());
+    // 1. Tester la connexion serveur Firestore
+    testConnection().then(() => {
+      if (!auth.currentUser) {
+        refreshAllMemoryCacheFromFirestore();
+      }
+    });
 
     // Vérifier d'abord s'il existe une session locale persistée
     const savedSessionRaw = localStorage.getItem('msbukata_session');
@@ -91,7 +96,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // Recharger le document utilisateur depuis Firestore users/{uid}
           const userDocRef = doc(db, 'users', fbUser.uid);
           const snap = await getDoc(userDocRef);
-          const isBootstrappedAdmin = fbUser.email === 'MsLawali85@gmail.com';
+          const isBootstrappedAdmin =
+            (fbUser.email || '').toLowerCase() === 'mslawali85@gmail.com';
 
           let profile: UserProfile;
           if (snap.exists()) {
@@ -106,7 +112,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               uid: fbUser.uid,
               phone: fbUser.phoneNumber ? normalizeNigerPhone(fbUser.phoneNumber) : '22790000000',
               syntheticEmail: fbUser.email || `${fbUser.uid}@bukata.app`,
-              recoveryEmail: fbUser.email || undefined,
+              ...(fbUser.email ? { recoveryEmail: fbUser.email } : {}),
               fullName: isBootstrappedAdmin ? 'Administrateur MS-Bukata' : (fbUser.displayName || 'Utilisateur MS-Bukata'),
               role: isBootstrappedAdmin ? 'admin' : 'client',
               niameyZone: 'Plateau (Commune I)',
@@ -122,6 +128,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           setCurrentUser(profile);
           localStorage.setItem('msbukata_session', JSON.stringify(profile));
+          await initFirestoreConfiguration(profile);
           if (profile.role === 'partner') {
             loadPartnerData(profile.uid);
           } else {
@@ -162,16 +169,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const profile = snap.data() as UserProfile;
       setCurrentUser(profile);
       localStorage.setItem('msbukata_session', JSON.stringify(profile));
+      await initFirestoreConfiguration(profile);
       if (profile.role === 'partner') loadPartnerData(profile.uid);
       return profile;
     }
 
-    const isBootstrappedAdmin = cred.user.email === 'MsLawali85@gmail.com';
+    const isBootstrappedAdmin =
+      (cred.user.email || '').toLowerCase() === 'mslawali85@gmail.com';
     const newProfile: UserProfile = {
       uid: cred.user.uid,
       phone: '22790000000',
       syntheticEmail: cred.user.email || `${cred.user.uid}@bukata.app`,
-      recoveryEmail: cred.user.email || undefined,
+      ...(cred.user.email ? { recoveryEmail: cred.user.email } : {}),
       fullName: isBootstrappedAdmin ? 'Administrateur MS-Bukata' : (cred.user.displayName || 'Client Google'),
       role: isBootstrappedAdmin ? 'admin' : 'client',
       niameyZone: 'Plateau (Commune I)',
@@ -181,6 +190,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await setDoc(userDocRef, newProfile);
     setCurrentUser(newProfile);
     localStorage.setItem('msbukata_session', JSON.stringify(newProfile));
+    await initFirestoreConfiguration(newProfile);
     return newProfile;
   };
 

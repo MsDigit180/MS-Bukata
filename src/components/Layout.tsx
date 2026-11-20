@@ -21,6 +21,7 @@ import {
   getNotificationsForUser,
   markAllNotificationsRead,
   markNotificationRead,
+  subscribeNotificationsForUser,
 } from '../services/dataService';
 import { formatNigerPhoneDisplay } from '../services/firebaseClient';
 import { AppNotification } from '../types/models';
@@ -47,8 +48,17 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       }
     };
     syncNotifs();
+
+    let unsubNotifs: (() => void) | undefined;
+    if (currentUser) {
+      unsubNotifs = subscribeNotificationsForUser(currentUser.uid, setNotifications);
+    }
+
     window.addEventListener('bukata-db-updated', syncNotifs);
-    return () => window.removeEventListener('bukata-db-updated', syncNotifs);
+    return () => {
+      if (unsubNotifs) unsubNotifs();
+      window.removeEventListener('bukata-db-updated', syncNotifs);
+    };
   }, [currentUser]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;

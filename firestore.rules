@@ -2,9 +2,24 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Default safety deny-all
+    // Global default-deny safety net
     match /{document=**} {
       allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL PRIMITIVES & IDENTITY HELPERS
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
     }
 
     function isSignedIn() {
@@ -15,128 +30,540 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email != null &&
+        request.auth.token.email.lower() == 'mslawali85@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
     function isAdmin() {
-      return isSignedIn() && (
-        request.auth.token.email == 'MsLawali85@gmail.com' ||
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin') ||
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
-    function isPartner() {
-      return isSignedIn() && (
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'partner') ||
-        isAdmin()
-      );
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field) {
+      return !(field in data) || data[field] == null || data[field] is number;
+    }
+
+    function isValidGps(gps) {
+      return gps is map &&
+        gps.keys().hasAll(['lat', 'lng']) &&
+        gps.keys().hasOnly(['lat', 'lng']) &&
+        gps.lat is number &&
+        gps.lng is number;
     }
 
     // =========================================================================
-    // 1. USERS COLLECTION (users/{userId})
+    // ENTITY VALIDATION BLUEPRINTS
+    // =========================================================================
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'phone', 'syntheticEmail', 'fullName', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'phone', 'syntheticEmail', 'recoveryEmail', 'fullName', 'role', 'niameyZone', 'gpsLocation', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 20 &&
+        data.syntheticEmail is string && data.syntheticEmail.size() >= 3 && data.syntheticEmail.size() <= 120 &&
+        isOptionalString(data, 'recoveryEmail', 120) &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.role in ['client', 'partner', 'admin'] &&
+        isOptionalString(data, 'niameyZone', 100) &&
+        (!('gpsLocation' in data) || data.gpsLocation == null || isValidGps(data.gpsLocation)) &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'fullName', 'role', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.role == 'admin' &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidPartner(data) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'businessName', 'phone', 'verticalId', 'status',
+          'isExclusive', 'indicativePriceLabel', 'basePriceFcfa', 'zones',
+          'bio', 'availabilityNote', 'warningCount', 'antiBypassAcceptedAt', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'fullName', 'businessName', 'phone', 'verticalId', 'status',
+          'isExclusive', 'indicativePriceLabel', 'basePriceFcfa', 'zones',
+          'bio', 'availabilityNote', 'customCommissionRate', 'warningCount',
+          'antiBypassAcceptedAt', 'createdAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120 &&
+        data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 20 &&
+        data.verticalId is string && data.verticalId.size() >= 1 && data.verticalId.size() <= 64 &&
+        data.status in ['en_validation', 'actif', 'suspendu'] &&
+        data.isExclusive is bool &&
+        data.indicativePriceLabel is string && data.indicativePriceLabel.size() <= 120 &&
+        data.basePriceFcfa is number && data.basePriceFcfa >= 0 &&
+        data.zones is list && data.zones.size() >= 1 && data.zones.size() <= 20 && data.zones[0] is string &&
+        data.bio is string && data.bio.size() <= 600 &&
+        data.availabilityNote is string && data.availabilityNote.size() <= 200 &&
+        isOptionalNumber(data, 'customCommissionRate') &&
+        data.warningCount is number && data.warningCount >= 0 &&
+        data.antiBypassAcceptedAt is string && data.antiBypassAcceptedAt.size() <= 64 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidService(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'shortTitle', 'billingModelLabel', 'commissionRuleLabel',
+          'settlementCycle', 'settlementCycleLabel', 'targetPartnerCapacity',
+          'description', 'examples'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'shortTitle', 'billingModelLabel', 'commissionRuleLabel',
+          'settlementCycle', 'settlementCycleLabel', 'targetPartnerCapacity',
+          'description', 'examples'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.shortTitle is string && data.shortTitle.size() >= 1 && data.shortTitle.size() <= 60 &&
+        data.billingModelLabel is string && data.billingModelLabel.size() <= 120 &&
+        data.commissionRuleLabel is string && data.commissionRuleLabel.size() <= 120 &&
+        data.settlementCycle in ['hebdomadaire', 'mensuel', 'apres_intervention'] &&
+        data.settlementCycleLabel is string && data.settlementCycleLabel.size() <= 100 &&
+        data.targetPartnerCapacity is string && data.targetPartnerCapacity.size() <= 100 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 1000 &&
+        data.examples is list && data.examples.size() >= 1 && data.examples.size() <= 15 && data.examples[0] is string;
+    }
+
+    function isValidZone(data) {
+      return data.keys().hasAll(['id', 'name', 'commune', 'isActive', 'order', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'commune', 'isActive', 'order', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.commune is string && data.commune.size() >= 1 && data.commune.size() <= 60 &&
+        data.isActive is bool &&
+        data.order is number && data.order >= 0 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidSetting(data) {
+      return data.keys().hasAll(['updatedAt', 'updatedByUid']) &&
+        data.keys().hasOnly([
+          'it_services', 'tutoring', 'electrical',
+          'platformName', 'city', 'supportPhone', 'slaHours',
+          'updatedAt', 'updatedByUid'
+        ]) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+        isOptionalString(data, 'platformName', 100) &&
+        isOptionalString(data, 'city', 60) &&
+        isOptionalString(data, 'supportPhone', 20) &&
+        isOptionalNumber(data, 'slaHours');
+    }
+
+    function isValidServiceRequest(data) {
+      return data.keys().hasAll([
+          'id', 'clientId', 'clientName', 'clientPhone',
+          'partnerId', 'partnerName', 'partnerBusinessName', 'partnerPhone',
+          'verticalId', 'description', 'urgency', 'niameyZone', 'status',
+          'commissionPaid', 'hasReview', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'clientId', 'clientName', 'clientPhone',
+          'partnerId', 'partnerName', 'partnerBusinessName', 'partnerPhone',
+          'verticalId', 'description', 'urgency', 'niameyZone', 'status',
+          'declaredAmount', 'commissionRate', 'commissionAmount',
+          'commissionPaid', 'commissionPaidAt', 'acceptedAt', 'startedAt',
+          'completedAt', 'hasReview', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.clientId) &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 100 &&
+        data.clientPhone is string && data.clientPhone.size() >= 8 && data.clientPhone.size() <= 20 &&
+        isValidId(data.partnerId) &&
+        data.partnerName is string && data.partnerName.size() >= 1 && data.partnerName.size() <= 100 &&
+        data.partnerBusinessName is string && data.partnerBusinessName.size() >= 1 && data.partnerBusinessName.size() <= 120 &&
+        data.partnerPhone is string && data.partnerPhone.size() >= 8 && data.partnerPhone.size() <= 20 &&
+        data.verticalId is string && data.verticalId.size() >= 1 && data.verticalId.size() <= 64 &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 1200 &&
+        data.urgency in ['normale', 'urgente', 'critique'] &&
+        data.niameyZone is string && data.niameyZone.size() >= 1 && data.niameyZone.size() <= 100 &&
+        data.status in ['en_attente', 'acceptee', 'refusee', 'en_cours', 'terminee', 'annulee'] &&
+        isOptionalNumber(data, 'declaredAmount') &&
+        isOptionalNumber(data, 'commissionRate') &&
+        isOptionalNumber(data, 'commissionAmount') &&
+        data.commissionPaid is bool &&
+        isOptionalString(data, 'commissionPaidAt', 64) &&
+        isOptionalString(data, 'acceptedAt', 64) &&
+        isOptionalString(data, 'startedAt', 64) &&
+        isOptionalString(data, 'completedAt', 64) &&
+        data.hasReview is bool &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll([
+          'id', 'requestId', 'clientId', 'clientName',
+          'partnerId', 'verticalId', 'rating', 'comment', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'requestId', 'clientId', 'clientName',
+          'partnerId', 'verticalId', 'rating', 'comment', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.requestId) &&
+        isValidId(data.clientId) &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 100 &&
+        isValidId(data.partnerId) &&
+        data.verticalId is string && data.verticalId.size() >= 1 && data.verticalId.size() <= 64 &&
+        data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+        data.comment is string && data.comment.size() >= 1 && data.comment.size() <= 600 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidDispute(data) {
+      return data.keys().hasAll([
+          'id', 'requestId', 'clientId', 'clientName', 'partnerId',
+          'partnerName', 'openedByUid', 'openedByRole', 'reason', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'requestId', 'clientId', 'clientName', 'partnerId',
+          'partnerName', 'openedByUid', 'openedByRole', 'reason', 'status',
+          'adminResolutionNote', 'resolvedAt', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.requestId) &&
+        isValidId(data.clientId) &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 100 &&
+        isValidId(data.partnerId) &&
+        data.partnerName is string && data.partnerName.size() >= 1 && data.partnerName.size() <= 150 &&
+        isValidId(data.openedByUid) &&
+        data.openedByRole in ['client', 'partner'] &&
+        data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 1000 &&
+        data.status in ['ouvert', 'en_examen', 'resolu_client', 'resolu_partenaire'] &&
+        isOptionalString(data, 'adminResolutionNote', 1000) &&
+        isOptionalString(data, 'resolvedAt', 64) &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'recipientId', 'senderId', 'title', 'message', 'read', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'recipientId', 'senderId', 'requestId', 'title', 'message',
+          'whatsappPhone', 'whatsappPreFilledText', 'read', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.recipientId) &&
+        isValidId(data.senderId) &&
+        isOptionalString(data, 'requestId', 64) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+        isOptionalString(data, 'whatsappPhone', 20) &&
+        isOptionalString(data, 'whatsappPreFilledText', 500) &&
+        data.read is bool &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'id', 'action', 'actorUid', 'actorName',
+          'targetCollection', 'targetId', 'details', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'action', 'actorUid', 'actorName',
+          'targetCollection', 'targetId', 'details', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 120 &&
+        isValidId(data.actorUid) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+        data.targetCollection is string && data.targetCollection.size() >= 1 && data.targetCollection.size() <= 64 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 500 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    // =========================================================================
+    // 1. USERS COLLECTION (users/{userId}) - PII Protected
     // =========================================================================
     match /users/{userId} {
-      allow read: if isSignedIn() && (isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
 
-      allow create: if isSignedIn() && (
-        (isOwner(userId) && request.resource.data.role == 'client') ||
+      allow create: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
+        (isOwner(userId) && incoming().uid == request.auth.uid && (
+          incoming().role == 'client' ||
+          (isBootstrappedAdmin() && incoming().role == 'admin')
+        )) ||
         isAdmin()
       );
 
-      allow update: if isSignedIn() && (
-        (isOwner(userId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'uid', 'createdAt'])) ||
-        isAdmin()
+      allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
+        isAdmin() ||
+        (isOwner(userId) &&
+         incoming().uid == existing().uid &&
+         incoming().role == existing().role &&
+         incoming().createdAt == existing().createdAt &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'niameyZone', 'recoveryEmail', 'gpsLocation', 'phone']))
       );
 
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() && isValidId(userId);
     }
 
     // =========================================================================
-    // 2. PARTNERS COLLECTION (partners/{partnerId})
+    // 2. ADMINS COLLECTION (admins/{adminId})
+    // =========================================================================
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(adminId) && isValidAdminDoc(incoming()) && (
+        (isBootstrappedAdmin() && isOwner(adminId) && incoming().uid == request.auth.uid) ||
+        isAdmin()
+      );
+
+      allow update: if isAdmin() && isValidId(adminId) && isValidAdminDoc(incoming());
+      allow delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // =========================================================================
+    // 3. PARTNERS COLLECTION (partners/{partnerId})
     // =========================================================================
     match /partners/{partnerId} {
-      allow read: if true;
-      
-      allow create, delete: if isAdmin();
+      allow get: if isValidId(partnerId);
+      allow list: if true;
 
-      allow update: if isAdmin() || (
-        isSignedIn() && request.auth.uid == partnerId &&
-        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'status', 'verticalId', 'isExclusive', 'createdAt', 'customCommissionRate'])
+      allow create: if isAdmin() && isValidId(partnerId) && isValidPartner(incoming()) &&
+        incoming().uid == partnerId;
+
+      allow update: if isSignedIn() && isValidId(partnerId) && isValidPartner(incoming()) && (
+        isAdmin() ||
+        (isOwner(partnerId) &&
+         incoming().uid == existing().uid &&
+         incoming().createdAt == existing().createdAt &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['bio', 'availabilityNote', 'indicativePriceLabel', 'basePriceFcfa', 'zones']))
       );
+
+      allow delete: if isAdmin() && isValidId(partnerId);
     }
 
     // =========================================================================
-    // 3. SERVICES VERTICALS COLLECTION (services/{serviceId})
+    // 4. SERVICES VERTICALS COLLECTION (services/{serviceId})
     // =========================================================================
     match /services/{serviceId} {
-      allow read: if true;
-      allow write: if isAdmin();
+      allow get: if isValidId(serviceId);
+      allow list: if true;
+
+      allow create, update: if isAdmin() && isValidId(serviceId) && isValidService(incoming()) &&
+        incoming().id == serviceId;
+      allow delete: if isAdmin() && isValidId(serviceId);
     }
 
     // =========================================================================
-    // 4. SETTINGS COLLECTION (settings/{docId})
+    // 5. ZONES COLLECTION (zones/{zoneId})
+    // =========================================================================
+    match /zones/{zoneId} {
+      allow get: if isValidId(zoneId);
+      allow list: if true;
+
+      allow create, update: if isAdmin() && isValidId(zoneId) && isValidZone(incoming()) &&
+        incoming().id == zoneId;
+      allow delete: if isAdmin() && isValidId(zoneId);
+    }
+
+    // =========================================================================
+    // 6. SETTINGS COLLECTION (settings/{docId})
     // =========================================================================
     match /settings/{docId} {
-      allow read: if true;
-      allow write: if isAdmin();
+      allow get: if isValidId(docId);
+      allow list: if true;
+
+      allow create, update: if isAdmin() && isValidId(docId) && isValidSetting(incoming());
+      allow delete: if isAdmin() && isValidId(docId);
     }
 
     // =========================================================================
-    // 5. SERVICE REQUESTS COLLECTION (requests/{requestId})
+    // 7. SERVICE REQUESTS COLLECTION (requests/{requestId})
     // =========================================================================
     match /requests/{requestId} {
-      allow read: if isSignedIn() && (
+      allow get: if isSignedIn() && isValidId(requestId) && (
+        existing().clientId == request.auth.uid ||
+        existing().partnerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
         resource.data.clientId == request.auth.uid ||
         resource.data.partnerId == request.auth.uid ||
         isAdmin()
       );
 
-      allow create: if isSignedIn() && (
-        (request.resource.data.clientId == request.auth.uid && request.resource.data.status == 'en_attente') ||
-        isAdmin()
+      allow create: if isSignedIn() && isValidId(requestId) && isValidServiceRequest(incoming()) &&
+        incoming().id == requestId &&
+        exists(/databases/$(database)/documents/partners/$(incoming().partnerId)) &&
+        (
+          (incoming().clientId == request.auth.uid &&
+           incoming().status == 'en_attente' &&
+           incoming().commissionPaid == false &&
+           incoming().hasReview == false) ||
+          isAdmin()
+        );
+
+      allow update: if isSignedIn() && isValidId(requestId) && isValidServiceRequest(incoming()) && (
+        isAdmin() ||
+        (
+          incoming().id == existing().id &&
+          incoming().clientId == existing().clientId &&
+          incoming().partnerId == existing().partnerId &&
+          incoming().verticalId == existing().verticalId &&
+          incoming().createdAt == existing().createdAt &&
+          !(existing().status in ['refusee', 'annulee']) &&
+          (
+            // Client action: cancel while pending
+            (existing().clientId == request.auth.uid &&
+             existing().status == 'en_attente' &&
+             incoming().status == 'annulee' &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            // Client action: mark reviewed after completion
+            (existing().clientId == request.auth.uid &&
+             existing().status == 'terminee' &&
+             incoming().status == 'terminee' &&
+             incoming().hasReview == true &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['hasReview', 'updatedAt'])) ||
+            // Partner action: accept or refuse pending request
+            (existing().partnerId == request.auth.uid &&
+             existing().status == 'en_attente' &&
+             incoming().status in ['acceptee', 'refusee'] &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedAt', 'startedAt', 'updatedAt'])) ||
+            // Partner action: start accepted request
+            (existing().partnerId == request.auth.uid &&
+             existing().status == 'acceptee' &&
+             incoming().status == 'en_cours' &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedAt', 'startedAt', 'updatedAt'])) ||
+            // Partner action: complete and declare amount & commission
+            (existing().partnerId == request.auth.uid &&
+             existing().status in ['acceptee', 'en_cours'] &&
+             incoming().status == 'terminee' &&
+             incoming().declaredAmount is number && incoming().declaredAmount >= 500 &&
+             incoming().commissionRate is number && incoming().commissionRate >= 0 && incoming().commissionRate <= 100 &&
+             incoming().commissionAmount is number && incoming().commissionAmount >= 0 &&
+             incoming().commissionPaid == false &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'declaredAmount', 'commissionRate', 'commissionAmount', 'commissionPaid', 'completedAt', 'updatedAt']))
+          )
+        )
       );
 
-      allow update: if isSignedIn() && (
-        (resource.data.clientId == request.auth.uid && (
-          (resource.data.status == 'en_attente' && request.resource.data.status == 'annulee') ||
-          (resource.data.status == 'terminee' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hasReview', 'updatedAt']))
-        )) ||
-        (resource.data.partnerId == request.auth.uid && (
-          (resource.data.status == 'en_attente' && request.resource.data.status in ['acceptee', 'refusee']) ||
-          (resource.data.status == 'acceptee' && request.resource.data.status == 'en_cours') ||
-          (resource.data.status in ['acceptee', 'en_cours'] && request.resource.data.status == 'terminee' && request.resource.data.commissionPaid == false)
-        )) ||
-        isAdmin()
-      );
-
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() && isValidId(requestId);
     }
 
     // =========================================================================
-    // 6. REVIEWS COLLECTION (reviews/{requestId})
+    // 8. REVIEWS COLLECTION (reviews/{requestId})
     // =========================================================================
     match /reviews/{requestId} {
-      allow read: if true;
-      allow create: if isSignedIn() && (
-        request.resource.data.clientId == request.auth.uid || isAdmin()
-      );
-      allow update, delete: if isAdmin();
+      allow get: if isValidId(requestId);
+      allow list: if true;
+
+      allow create: if isSignedIn() && isValidId(requestId) && isValidReview(incoming()) &&
+        incoming().id == requestId &&
+        incoming().requestId == requestId &&
+        exists(/databases/$(database)/documents/requests/$(requestId)) &&
+        get(/databases/$(database)/documents/requests/$(requestId)).data.status == 'terminee' &&
+        (
+          (incoming().clientId == request.auth.uid &&
+           get(/databases/$(database)/documents/requests/$(requestId)).data.clientId == request.auth.uid) ||
+          isAdmin()
+        );
+
+      allow update: if isAdmin() && isValidId(requestId) && isValidReview(incoming());
+      allow delete: if isAdmin() && isValidId(requestId);
     }
 
     // =========================================================================
-    // 7. DISPUTES COLLECTION (disputes/{disputeId})
+    // 9. DISPUTES COLLECTION (disputes/{disputeId})
     // =========================================================================
     match /disputes/{disputeId} {
-      allow read: if isSignedIn() && (
+      allow get: if isSignedIn() && isValidId(disputeId) && (
+        existing().openedByUid == request.auth.uid ||
+        existing().clientId == request.auth.uid ||
+        existing().partnerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
         resource.data.openedByUid == request.auth.uid ||
+        resource.data.clientId == request.auth.uid ||
         resource.data.partnerId == request.auth.uid ||
         isAdmin()
       );
-      allow create: if isSignedIn();
-      allow update: if isAdmin() || (
-        isSignedIn() && resource.data.openedByUid == request.auth.uid
+
+      allow create: if isSignedIn() && isValidId(disputeId) && isValidDispute(incoming()) &&
+        incoming().id == disputeId &&
+        incoming().status == 'ouvert' &&
+        exists(/databases/$(database)/documents/requests/$(incoming().requestId)) &&
+        (
+          (incoming().openedByUid == request.auth.uid &&
+           (incoming().clientId == request.auth.uid || incoming().partnerId == request.auth.uid)) ||
+          isAdmin()
+        );
+
+      allow update: if isSignedIn() && isValidId(disputeId) && isValidDispute(incoming()) && (
+        isAdmin() ||
+        (existing().openedByUid == request.auth.uid &&
+         existing().status == 'ouvert' &&
+         incoming().status == 'ouvert' &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['reason']))
       );
-      allow delete: if isAdmin();
+
+      allow delete: if isAdmin() && isValidId(disputeId);
+    }
+
+    // =========================================================================
+    // 10. NOTIFICATIONS COLLECTION (notifications/{notificationId})
+    // =========================================================================
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (
+        existing().recipientId == request.auth.uid ||
+        existing().senderId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.recipientId == request.auth.uid ||
+        resource.data.senderId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() && isValidId(notificationId) && isValidNotification(incoming()) &&
+        incoming().id == notificationId &&
+        (incoming().senderId == request.auth.uid || isAdmin());
+
+      allow update: if isSignedIn() && isValidId(notificationId) && isValidNotification(incoming()) && (
+        isAdmin() ||
+        (existing().recipientId == request.auth.uid &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['read']))
+      );
+
+      allow delete: if isSignedIn() && isValidId(notificationId) && (
+        existing().recipientId == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // =========================================================================
+    // 11. AUDIT LOGS COLLECTION (auditLogs/{logId}) - Append-Only by Admin
+    // =========================================================================
+    match /auditLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() && isValidId(logId) && isValidAuditLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().actorUid == request.auth.uid;
+
+      allow update, delete: if false;
     }
   }
 }

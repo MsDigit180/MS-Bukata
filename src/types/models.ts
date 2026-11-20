@@ -1,6 +1,6 @@
 export type UserRole = 'client' | 'partner' | 'admin';
 
-export type VerticalId = 'it_services' | 'tutoring' | 'electrical';
+export type VerticalId = 'it_services' | 'tutoring' | 'electrical' | (string & {});
 
 export type PartnerStatus = 'en_validation' | 'actif' | 'suspendu';
 
@@ -44,7 +44,43 @@ export interface UserProfile {
   role: UserRole;
   niameyZone?: string;
   gpsLocation?: { lat: number; lng: number };
-  password?: string;
+  createdAt: string;
+}
+
+export interface AdminRecord {
+  uid: string;
+  email: string;
+  fullName: string;
+  role: 'admin';
+  createdAt: string;
+}
+
+export interface NiameyZoneDoc {
+  id: string;
+  name: string;
+  commune: string;
+  isActive: boolean;
+  order: number;
+  createdAt: string;
+}
+
+export interface PlatformSettingsDoc {
+  platformName: string;
+  city: string;
+  supportPhone: string;
+  slaHours: number;
+  updatedAt: string;
+  updatedByUid: string;
+}
+
+export interface AuditLog {
+  id: string;
+  action: string;
+  actorUid: string;
+  actorName: string;
+  targetCollection: string;
+  targetId: string;
+  details: string;
   createdAt: string;
 }
 
@@ -174,4 +210,13 @@ export interface PartnerAggregatedStats {
   unpaidCommissionTotal: number;
   paidCommissionTotal: number;
   overdue48hRequestsCount: number;
+}
+
+export interface FirestoreCollectionStatus {
+  name: string;
+  label: string;
+  description: string;
+  category: 'config' | 'business' | 'security';
+  docCount: number;
+  exists: boolean;
 }

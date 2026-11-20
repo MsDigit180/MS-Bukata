@@ -8,22 +8,32 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   onSnapshot,
   query,
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   DEFAULT_COMMISSION_SETTINGS,
+  DEFAULT_NIAMEY_ZONES,
+  DEFAULT_PLATFORM_SETTINGS,
   DEFAULT_SERVICES,
+  FIRESTORE_COLLECTIONS_CATALOG,
 } from '../data/seedData';
 import {
+  AdminRecord,
   AppNotification,
+  AuditLog,
   CommissionSettings,
   Dispute,
   DisputeStatus,
+  FirestoreCollectionStatus,
+  NiameyZoneDoc,
   PartnerAggregatedStats,
   PartnerProfile,
   PartnerStatus,
@@ -45,25 +55,39 @@ import {
   secondaryPartnerAuth,
 } from './firebaseClient';
 
+function stripUndefined<T extends object>(obj: T): T {
+  const clean: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(obj)) {
+    if (val !== undefined) {
+      clean[key] = val;
+    }
+  }
+  return clean as T;
+}
+
 // Cache mémoire local alimenté exclusivement par les lectures Firestore
 interface MemoryCache {
   services: ServiceVertical[];
+  zones: NiameyZoneDoc[];
   partners: PartnerProfile[];
   requests: ServiceRequest[];
   reviews: Review[];
   disputes: Dispute[];
   notifications: AppNotification[];
+  auditLogs: AuditLog[];
   commissionSettings: CommissionSettings;
   users: UserProfile[];
 }
 
 const memoryState: MemoryCache = {
   services: [],
+  zones: [],
   partners: [],
   requests: [],
   reviews: [],
   disputes: [],
   notifications: [],
+  auditLogs: [],
   commissionSettings: { ...DEFAULT_COMMISSION_SETTINGS },
   users: [],
 };
@@ -72,28 +96,264 @@ function notifyLocalListeners() {
   window.dispatchEvent(new CustomEvent('bukata-db-updated'));
 }
 
-/**
- * Initialise les paramètres de configuration dans Firestore s'ils n'existent pas encore
- * (Grille des commissions et catégories de services MVP).
- * Aucune fausse donnée utilisateur, partenaire, demande ou avis n'est créée.
- */
-let isInitRunning = false;
-export async function initFirestoreConfiguration(): Promise<void> {
-  if (isInitRunning) return;
-  isInitRunning = true;
-  try {
-    const settingsRef = doc(db, 'settings', 'commissions');
-    const existingSettings = await getDoc(settingsRef);
+// =============================================================================
+// AUDIT LOGS
+// =============================================================================
 
-    if (!existingSettings.exists()) {
-      await setDoc(settingsRef, DEFAULT_COMMISSION_SETTINGS);
-      // Enregistrer les 3 filières d'excellence du MVP
-      for (const s of DEFAULT_SERVICES) {
+export function getAuditLogs(): AuditLog[] {
+  return [...memoryState.auditLogs].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function recordAuditLog(params: {
+  actor: UserProfile;
+  action: string;
+  targetCollection: string;
+  targetId: string;
+  details: string;
+}): Promise<AuditLog | null> {
+  if (params.actor.role !== 'admin' || !auth.currentUser) return null;
+
+  const now = new Date().toISOString();
+  const logId = `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const entry: AuditLog = {
+    id: logId,
+    action: params.action.slice(0, 120),
+    actorUid: auth.currentUser.uid,
+    actorName: (params.actor.fullName || 'Administrateur').slice(0, 100),
+    targetCollection: params.targetCollection.slice(0, 64),
+    targetId: params.targetId.slice(0, 128),
+    details: params.details.slice(0, 500),
+    createdAt: now,
+  };
+
+  try {
+    await setDoc(doc(db, 'auditLogs', logId), entry);
+    memoryState.auditLogs.unshift(entry);
+    notifyLocalListeners();
+    return entry;
+  } catch (err) {
+    console.warn('Écriture auditLog ignorée :', err);
+    return null;
+  }
+}
+
+export function subscribeAuditLogs(callback: (logs: AuditLog[]) => void): () => void {
+  if (!auth.currentUser) {
+    callback([]);
+    return () => {};
+  }
+  return onSnapshot(
+    collection(db, 'auditLogs'),
+    (snap) => {
+      memoryState.auditLogs = snap.docs
+        .map((d) => d.data() as AuditLog)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      callback(memoryState.auditLogs);
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /auditLogs :', err);
+      callback(getAuditLogs());
+    }
+  );
+}
+
+// =============================================================================
+// INITIALISATION & INSPECTION DES COLLECTIONS FIRESTORE
+// =============================================================================
+
+/**
+ * Crée / vérifie toutes les collections de base dans Firestore
+ * (admins, users, settings, services, zones, notifications, auditLogs).
+ * Requiert une session Administrateur authentifiée.
+ */
+export async function initializeAllBaseCollections(adminUser: UserProfile): Promise<{
+  createdDocs: number;
+  statuses: FirestoreCollectionStatus[];
+}> {
+  if (adminUser.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : connectez-vous en tant qu’administrateur.');
+  }
+
+  const now = new Date().toISOString();
+  const authUid = auth.currentUser.uid;
+  let createdDocs = 0;
+
+  try {
+    // 1. admins/{uid}
+    const adminRef = doc(db, 'admins', authUid);
+    const adminSnap = await getDoc(adminRef);
+    if (!adminSnap.exists()) {
+      const adminDoc: AdminRecord = {
+        uid: authUid,
+        email: auth.currentUser.email || adminUser.syntheticEmail,
+        fullName: adminUser.fullName || 'Administrateur MS-Bukata',
+        role: 'admin',
+        createdAt: now,
+      };
+      await setDoc(adminRef, adminDoc);
+      createdDocs += 1;
+    }
+
+    // 2. users/{uid}
+    const userRef = doc(db, 'users', authUid);
+    const userSnap = await getDoc(userRef);
+    if (!userSnap.exists()) {
+      const cleanProfile = stripUndefined<UserProfile>({
+        uid: authUid,
+        phone: adminUser.phone || '22790000000',
+        syntheticEmail: adminUser.syntheticEmail || auth.currentUser.email || `${authUid}@bukata.app`,
+        recoveryEmail: adminUser.recoveryEmail || auth.currentUser.email || undefined,
+        fullName: adminUser.fullName || 'Administrateur MS-Bukata',
+        role: 'admin',
+        niameyZone: adminUser.niameyZone || 'Plateau (Commune I)',
+        createdAt: now,
+      });
+      await setDoc(userRef, cleanProfile);
+      createdDocs += 1;
+    }
+
+    // 3. settings/commissions & settings/platform
+    const commissionsRef = doc(db, 'settings', 'commissions');
+    const commissionsSnap = await getDoc(commissionsRef);
+    if (!commissionsSnap.exists()) {
+      await setDoc(commissionsRef, {
+        ...DEFAULT_COMMISSION_SETTINGS,
+        updatedAt: now,
+        updatedByUid: authUid,
+      });
+      createdDocs += 1;
+    }
+
+    const platformRef = doc(db, 'settings', 'platform');
+    const platformSnap = await getDoc(platformRef);
+    if (!platformSnap.exists()) {
+      await setDoc(platformRef, {
+        ...DEFAULT_PLATFORM_SETTINGS,
+        updatedAt: now,
+        updatedByUid: authUid,
+      });
+      createdDocs += 1;
+    }
+
+    // 4. services/{serviceId}
+    const existingServicesSnap = await getDocs(collection(db, 'services'));
+    const existingServiceIds = new Set(existingServicesSnap.docs.map((d) => d.id));
+    for (const s of DEFAULT_SERVICES) {
+      if (!existingServiceIds.has(s.id)) {
         await setDoc(doc(db, 'services', s.id), s);
+        createdDocs += 1;
       }
     }
 
-    // Charger les données réelles depuis Firestore
+    // 5. zones/{zoneId}
+    const existingZonesSnap = await getDocs(collection(db, 'zones'));
+    const existingZoneIds = new Set(existingZonesSnap.docs.map((d) => d.id));
+    for (const z of DEFAULT_NIAMEY_ZONES) {
+      if (!existingZoneIds.has(z.id)) {
+        await setDoc(doc(db, 'zones', z.id), { ...z, createdAt: now });
+        createdDocs += 1;
+      }
+    }
+
+    // 6. notifications/{notifId} (notification système initiale si aucune n'existe pour l'admin)
+    const adminNotifsSnap = await getDocs(
+      query(collection(db, 'notifications'), where('recipientId', '==', authUid))
+    );
+    if (adminNotifsSnap.empty) {
+      const notifId = `notif-init-${Date.now()}`;
+      const welcomeNotif: AppNotification = {
+        id: notifId,
+        recipientId: authUid,
+        senderId: authUid,
+        title: 'Collections Firebase initialisées',
+        message: 'La base Cloud Firestore MS-Bukata est prête (services, zones, paramètres et audit).',
+        read: false,
+        createdAt: now,
+      };
+      await setDoc(doc(db, 'notifications', notifId), welcomeNotif);
+      createdDocs += 1;
+    }
+
+    // 7. auditLogs/{logId}
+    await recordAuditLog({
+      actor: adminUser,
+      action: 'INIT_FIRESTORE_COLLECTIONS',
+      targetCollection: 'all',
+      targetId: 'base_schema',
+      details: `Initialisation et vérification des collections Firestore (${createdDocs} document(s) créé(s)).`,
+    });
+    if (createdDocs > 0) createdDocs += 1;
+
+    await refreshAllMemoryCacheFromFirestore();
+    const statuses = await inspectFirestoreCollectionsStatus();
+    return { createdDocs, statuses };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'firestore/collections_init');
+  }
+}
+
+/**
+ * Inspecte l'état réel de toutes les collections dans Firestore (lecture serveur en direct).
+ */
+export async function inspectFirestoreCollectionsStatus(): Promise<FirestoreCollectionStatus[]> {
+  const results: FirestoreCollectionStatus[] = [];
+
+  for (const col of FIRESTORE_COLLECTIONS_CATALOG) {
+    let docCount = 0;
+    try {
+      const snap = await getDocsFromServer(collection(db, col.name));
+      docCount = snap.size;
+    } catch {
+      try {
+        const snap = await getDocs(collection(db, col.name));
+        docCount = snap.size;
+      } catch {
+        docCount = 0;
+      }
+    }
+    results.push({
+      name: col.name,
+      label: col.label,
+      description: col.description,
+      category: col.category,
+      docCount,
+      exists: docCount > 0,
+    });
+  }
+
+  return results;
+}
+
+/**
+ * Initialise et synchronise les collections Firestore.
+ * Si un admin est connecté, crée automatiquement les collections de base manquantes.
+ */
+let isInitRunning = false;
+export async function initFirestoreConfiguration(
+  authenticatedUser?: UserProfile | null
+): Promise<void> {
+  if (isInitRunning && authenticatedUser?.role !== 'admin') return;
+  isInitRunning = true;
+  try {
+    if (authenticatedUser?.role === 'admin' && auth.currentUser) {
+      let needsInit = false;
+      try {
+        const [commissionsSnap, adminSnap, zonesSnap] = await Promise.all([
+          getDocFromServer(doc(db, 'settings', 'commissions')),
+          getDocFromServer(doc(db, 'admins', auth.currentUser.uid)),
+          getDocsFromServer(collection(db, 'zones')),
+        ]);
+        needsInit = !commissionsSnap.exists() || !adminSnap.exists() || zonesSnap.empty;
+      } catch {
+        needsInit = true;
+      }
+
+      if (needsInit) {
+        await initializeAllBaseCollections(authenticatedUser);
+        return;
+      }
+    }
+
     await refreshAllMemoryCacheFromFirestore();
   } catch (err) {
     console.warn('Initialisation configuration Firestore :', err);
@@ -109,56 +369,72 @@ export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
   try {
     // 1. Services
     const servSnap = await getDocs(collection(db, 'services'));
-    if (!servSnap.empty) {
-      memoryState.services = servSnap.docs.map((d) => d.data() as ServiceVertical);
-    } else {
-      memoryState.services = [];
+    memoryState.services = servSnap.empty
+      ? []
+      : servSnap.docs.map((d) => d.data() as ServiceVertical);
+
+    // 2. Zones
+    try {
+      const zoneSnap = await getDocs(collection(db, 'zones'));
+      memoryState.zones = zoneSnap.empty
+        ? []
+        : zoneSnap.docs
+            .map((d) => d.data() as NiameyZoneDoc)
+            .sort((a, b) => a.order - b.order);
+    } catch {
+      memoryState.zones = [];
     }
 
-    // 2. Settings
+    // 3. Settings
     const setSnap = await getDoc(doc(db, 'settings', 'commissions'));
     if (setSnap.exists()) {
       memoryState.commissionSettings = setSnap.data() as CommissionSettings;
     }
 
-    // 3. Partners
+    // 4. Partners
     const partSnap = await getDocs(collection(db, 'partners'));
-    if (!partSnap.empty) {
-      memoryState.partners = partSnap.docs.map((d) => d.data() as PartnerProfile);
-    } else {
-      memoryState.partners = [];
-    }
-
-    // 4. Requests (si authentifié)
-    if (auth.currentUser) {
-      const reqSnap = await getDocs(collection(db, 'requests'));
-      if (!reqSnap.empty) {
-        memoryState.requests = reqSnap.docs.map((d) => d.data() as ServiceRequest);
-      } else {
-        memoryState.requests = [];
-      }
-    }
+    memoryState.partners = partSnap.empty
+      ? []
+      : partSnap.docs.map((d) => d.data() as PartnerProfile);
 
     // 5. Reviews
     const revSnap = await getDocs(collection(db, 'reviews'));
-    if (!revSnap.empty) {
-      memoryState.reviews = revSnap.docs.map((d) => d.data() as Review);
-    } else {
-      memoryState.reviews = [];
-    }
+    memoryState.reviews = revSnap.empty
+      ? []
+      : revSnap.docs.map((d) => d.data() as Review);
 
-    // 6. Disputes (si authentifié)
+    // 6. Collections protégées (si authentifié)
     if (auth.currentUser) {
-      const dispSnap = await getDocs(collection(db, 'disputes'));
-      if (!dispSnap.empty) {
-        memoryState.disputes = dispSnap.docs.map((d) => d.data() as Dispute);
-      } else {
-        memoryState.disputes = [];
+      const uid = auth.currentUser.uid;
+      try {
+        const reqSnap = await getDocs(collection(db, 'requests'));
+        memoryState.requests = reqSnap.empty
+          ? []
+          : reqSnap.docs.map((d) => d.data() as ServiceRequest);
+      } catch {
+        // Filtré par requête pour client/partenaire via subscribeRequestsForUser
       }
-    }
 
-    // 7. Users (si admin)
-    if (auth.currentUser) {
+      try {
+        const dispSnap = await getDocs(collection(db, 'disputes'));
+        memoryState.disputes = dispSnap.empty
+          ? []
+          : dispSnap.docs.map((d) => d.data() as Dispute);
+      } catch {
+        // Normal si non-admin sans filtre
+      }
+
+      try {
+        const notifSnap = await getDocs(
+          query(collection(db, 'notifications'), where('recipientId', '==', uid))
+        );
+        memoryState.notifications = notifSnap.empty
+          ? []
+          : notifSnap.docs.map((d) => d.data() as AppNotification);
+      } catch {
+        // Ignorer
+      }
+
       try {
         const userSnap = await getDocs(collection(db, 'users'));
         if (!userSnap.empty) {
@@ -166,6 +442,17 @@ export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
         }
       } catch {
         // Normal pour un utilisateur non-admin selon les security rules
+      }
+
+      try {
+        const logSnap = await getDocs(collection(db, 'auditLogs'));
+        if (!logSnap.empty) {
+          memoryState.auditLogs = logSnap.docs
+            .map((d) => d.data() as AuditLog)
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        }
+      } catch {
+        // Réservé aux admins
       }
     }
 
@@ -257,6 +544,8 @@ export function validateClosureSecurityRules(params: {
     rateValid =
       commissionRate >= settings.electrical.minRate &&
       commissionRate <= settings.electrical.maxRate;
+  } else {
+    rateValid = commissionRate >= 1 && commissionRate <= 100;
   }
 
   if (!rateValid) {
@@ -280,6 +569,32 @@ export function validateClosureSecurityRules(params: {
   }
 
   return { allowed: true };
+}
+
+// =============================================================================
+// ZONES
+// =============================================================================
+
+export function getZones(): NiameyZoneDoc[] {
+  return memoryState.zones;
+}
+
+export function subscribeZones(callback: (zones: NiameyZoneDoc[]) => void): () => void {
+  return onSnapshot(
+    collection(db, 'zones'),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as NiameyZoneDoc)
+        .sort((a, b) => a.order - b.order);
+      memoryState.zones = list;
+      callback(list);
+      notifyLocalListeners();
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /zones :', err);
+      callback(memoryState.zones);
+    }
+  );
 }
 
 // =============================================================================
@@ -325,20 +640,30 @@ export async function createServiceVertical(
     throw new Error('Accès refusé : seul un administrateur peut créer une filière.');
   }
 
-  const rawId = service.id || service.title.toLowerCase().replace(/[^a-z0-9]/g, '_');
+  const normalizedSlug = service.title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  const rawId = service.id || normalizedSlug || `srv_${Date.now()}`;
   const id = rawId as VerticalId;
 
   const newVert: ServiceVertical = {
     id,
     title: service.title.trim(),
-    shortTitle: (service.shortTitle || service.title).trim(),
+    shortTitle: (service.shortTitle || service.title).trim().slice(0, 60),
     billingModelLabel: service.billingModelLabel || 'Prestation ponctuelle',
     commissionRuleLabel: service.commissionRuleLabel || '10% du montant',
     settlementCycle: service.settlementCycle || 'hebdomadaire',
     settlementCycleLabel: service.settlementCycleLabel || 'Règlement hebdomadaire',
     targetPartnerCapacity: service.targetPartnerCapacity || 'Partenaires vérifiés',
     description: service.description.trim(),
-    examples: service.examples || ['Intervention à domicile', 'Diagnostic et réparation'],
+    examples:
+      service.examples && service.examples.length > 0
+        ? service.examples
+        : ['Intervention à domicile', 'Diagnostic et réparation'],
   };
 
   try {
@@ -346,6 +671,14 @@ export async function createServiceVertical(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `services/${id}`);
   }
+
+  await recordAuditLog({
+    actor,
+    action: 'CREATE_SERVICE_VERTICAL',
+    targetCollection: 'services',
+    targetId: id,
+    details: `Filière "${newVert.title}" créée.`,
+  });
 
   const existingIdx = memoryState.services.findIndex((s) => s.id === id);
   if (existingIdx >= 0) {
@@ -367,6 +700,14 @@ export async function deleteServiceVertical(actor: UserProfile, serviceId: strin
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `services/${serviceId}`);
   }
+
+  await recordAuditLog({
+    actor,
+    action: 'DELETE_SERVICE_VERTICAL',
+    targetCollection: 'services',
+    targetId: serviceId,
+    details: `Filière "${serviceId}" supprimée.`,
+  });
 
   memoryState.services = memoryState.services.filter((s) => s.id !== serviceId);
   notifyLocalListeners();
@@ -399,6 +740,14 @@ export async function updateCommissionSettings(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'settings/commissions');
   }
+
+  await recordAuditLog({
+    actor,
+    action: 'UPDATE_COMMISSION_SETTINGS',
+    targetCollection: 'settings',
+    targetId: 'commissions',
+    details: `Grille mise à jour (IT: ${updated.it_services.defaultRate}%, Tutorat: ${updated.tutoring.defaultRate}%, Élec: ${updated.electrical.defaultRate}%).`,
+  });
 
   memoryState.commissionSettings = updated;
   notifyLocalListeners();
@@ -544,21 +893,33 @@ export async function createPartnerByAdmin(params: {
   const normalizedPhone = normalizeNigerPhone(phone);
   const syntheticEmail = phoneToSyntheticEmail(normalizedPhone);
 
-  const newUid = `partner-${verticalId.slice(0, 3)}-${Date.now().toString().slice(-4)}`;
+  let newUid = `partner-${String(verticalId).slice(0, 8)}-${Date.now().toString().slice(-6)}`;
+  try {
+    if (tempPassword.trim().length >= 6) {
+      const cred = await createUserWithEmailAndPassword(
+        secondaryPartnerAuth,
+        syntheticEmail,
+        tempPassword.trim()
+      );
+      newUid = cred.user.uid;
+      await firebaseSignOut(secondaryPartnerAuth).catch(() => {});
+    }
+  } catch (authErr) {
+    console.warn('Création Auth secondaire partenaire (fallback UID Firestore) :', authErr);
+  }
 
   const now = new Date().toISOString();
-  const newUserDoc: UserProfile = {
+  const newUserDoc: UserProfile = stripUndefined<UserProfile>({
     uid: newUid,
     phone: normalizedPhone,
     syntheticEmail,
     fullName: fullName.trim(),
     role: 'partner',
     niameyZone: zones[0] || 'Plateau (Commune I)',
-    password: tempPassword.trim(),
     createdAt: now,
-  };
+  });
 
-  const newPartnerDoc: PartnerProfile = {
+  const newPartnerDoc: PartnerProfile = stripUndefined<PartnerProfile>({
     uid: newUid,
     fullName: fullName.trim(),
     businessName: businessName.trim(),
@@ -566,23 +927,33 @@ export async function createPartnerByAdmin(params: {
     verticalId,
     status: initialStatus,
     isExclusive,
-    indicativePriceLabel: indicativePriceLabel.trim(),
-    basePriceFcfa,
-    zones,
+    indicativePriceLabel: indicativePriceLabel.trim() || 'Sur devis',
+    basePriceFcfa: Number.isFinite(basePriceFcfa) ? basePriceFcfa : 0,
+    zones: zones.length > 0 ? zones : ['Plateau (Commune I)'],
     bio: bio.trim(),
-    availabilityNote: availabilityNote.trim(),
+    availabilityNote: availabilityNote.trim() || 'Disponible à Niamey',
     customCommissionRate,
     warningCount: 0,
     antiBypassAcceptedAt: now,
     createdAt: now,
-  };
+  });
 
   try {
-    await setDoc(doc(db, 'users', newUid), newUserDoc);
-    await setDoc(doc(db, 'partners', newUid), newPartnerDoc);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users', newUid), newUserDoc);
+    batch.set(doc(db, 'partners', newUid), newPartnerDoc);
+    await batch.commit();
   } catch (e) {
     handleFirestoreError(e, OperationType.WRITE, `partners/${newUid}`);
   }
+
+  await recordAuditLog({
+    actor: adminUser,
+    action: 'CREATE_PARTNER',
+    targetCollection: 'partners',
+    targetId: newUid,
+    details: `Partenaire "${newPartnerDoc.businessName}" (${verticalId}) créé avec statut "${initialStatus}".`,
+  });
 
   memoryState.users.push(newUserDoc);
   memoryState.partners.unshift(newPartnerDoc);
@@ -608,6 +979,14 @@ export async function updatePartnerStatusByAdmin(
   } catch (e) {
     handleFirestoreError(e, OperationType.UPDATE, `partners/${partnerId}`);
   }
+
+  await recordAuditLog({
+    actor: adminUser,
+    action: 'UPDATE_PARTNER_STATUS',
+    targetCollection: 'partners',
+    targetId: partnerId,
+    details: `Statut du partenaire "${updated.businessName}" changé vers "${nextStatus}".`,
+  });
 
   memoryState.partners[idx] = updated;
   notifyLocalListeners();
@@ -649,14 +1028,24 @@ export async function issue48hWarningToPartner(
   };
 
   try {
-    await updateDoc(doc(db, 'partners', partnerId), {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'partners', partnerId), {
       warningCount: nextWarnings,
       status: nextStatus,
     });
-    await setDoc(doc(db, 'notifications', notifId), notif);
+    batch.set(doc(db, 'notifications', notifId), notif);
+    await batch.commit();
   } catch (e) {
     handleFirestoreError(e, OperationType.UPDATE, `partners/${partnerId}`);
   }
+
+  await recordAuditLog({
+    actor: adminUser,
+    action: 'ISSUE_48H_WARNING',
+    targetCollection: 'partners',
+    targetId: partnerId,
+    details: `Avertissement #${nextWarnings} envoyé pour la demande #${requestId}.`,
+  });
 
   memoryState.partners[idx] = updated;
   memoryState.notifications.unshift(notif);
@@ -722,8 +1111,10 @@ export async function submitClientReview(params: {
   };
 
   try {
-    await setDoc(doc(db, 'reviews', requestId), review);
-    await updateDoc(doc(db, 'requests', requestId), { hasReview: true, updatedAt: now });
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'reviews', requestId), review);
+    batch.update(doc(db, 'requests', requestId), { hasReview: true, updatedAt: now });
+    await batch.commit();
   } catch (e) {
     handleFirestoreError(e, OperationType.WRITE, `reviews/${requestId}`);
   }
@@ -860,8 +1251,10 @@ export async function createServiceRequest(params: {
   };
 
   try {
-    await setDoc(doc(db, 'requests', newReq.id), newReq);
-    await setDoc(doc(db, 'notifications', partnerNotifId), partnerNotif);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'requests', newReq.id), newReq);
+    batch.set(doc(db, 'notifications', partnerNotifId), partnerNotif);
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `requests/${newReq.id}`);
   }
@@ -919,16 +1312,16 @@ export async function updateRequestStatusByPartner(
     ...current,
     status: nextStatus,
     updatedAt: now,
-    acceptedAt: nextStatus === 'acceptee' ? now : current.acceptedAt,
-    startedAt: nextStatus === 'en_cours' ? now : current.startedAt,
+    acceptedAt: nextStatus === 'acceptee' ? now : current.acceptedAt ?? null,
+    startedAt: nextStatus === 'en_cours' ? now : current.startedAt ?? null,
   };
 
   try {
     await updateDoc(doc(db, 'requests', requestId), {
       status: updated.status,
       updatedAt: updated.updatedAt,
-      acceptedAt: updated.acceptedAt,
-      startedAt: updated.startedAt,
+      acceptedAt: updated.acceptedAt ?? null,
+      startedAt: updated.startedAt ?? null,
     });
   } catch (e) {
     handleFirestoreError(e, OperationType.UPDATE, `requests/${requestId}`);
@@ -967,6 +1360,8 @@ export async function completeRequestWithDeclaredAmount(params: {
     snapshotRate = settings.tutoring.defaultRate;
   } else if (current.verticalId === 'electrical') {
     snapshotRate = partnerProfile?.customCommissionRate ?? settings.electrical.defaultRate;
+  } else {
+    snapshotRate = partnerProfile?.customCommissionRate ?? 10;
   }
 
   const finalRate = overrideRateForTest !== undefined ? overrideRateForTest : snapshotRate;
@@ -1051,6 +1446,14 @@ export async function markCommissionPaidByAdmin(
     handleFirestoreError(e, OperationType.UPDATE, `requests/${requestId}`);
   }
 
+  await recordAuditLog({
+    actor: adminUser,
+    action: 'MARK_COMMISSION_PAID',
+    targetCollection: 'requests',
+    targetId: requestId,
+    details: `Commission de ${req.commissionAmount || 0} FCFA marquée réglée.`,
+  });
+
   memoryState.requests[idx] = updated;
   notifyLocalListeners();
   return updated;
@@ -1089,6 +1492,16 @@ export async function markAllPartnerCommissionsPaidByAdmin(
     }
   }
 
+  if (count > 0) {
+    await recordAuditLog({
+      actor: adminUser,
+      action: 'MARK_ALL_PARTNER_COMMISSIONS_PAID',
+      targetCollection: 'partners',
+      targetId: partnerId,
+      details: `${count} commission(s) marquée(s) comme réglée(s).`,
+    });
+  }
+
   notifyLocalListeners();
   return count;
 }
@@ -1122,7 +1535,7 @@ export async function createDispute(params: {
     clientId: req.clientId,
     clientName: req.clientName,
     partnerId: req.partnerId,
-    partnerName: `${req.partnerName} (${req.partnerBusinessName})`,
+    partnerName: `${req.partnerName} (${req.partnerBusinessName})`.slice(0, 150),
     openedByUid: actor.uid,
     openedByRole: actor.role === 'partner' ? 'partner' : 'client',
     reason: reason.trim(),
@@ -1174,6 +1587,14 @@ export async function resolveDisputeByAdmin(params: {
     handleFirestoreError(e, OperationType.UPDATE, `disputes/${disputeId}`);
   }
 
+  await recordAuditLog({
+    actor: adminUser,
+    action: 'RESOLVE_DISPUTE',
+    targetCollection: 'disputes',
+    targetId: disputeId,
+    details: `Litige #${disputeId} arbitré : ${status}.`,
+  });
+
   memoryState.disputes[idx] = updated;
   notifyLocalListeners();
   return updated;
@@ -1188,6 +1609,30 @@ export function getNotificationsForUser(uid: string): AppNotification[] {
     .filter((n) => n.recipientId === uid)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, 15);
+}
+
+export function subscribeNotificationsForUser(
+  uid: string,
+  callback: (notifications: AppNotification[]) => void
+): () => void {
+  if (!auth.currentUser) {
+    callback([]);
+    return () => {};
+  }
+  const q = query(collection(db, 'notifications'), where('recipientId', '==', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const incoming = snap.docs.map((d) => d.data() as AppNotification);
+      const others = memoryState.notifications.filter((n) => n.recipientId !== uid);
+      memoryState.notifications = [...incoming, ...others];
+      callback(getNotificationsForUser(uid));
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /notifications :', err);
+      callback(getNotificationsForUser(uid));
+    }
+  );
 }
 
 export async function markNotificationRead(uid: string, notificationId: string): Promise<void> {
@@ -1263,7 +1708,7 @@ export async function registerNewClientProfile(params: {
   const normPhone = normalizeNigerPhone(params.phone);
   const syntheticEmail = phoneToSyntheticEmail(normPhone);
 
-  const newUser: UserProfile = {
+  const newUser: UserProfile = stripUndefined<UserProfile>({
     uid: params.uid,
     phone: normPhone,
     syntheticEmail,
@@ -1273,7 +1718,7 @@ export async function registerNewClientProfile(params: {
     niameyZone: params.niameyZone,
     gpsLocation: params.gpsLocation,
     createdAt: new Date().toISOString(),
-  };
+  });
 
   try {
     await setDoc(doc(db, 'users', params.uid), newUser);
@@ -1296,7 +1741,7 @@ export async function updateUserPassword(params: {
   oldPassword: string;
   newPassword: string;
 }): Promise<UserProfile> {
-  const { uid, oldPassword, newPassword } = params;
+  const { uid, newPassword } = params;
   if (!newPassword || newPassword.trim().length < 4) {
     throw new Error('Le nouveau mot de passe doit comporter au moins 4 caractères.');
   }
@@ -1305,36 +1750,17 @@ export async function updateUserPassword(params: {
   const user = idx >= 0 ? memoryState.users[idx] : null;
 
   if (auth.currentUser && auth.currentUser.uid === uid) {
-    try {
-      await updatePassword(auth.currentUser, newPassword.trim());
-    } catch (authErr) {
-      console.warn('Mise à jour mot de passe Firebase Auth :', authErr);
-    }
+    await updatePassword(auth.currentUser, newPassword.trim());
   }
 
-  const updatedUser: UserProfile = {
-    ...(user || {
-      uid,
-      phone: '22790000000',
-      syntheticEmail: '22790000000@bukata.app',
-      fullName: 'Utilisateur',
-      role: 'client',
-      createdAt: new Date().toISOString(),
-    }),
-    password: newPassword.trim(),
+  const updatedUser: UserProfile = user || {
+    uid,
+    phone: '22790000000',
+    syntheticEmail: '22790000000@bukata.app',
+    fullName: 'Utilisateur',
+    role: 'client',
+    createdAt: new Date().toISOString(),
   };
-
-  try {
-    await setDoc(doc(db, 'users', uid), { password: newPassword.trim() }, { merge: true });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
-  }
-
-  if (idx >= 0) {
-    memoryState.users[idx] = updatedUser;
-  } else {
-    memoryState.users.push(updatedUser);
-  }
 
   notifyLocalListeners();
   return updatedUser;

@@ -2,9 +2,11 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Database,
   KeyRound,
   MessageCircle,
   Plus,
+  RefreshCw,
   Scale,
   Settings,
   ShieldAlert,
@@ -32,25 +34,31 @@ import {
   deleteServiceVertical,
   getAllPartnersForAdmin,
   getAllUsers,
+  getAuditLogs,
   getCommissionSettings,
   getDisputesForUser,
   getReviewsForClient,
   getHoursElapsedSinceStart,
   getRequestsForUser,
   getServices,
+  initializeAllBaseCollections,
+  inspectFirestoreCollectionsStatus,
   issue48hWarningToPartner,
   isRequestOverdue48h,
   markAllPartnerCommissionsPaidByAdmin,
   markCommissionPaidByAdmin,
   resolveDisputeByAdmin,
+  subscribeAuditLogs,
+  subscribeServices,
   updateCommissionSettings,
   updatePartnerStatusByAdmin,
-  subscribeServices,
 } from '../services/dataService';
 import {
+  AuditLog,
   CommissionSettings,
   Dispute,
   DisputeStatus,
+  FirestoreCollectionStatus,
   NIAMEY_ZONES,
   PartnerAggregatedStats,
   PartnerProfile,
@@ -63,8 +71,9 @@ import {
 } from '../types/models';
 import { formatNigerPhoneDisplay } from '../services/firebaseClient';
 import { getAdminToPartnerReminderWhatsAppUrl } from '../utils/whatsapp';
+import firebaseConfig from '../../firebase-applet-config.json';
 
-type AdminTab = 'dashboard' | 'partners' | 'clients' | 'services' | 'commissions' | 'disputes';
+type AdminTab = 'dashboard' | 'partners' | 'clients' | 'services' | 'commissions' | 'disputes' | 'collections';
 
 export const AdminSpace: React.FC = () => {
   const { currentUser } = useAuth();
@@ -101,7 +110,12 @@ export const AdminSpace: React.FC = () => {
   const [newSelectedZones, setNewSelectedZones] = useState<string[]>([
     NIAMEY_ZONES[0],
   ]);
+  const [newPartnerVerticalId, setNewPartnerVerticalId] = useState<VerticalId>('it_services');
   const [newInitialStatus, setNewInitialStatus] = useState<PartnerStatus>('actif');
+
+  const [collectionsStatus, setCollectionsStatus] = useState<FirestoreCollectionStatus[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => getAuditLogs());
+  const [collectionsLoading, setCollectionsLoading] = useState(false);
 
   const [resolvingDispute, setResolvingDispute] = useState<Dispute | null>(null);
   const [resolutionStatus, setResolutionStatus] =
@@ -118,6 +132,37 @@ export const AdminSpace: React.FC = () => {
   const [newFiliereBilling, setNewFiliereBilling] = useState('Prestation ponctuelle');
 
   const [services, setServices] = useState<ServiceVertical[]>(() => getServices());
+
+  const refreshCollectionsInspector = async () => {
+    setCollectionsLoading(true);
+    try {
+      const statuses = await inspectFirestoreCollectionsStatus();
+      setCollectionsStatus(statuses);
+    } finally {
+      setCollectionsLoading(false);
+    }
+  };
+
+  const handleInitializeCollections = async () => {
+    setBanner(null);
+    setCollectionsLoading(true);
+    try {
+      const result = await initializeAllBaseCollections(effectiveAdmin);
+      setCollectionsStatus(result.statuses);
+      setBanner({
+        type: 'success',
+        text: `Collections Firebase synchronisées (${result.createdDocs} document(s) créé(s)).`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Erreur lors de la création des collections.',
+      });
+    } finally {
+      setCollectionsLoading(false);
+    }
+  };
 
   const handleCreateFiliere = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -159,6 +204,7 @@ export const AdminSpace: React.FC = () => {
     setRequests(getRequestsForUser(effectiveAdmin, { pageSize: 100 }));
     setUsers(getAllUsers());
     setDisputes(getDisputesForUser(effectiveAdmin));
+    setAuditLogs(getAuditLogs());
     const currentGrid = getCommissionSettings();
     setCommSettings(currentGrid);
     setItRateInput(String(currentGrid.it_services.defaultRate));
@@ -168,11 +214,14 @@ export const AdminSpace: React.FC = () => {
 
   useEffect(() => {
     loadAdminData();
+    refreshCollectionsInspector();
     const unsubServices = subscribeServices((list) => setServices(list));
+    const unsubAudit = subscribeAuditLogs((logs) => setAuditLogs(logs));
     const handler = () => loadAdminData();
     window.addEventListener('bukata-db-updated', handler);
     return () => {
       unsubServices();
+      unsubAudit();
       window.removeEventListener('bukata-db-updated', handler);
     };
   }, []);
@@ -223,7 +272,7 @@ export const AdminSpace: React.FC = () => {
         businessName: newBusinessName,
         phone: newPhone,
         tempPassword: newTempPassword,
-        verticalId: 'it_services',
+        verticalId: newPartnerVerticalId,
         indicativePriceLabel: newPriceLabel,
         basePriceFcfa: parseInt(newBasePrice || '15000', 10),
         zones: newSelectedZones.length > 0 ? newSelectedZones : [NIAMEY_ZONES[0]],
@@ -455,6 +504,7 @@ export const AdminSpace: React.FC = () => {
                 ['services', `Services (${requests.length})`],
                 ['commissions', 'Commissions'],
                 ['disputes', `Litiges (${disputes.filter((d) => d.status === 'ouvert').length})`],
+                ['collections', 'Collections Firebase'],
               ] as const
             ).map(([tabKey, tabLabel]) => (
               <button
@@ -1017,6 +1067,105 @@ export const AdminSpace: React.FC = () => {
         </section>
       )}
 
+      {/* Onglet Collections Firebase */}
+      {activeTab === 'collections' && (
+        <div className="space-y-6">
+          <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+                  <Database className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Collections Cloud Firestore ({collectionsStatus.filter((c) => c.exists).length}/{collectionsStatus.length || 11} actives)
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Base connectée : <span className="font-mono font-semibold text-slate-700">{firebaseConfig.projectId}</span> / <span className="font-mono font-semibold text-emerald-700">{firebaseConfig.firestoreDatabaseId}</span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={refreshCollectionsInspector}
+                  disabled={collectionsLoading}
+                  className="min-h-[40px] px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${collectionsLoading ? 'animate-spin' : ''}`} />
+                  <span>Actualiser</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleInitializeCollections}
+                  disabled={collectionsLoading}
+                  className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Database className="w-3.5 h-3.5" />
+                  <span>Créer / Initialiser les collections</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {collectionsStatus.map((col) => (
+                <div
+                  key={col.name}
+                  className={`p-4 rounded-xl border text-xs space-y-2 ${
+                    col.exists
+                      ? 'bg-emerald-50/40 border-emerald-200'
+                      : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-slate-900 text-sm">/{col.name}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md font-semibold text-[11px] ${
+                        col.exists
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {col.exists ? `${col.docCount} doc(s)` : 'En attente'}
+                    </span>
+                  </div>
+                  <p className="font-semibold text-slate-800">{col.label}</p>
+                  <p className="text-slate-500 leading-relaxed">{col.description}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h3 className="text-base font-bold text-slate-900">
+              Journal d’audit administratif (/auditLogs · {auditLogs.length})
+            </h3>
+            <div className="divide-y divide-slate-200 max-h-80 overflow-y-auto">
+              {auditLogs.length === 0 ? (
+                <p className="py-6 text-xs text-slate-500 text-center">
+                  Aucune entrée dans le journal d’audit pour le moment.
+                </p>
+              ) : (
+                auditLogs.map((log) => (
+                  <div key={log.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div className="space-y-0.5">
+                      <p className="font-mono font-bold text-slate-900">
+                        {log.action} · <span className="text-emerald-700">/{log.targetCollection}/{log.targetId}</span>
+                      </p>
+                      <p className="text-slate-600">{log.details}</p>
+                    </div>
+                    <span className="text-[11px] text-slate-400 font-mono shrink-0">
+                      {new Date(log.createdAt).toLocaleString('fr-FR')}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
       {/* Modal Création Partenaire */}
       {showCreatePartnerModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
@@ -1084,7 +1233,31 @@ export const AdminSpace: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Filière *
+                  </label>
+                  <select
+                    value={newPartnerVerticalId}
+                    onChange={(e) => setNewPartnerVerticalId(e.target.value as VerticalId)}
+                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  >
+                    {services.length > 0 ? (
+                      services.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.shortTitle}
+                        </option>
+                      ))
+                    ) : (
+                      <>
+                        <option value="it_services">Informatique</option>
+                        <option value="tutoring">Encadrement scolaire</option>
+                        <option value="electrical">Électricité</option>
+                      </>
+                    )}
+                  </select>
+                </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
                     Pourcentage (%) *
