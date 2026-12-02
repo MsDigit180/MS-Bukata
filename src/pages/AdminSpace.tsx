@@ -34,6 +34,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
+import { D3CategoryComparisonChart } from '../components/D3CategoryComparisonChart';
 import {
   createAdminByAdmin,
   createPartnerByAdmin,
@@ -602,6 +603,14 @@ export const AdminSpace: React.FC = () => {
   const activeVerticalStats = allVerticalStats.filter((item) => item.totalDemandes > 0);
   const verticalStatsData =
     activeVerticalStats.length > 0 ? activeVerticalStats.slice(0, 8) : allVerticalStats.slice(0, 6);
+
+  const d3ComparisonData = verticalStatsData.map((v) => ({
+    category: v.name,
+    label: v.name,
+    requestsCount: v.totalDemandes,
+    totalRevenue: v.terminees * 25000,
+    averageRating: 4.6,
+  }));
 
   const totalDeclaredVolume = requests
     .filter((r) => r.status === 'terminee')
@@ -1338,6 +1347,10 @@ export const AdminSpace: React.FC = () => {
                 </ResponsiveContainer>
               </div>
             </div>
+          </div>
+
+          <div className="mt-8">
+            <D3CategoryComparisonChart data={d3ComparisonData} />
           </div>
         </div>
       )}

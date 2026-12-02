@@ -43,6 +43,7 @@ import {
   getServiceIcon,
 } from '../utils/serviceCatalog';
 import { getClientToPartnerWhatsAppUrl } from '../utils/whatsapp';
+import { CardSkeleton } from '../components/Skeleton';
 
 const STATUS_LABELS: Record<RequestStatus, string> = {
   en_attente: 'En attente de réponse',
@@ -115,6 +116,7 @@ export const ClientSpace: React.FC = () => {
     partner: PartnerProfile;
     reviews: Review[];
   } | null>(null);
+  const [loadingData, setLoadingData] = useState<boolean>(true);
 
   const loadData = () => {
     const visible = getVisiblePartnersForClient(selectedVertical);
@@ -128,7 +130,9 @@ export const ClientSpace: React.FC = () => {
   };
 
   useEffect(() => {
+    setLoadingData(true);
     loadData();
+    const timer = setTimeout(() => setLoadingData(false), 300);
     const unsubServices = subscribeServices((list) => setServices(list));
     const unsubCategories = subscribeServiceCategories((cats) => setServiceCategories(cats));
 
@@ -147,6 +151,7 @@ export const ClientSpace: React.FC = () => {
     const handler = () => loadData();
     window.addEventListener('bukata-db-updated', handler);
     return () => {
+      clearTimeout(timer);
       unsubServices();
       unsubCategories();
       if (unsubRequests) unsubRequests();
@@ -467,7 +472,12 @@ export const ClientSpace: React.FC = () => {
           </div>
 
           <div className="space-y-3">
-            {partners.length === 0 ? (
+            {loadingData ? (
+              <div className="space-y-3">
+                <CardSkeleton rows={2} />
+                <CardSkeleton rows={2} />
+              </div>
+            ) : partners.length === 0 ? (
               <div className="p-8 text-center bg-white rounded-2xl border border-slate-200 space-y-2">
                 <p className="text-sm font-semibold text-slate-700">
                   Aucun partenaire disponible pour le moment

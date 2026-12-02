@@ -13,7 +13,7 @@ import { useAuth } from '../context/AuthContext';
 import { NIAMEY_ZONES, UserProfile } from '../types/models';
 
 export const LoginPage: React.FC = () => {
-  const { loginWithPhone, registerClient, loginWithGoogle } = useAuth();
+  const { loginWithPhone, registerClient, loginWithGoogle, resetPassword } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -36,6 +36,13 @@ export const LoginPage: React.FC = () => {
 
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetInput, setResetInput] = useState('');
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetSuccess, setResetSuccess] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [generatedTempPass, setGeneratedTempPass] = useState<string>('');
 
   const routeByUserRole = (user: UserProfile) => {
     if (user.role === 'client') {
@@ -312,9 +319,25 @@ export const LoginPage: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Mot de passe
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold text-slate-700">
+                Mot de passe
+              </label>
+              {mode === 'login' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowResetModal(true);
+                    setResetInput(phone);
+                    setResetSuccess(false);
+                    setResetError(null);
+                  }}
+                  className="text-[11px] font-medium text-emerald-700 hover:text-emerald-800 underline cursor-pointer"
+                >
+                  Mot de passe oublié ?
+                </button>
+              )}
+            </div>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
               <input
@@ -373,6 +396,88 @@ export const LoginPage: React.FC = () => {
           <span>Continuer avec Google</span>
         </button>
       </div>
+
+      {/* Modal Mot de passe oublié */}
+      {showResetModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 border border-slate-200 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Réinitialisation de mot de passe</h3>
+              <button
+                type="button"
+                onClick={() => setShowResetModal(false)}
+                className="text-slate-400 hover:text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Fermer
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Entrez votre email ou numéro de téléphone. Un e-mail sera envoyé contenant un <strong>mot de passe temporaire</strong> que vous changerez dès la connexion.
+            </p>
+
+            {resetSuccess ? (
+              <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-2 text-xs text-emerald-900">
+                <p className="font-bold">✓ E-mail de réinitialisation envoyé avec succès !</p>
+                <p>Votre mot de passe temporaire aléatoire et sécurisé est : <strong className="font-mono bg-emerald-100 px-1.5 py-0.5 rounded text-emerald-950 font-bold">{generatedTempPass}</strong></p>
+                <p className="text-[11px] text-emerald-700">Utilisez ce mot de passe temporaire pour vous connecter, puis modifiez-le dans votre espace.</p>
+              </div>
+            ) : (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setResetError(null);
+                  setResetLoading(true);
+                  try {
+                    const temp = await resetPassword(resetInput);
+                    setGeneratedTempPass(temp);
+                    setResetSuccess(true);
+                  } catch (err) {
+                    setResetError(err instanceof Error ? err.message : 'Erreur lors de la réinitialisation.');
+                  } finally {
+                    setResetLoading(false);
+                  }
+                }}
+                className="space-y-4"
+              >
+                {resetError && (
+                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700">
+                    {resetError}
+                  </div>
+                )}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Téléphone ou Email
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={resetInput}
+                    onChange={(e) => setResetInput(e.target.value)}
+                    placeholder="96 11 22 33 ou contact@..."
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  />
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowResetModal(false)}
+                    className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={resetLoading}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl cursor-pointer disabled:opacity-50"
+                  >
+                    {resetLoading ? 'Envoi...' : 'Envoyer le lien'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

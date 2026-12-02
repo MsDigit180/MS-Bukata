@@ -4,6 +4,7 @@ import { Layout } from './components/Layout';
 import { RoleGuard } from './components/RoleGuard';
 import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { LanguageProvider } from './context/LanguageContext';
 import { ClientSpace } from './pages/ClientSpace';
 import { LoginPage } from './pages/LoginPage';
 import { OfflinePage } from './pages/OfflinePage';
@@ -48,8 +49,9 @@ export function App() {
     <BrowserRouter>
       <AuthProvider>
         <ThemeProvider>
-          <Layout>
-            <Suspense
+          <LanguageProvider>
+            <Layout>
+              <Suspense
               fallback={
                 <div className="py-16 text-center text-xs text-slate-500 dark:text-slate-400 font-medium">
                   Chargement sécurisé...
@@ -104,6 +106,7 @@ export function App() {
               </Routes>
             </Suspense>
           </Layout>
+          </LanguageProvider>
         </ThemeProvider>
       </AuthProvider>
     </BrowserRouter>

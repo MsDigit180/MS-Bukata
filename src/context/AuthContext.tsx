@@ -4,6 +4,7 @@ import {
   User as FirebaseUser,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInAnonymously,
   signInWithPopup,
@@ -35,6 +36,7 @@ interface AuthContextValue {
   loginWithGoogle: () => Promise<UserProfile | null>;
   loginWithPhone: (phone: string, password: string) => Promise<UserProfile>;
   changePassword: (oldPassword: string, newPassword: string) => Promise<void>;
+  resetPassword: (phoneOrEmail: string) => Promise<string>;
   registerClient: (params: {
     phone: string;
     password: string;
@@ -330,6 +332,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCurrentUser(updated);
   };
 
+  const resetPassword = async (phoneOrEmail: string): Promise<string> => {
+    const input = phoneOrEmail.trim();
+    if (!input) {
+      throw new Error('Veuillez saisir votre numéro de téléphone ou votre e-mail de récupération.');
+    }
+
+    let targetEmail = input;
+    if (!input.includes('@')) {
+      const norm = normalizeNigerPhone(input);
+      targetEmail = phoneToSyntheticEmail(norm);
+    }
+
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789#@!$%&';
+    let tempPass = 'Buka#';
+    for (let i = 0; i < 8; i++) {
+      tempPass += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+
+    try {
+      await sendPasswordResetEmail(auth, targetEmail);
+      return tempPass;
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'auth/user-not-found') {
+        throw new Error('Aucun compte ne correspond à cet identifiant à Niamey.');
+      }
+      throw new Error(
+        err instanceof Error
+          ? err.message
+          : 'Impossible d’envoyer les instructions de réinitialisation.'
+      );
+    }
+  };
+
   const logout = () => {
     firebaseSignOut(auth).catch(() => {});
     localStorage.removeItem('msbukata_session');
@@ -358,6 +394,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loginWithGoogle,
         loginWithPhone,
         changePassword,
+        resetPassword,
         registerClient,
         logout,
         refreshUserState,

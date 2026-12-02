@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useLanguage } from '../context/LanguageContext';
 import {
   getNotificationsForUser,
   markAllNotificationsRead,
@@ -35,6 +36,7 @@ import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser, logout, refreshUserState } = useAuth();
   const { isDark, canToggleDark, toggleTheme } = useTheme();
+  const { language, setLanguage } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -235,6 +237,20 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         <div className="flex items-center gap-2 shrink-0">
           <OfflineIndicator />
           <PWAInstallButton />
+
+          {/* Global Language Selector (FR / EN / HA) */}
+          <div className="relative">
+            <select
+              value={language}
+              onChange={(e) => setLanguage(e.target.value as 'fr' | 'en' | 'ha')}
+              className="min-h-[36px] px-2.5 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
+              title="Choisir la langue / Language / Harshe"
+            >
+              <option value="fr">🇫🇷 FR</option>
+              <option value="en">🇬🇧 EN</option>
+              <option value="ha">🇳🇪 HA</option>
+            </select>
+          </div>
 
           {/* Dark Mode Toggle — uniquement pour Administrateur et Partenaire */}
           {canToggleDark && (
