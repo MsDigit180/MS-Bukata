@@ -21,7 +21,6 @@ import {
 import {
   DEFAULT_COMMISSION_SETTINGS,
   DEFAULT_NIAMEY_ZONES,
-  DEFAULT_PLATFORM_SETTINGS,
   DEFAULT_SERVICES,
   FIRESTORE_COLLECTIONS_CATALOG,
 } from '../data/seedData';
@@ -63,6 +62,15 @@ function stripUndefined<T extends object>(obj: T): T {
     }
   }
   return clean as T;
+}
+
+function normalizePartnerDoc(docId: string, raw: Record<string, unknown>): PartnerProfile {
+  const base = raw as unknown as PartnerProfile;
+  return {
+    ...base,
+    uid: typeof raw.uid === 'string' && raw.uid.trim().length > 0 ? raw.uid : docId,
+    zones: Array.isArray(raw.zones) ? (raw.zones as string[]) : [],
+  };
 }
 
 // Cache mémoire local alimenté exclusivement par les lectures Firestore
@@ -212,7 +220,7 @@ export async function initializeAllBaseCollections(adminUser: UserProfile): Prom
       createdDocs += 1;
     }
 
-    // 3. settings/commissions & settings/platform
+    // 3. settings/commissions (1 seul document, ID = commissions)
     const commissionsRef = doc(db, 'settings', 'commissions');
     const commissionsSnap = await getDoc(commissionsRef);
     if (!commissionsSnap.exists()) {
@@ -224,18 +232,7 @@ export async function initializeAllBaseCollections(adminUser: UserProfile): Prom
       createdDocs += 1;
     }
 
-    const platformRef = doc(db, 'settings', 'platform');
-    const platformSnap = await getDoc(platformRef);
-    if (!platformSnap.exists()) {
-      await setDoc(platformRef, {
-        ...DEFAULT_PLATFORM_SETTINGS,
-        updatedAt: now,
-        updatedByUid: authUid,
-      });
-      createdDocs += 1;
-    }
-
-    // 4. services/{serviceId}
+    // 4. services/{serviceId} (3 documents : it_services, tutoring, electrical)
     const existingServicesSnap = await getDocs(collection(db, 'services'));
     const existingServiceIds = new Set(existingServicesSnap.docs.map((d) => d.id));
     for (const s of DEFAULT_SERVICES) {
@@ -255,7 +252,7 @@ export async function initializeAllBaseCollections(adminUser: UserProfile): Prom
       }
     }
 
-    // 6. notifications/{notifId} (notification système initiale si aucune n'existe pour l'admin)
+    // 6. notifications/{notifId}
     const adminNotifsSnap = await getDocs(
       query(collection(db, 'notifications'), where('recipientId', '==', authUid))
     );
@@ -293,6 +290,134 @@ export async function initializeAllBaseCollections(adminUser: UserProfile): Prom
 }
 
 /**
+ * Crée à la demande (action explicite de l'admin) les documents initiaux conformes au schéma
+ * dans partners, requests et reviews afin de matérialiser toutes les collections dans Firestore.
+ */
+export async function createStarterCollectionRecords(
+  adminUser: UserProfile,
+  options?: { skipBaseInit?: boolean }
+): Promise<{
+  createdDocs: number;
+  statuses: FirestoreCollectionStatus[];
+}> {
+  if (adminUser.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : connectez-vous en tant qu’administrateur.');
+  }
+
+  if (!options?.skipBaseInit) {
+    await initializeAllBaseCollections(adminUser);
+  }
+
+  const now = new Date().toISOString();
+  const authUid = auth.currentUser.uid;
+  const safeClientName = (adminUser.fullName || 'Client Référence Niamey').trim().slice(0, 100) || 'Client Référence Niamey';
+  const safeClientPhone =
+    adminUser.phone && adminUser.phone.length >= 8 && adminUser.phone.length <= 20
+      ? adminUser.phone
+      : '22790000000';
+  let createdDocs = 0;
+
+  try {
+    // 1. partners (créer le partenaire de référence conforme si absent)
+    const partnerId = 'partner-it-niamey-001';
+    const partnerRef = doc(db, 'partners', partnerId);
+    const partnerSnap = await getDocFromServer(partnerRef).catch(() => getDoc(partnerRef));
+    if (!partnerSnap.exists()) {
+      const starterPartner: PartnerProfile = {
+        uid: partnerId,
+        fullName: 'Amadou Soumana',
+        businessName: 'Sahel Tech Solutions Niamey',
+        phone: '22796001122',
+        verticalId: 'it_services',
+        status: 'actif',
+        isExclusive: true,
+        indicativePriceLabel: '15 000 – 35 000 FCFA / intervention',
+        basePriceFcfa: 15000,
+        zones: ['Plateau (Commune I)', 'Kouara Kano (Commune I)'],
+        bio: 'Maintenance informatique, réseaux PME et dépannage matériel à Niamey.',
+        availabilityNote: 'Disponible Lun-Sam 08h-19h',
+        customCommissionRate: 12,
+        warningCount: 0,
+        antiBypassAcceptedAt: now,
+        createdAt: now,
+      };
+      await setDoc(partnerRef, starterPartner);
+      createdDocs += 1;
+    }
+
+    // 2. requests (1 demande clôturée conforme au schéma pour permettre la création de l'avis associé)
+    const requestId = 'req-init-001';
+    const reqRef = doc(db, 'requests', requestId);
+    const reqSnap = await getDocFromServer(reqRef).catch(() => getDoc(reqRef));
+    if (!reqSnap.exists()) {
+      const starterRequest: ServiceRequest = {
+        id: requestId,
+        clientId: authUid,
+        clientName: safeClientName,
+        clientPhone: safeClientPhone,
+        partnerId,
+        partnerName: 'Amadou Soumana',
+        partnerBusinessName: 'Sahel Tech Solutions Niamey',
+        partnerPhone: '22796001122',
+        verticalId: 'it_services',
+        description: 'Diagnostic et maintenance poste informatique bureau Plateau.',
+        urgency: 'normale',
+        niameyZone: 'Plateau (Commune I)',
+        status: 'terminee',
+        createdAt: now,
+        updatedAt: now,
+        acceptedAt: now,
+        startedAt: now,
+        completedAt: now,
+        declaredAmount: 20000,
+        commissionRate: 12,
+        commissionAmount: 2400,
+        commissionPaid: true,
+        commissionPaidAt: now,
+        hasReview: true,
+      };
+      await setDoc(reqRef, starterRequest);
+      createdDocs += 1;
+    }
+
+    // 3. reviews (ID = requestId)
+    const revRef = doc(db, 'reviews', requestId);
+    const revSnap = await getDocFromServer(revRef).catch(() => getDoc(revRef));
+    if (!revSnap.exists()) {
+      const starterReview: Review = {
+        id: requestId,
+        requestId,
+        clientId: authUid,
+        clientName: safeClientName,
+        partnerId,
+        verticalId: 'it_services',
+        rating: 5,
+        comment: 'Intervention rapide et conforme aux standards MS-Bukata.',
+        createdAt: now,
+      };
+      await setDoc(revRef, starterReview);
+      createdDocs += 1;
+    }
+
+    if (createdDocs > 0) {
+      await recordAuditLog({
+        actor: adminUser,
+        action: 'INIT_STARTER_BUSINESS_COLLECTIONS',
+        targetCollection: 'partners_requests_reviews',
+        targetId: requestId,
+        details: `Création des documents de référence dans partners, requests et reviews (${createdDocs} doc(s)).`,
+      });
+    }
+
+    await refreshAllMemoryCacheFromFirestore();
+    const statuses = await inspectFirestoreCollectionsStatus();
+    return { createdDocs, statuses };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'firestore/starter_collections');
+  }
+}
+
+/**
  * Inspecte l'état réel de toutes les collections dans Firestore (lecture serveur en direct).
  */
 export async function inspectFirestoreCollectionsStatus(): Promise<FirestoreCollectionStatus[]> {
@@ -324,42 +449,83 @@ export async function inspectFirestoreCollectionsStatus(): Promise<FirestoreColl
   return results;
 }
 
-/**
- * Initialise et synchronise les collections Firestore.
- * Si un admin est connecté, crée automatiquement les collections de base manquantes.
- */
-let isInitRunning = false;
+let lastInitError: string | null = null;
+export function getLastInitError(): string | null {
+  return lastInitError;
+}
+
+let activeInitPromise: Promise<void> | null = null;
+let activeInitIsAdmin = false;
+
 export async function initFirestoreConfiguration(
   authenticatedUser?: UserProfile | null
 ): Promise<void> {
-  if (isInitRunning && authenticatedUser?.role !== 'admin') return;
-  isInitRunning = true;
-  try {
-    if (authenticatedUser?.role === 'admin' && auth.currentUser) {
-      let needsInit = false;
-      try {
-        const [commissionsSnap, adminSnap, zonesSnap] = await Promise.all([
-          getDocFromServer(doc(db, 'settings', 'commissions')),
-          getDocFromServer(doc(db, 'admins', auth.currentUser.uid)),
-          getDocsFromServer(collection(db, 'zones')),
-        ]);
-        needsInit = !commissionsSnap.exists() || !adminSnap.exists() || zonesSnap.empty;
-      } catch {
-        needsInit = true;
-      }
+  const isAdminUser = authenticatedUser?.role === 'admin' && Boolean(auth.currentUser);
 
-      if (needsInit) {
-        await initializeAllBaseCollections(authenticatedUser);
-        return;
-      }
+  if (activeInitPromise) {
+    if (!isAdminUser || activeInitIsAdmin) {
+      return activeInitPromise;
     }
-
-    await refreshAllMemoryCacheFromFirestore();
-  } catch (err) {
-    console.warn('Initialisation configuration Firestore :', err);
-  } finally {
-    isInitRunning = false;
+    await activeInitPromise.catch(() => {});
   }
+
+  activeInitIsAdmin = isAdminUser;
+  activeInitPromise = (async () => {
+    lastInitError = null;
+    try {
+      if (isAdminUser && authenticatedUser && auth.currentUser) {
+        let needsBaseInit = false;
+        let needsStarterBusinessInit = false;
+        try {
+          const [
+            commissionsSnap,
+            adminSnap,
+            servicesSnap,
+            zonesSnap,
+            requestsSnap,
+            reviewsSnap,
+          ] = await Promise.all([
+            getDocFromServer(doc(db, 'settings', 'commissions')),
+            getDocFromServer(doc(db, 'admins', auth.currentUser.uid)),
+            getDocsFromServer(collection(db, 'services')),
+            getDocsFromServer(collection(db, 'zones')),
+            getDocsFromServer(collection(db, 'requests')),
+            getDocsFromServer(collection(db, 'reviews')),
+          ]);
+          needsBaseInit =
+            !commissionsSnap.exists() ||
+            !adminSnap.exists() ||
+            servicesSnap.empty ||
+            zonesSnap.empty;
+          needsStarterBusinessInit = requestsSnap.empty || reviewsSnap.empty;
+        } catch {
+          needsBaseInit = true;
+          needsStarterBusinessInit = true;
+        }
+
+        if (needsBaseInit) {
+          await initializeAllBaseCollections(authenticatedUser);
+        }
+        if (needsStarterBusinessInit) {
+          await createStarterCollectionRecords(authenticatedUser, { skipBaseInit: true });
+        }
+        if (needsBaseInit || needsStarterBusinessInit) {
+          return;
+        }
+      }
+
+      await refreshAllMemoryCacheFromFirestore();
+    } catch (err) {
+      lastInitError = err instanceof Error ? err.message : String(err);
+      console.warn('Initialisation configuration Firestore :', err);
+      notifyLocalListeners();
+    } finally {
+      activeInitPromise = null;
+      activeInitIsAdmin = false;
+    }
+  })();
+
+  return activeInitPromise;
 }
 
 /**
@@ -395,7 +561,7 @@ export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
     const partSnap = await getDocs(collection(db, 'partners'));
     memoryState.partners = partSnap.empty
       ? []
-      : partSnap.docs.map((d) => d.data() as PartnerProfile);
+      : partSnap.docs.map((d) => normalizePartnerDoc(d.id, d.data() as Record<string, unknown>));
 
     // 5. Reviews
     const revSnap = await getDocs(collection(db, 'reviews'));
@@ -832,7 +998,9 @@ export function subscribePartners(
   return onSnapshot(
     collection(db, 'partners'),
     (snap) => {
-      memoryState.partners = snap.docs.map((d) => d.data() as PartnerProfile);
+      memoryState.partners = snap.docs.map((d) =>
+        normalizePartnerDoc(d.id, d.data() as Record<string, unknown>)
+      );
       callback(
         memoryState.partners.map((p) => ({
           ...p,
@@ -991,6 +1159,32 @@ export async function updatePartnerStatusByAdmin(
   memoryState.partners[idx] = updated;
   notifyLocalListeners();
   return updated;
+}
+
+export async function deletePartnerByAdmin(
+  adminUser: UserProfile,
+  partnerId: string
+): Promise<void> {
+  if (adminUser.role !== 'admin') {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  try {
+    await deleteDoc(doc(db, 'partners', partnerId));
+  } catch (e) {
+    handleFirestoreError(e, OperationType.DELETE, `partners/${partnerId}`);
+  }
+
+  await recordAuditLog({
+    actor: adminUser,
+    action: 'DELETE_PARTNER',
+    targetCollection: 'partners',
+    targetId: partnerId,
+    details: `Fiche partenaire "${partnerId}" supprimée.`,
+  });
+
+  memoryState.partners = memoryState.partners.filter((p) => String(p.uid) !== String(partnerId));
+  notifyLocalListeners();
 }
 
 export async function issue48hWarningToPartner(

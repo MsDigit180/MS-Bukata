@@ -101,10 +101,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           let profile: UserProfile;
           if (snap.exists()) {
-            profile = snap.data() as UserProfile;
-            if (isBootstrappedAdmin && profile.role !== 'admin') {
-              profile = { ...profile, role: 'admin' };
-              await setDoc(userDocRef, profile, { merge: true });
+            const raw = snap.data() as UserProfile & { password?: string };
+            profile = {
+              uid: raw.uid || fbUser.uid,
+              phone: raw.phone || (fbUser.phoneNumber ? normalizeNigerPhone(fbUser.phoneNumber) : '22790000000'),
+              syntheticEmail: raw.syntheticEmail || fbUser.email || `${fbUser.uid}@bukata.app`,
+              ...(raw.recoveryEmail ? { recoveryEmail: raw.recoveryEmail } : {}),
+              fullName: raw.fullName || (isBootstrappedAdmin ? 'Administrateur MS-Bukata' : 'Utilisateur MS-Bukata'),
+              role: isBootstrappedAdmin ? 'admin' : raw.role,
+              ...(raw.niameyZone ? { niameyZone: raw.niameyZone } : {}),
+              ...(raw.gpsLocation ? { gpsLocation: raw.gpsLocation } : {}),
+              createdAt: raw.createdAt || new Date().toISOString(),
+            };
+            if (isBootstrappedAdmin && (raw.role !== 'admin' || 'password' in raw)) {
+              await setDoc(userDocRef, profile);
             }
           } else {
             // Création automatique du profil lors de la première connexion
@@ -165,17 +175,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const userDocRef = doc(db, 'users', cred.user.uid);
     const snap = await getDoc(userDocRef);
 
+    const isBootstrappedAdmin =
+      (cred.user.email || '').toLowerCase() === 'mslawali85@gmail.com';
+
     if (snap.exists()) {
-      const profile = snap.data() as UserProfile;
+      const raw = snap.data() as UserProfile & { password?: string };
+      const profile: UserProfile = {
+        uid: raw.uid || cred.user.uid,
+        phone: raw.phone || (cred.user.phoneNumber ? normalizeNigerPhone(cred.user.phoneNumber) : '22790000000'),
+        syntheticEmail: raw.syntheticEmail || cred.user.email || `${cred.user.uid}@bukata.app`,
+        ...(raw.recoveryEmail ? { recoveryEmail: raw.recoveryEmail } : {}),
+        fullName: raw.fullName || (isBootstrappedAdmin ? 'Administrateur MS-Bukata' : 'Utilisateur MS-Bukata'),
+        role: isBootstrappedAdmin ? 'admin' : raw.role,
+        ...(raw.niameyZone ? { niameyZone: raw.niameyZone } : {}),
+        ...(raw.gpsLocation ? { gpsLocation: raw.gpsLocation } : {}),
+        createdAt: raw.createdAt || new Date().toISOString(),
+      };
+      if (isBootstrappedAdmin && (raw.role !== 'admin' || 'password' in raw)) {
+        await setDoc(userDocRef, profile);
+      }
       setCurrentUser(profile);
       localStorage.setItem('msbukata_session', JSON.stringify(profile));
       await initFirestoreConfiguration(profile);
       if (profile.role === 'partner') loadPartnerData(profile.uid);
       return profile;
     }
-
-    const isBootstrappedAdmin =
-      (cred.user.email || '').toLowerCase() === 'mslawali85@gmail.com';
     const newProfile: UserProfile = {
       uid: cred.user.uid,
       phone: '22790000000',

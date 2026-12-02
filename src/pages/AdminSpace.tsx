@@ -31,12 +31,15 @@ import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import {
   createPartnerByAdmin,
   createServiceVertical,
+  createStarterCollectionRecords,
+  deletePartnerByAdmin,
   deleteServiceVertical,
   getAllPartnersForAdmin,
   getAllUsers,
   getAuditLogs,
   getCommissionSettings,
   getDisputesForUser,
+  getLastInitError,
   getReviewsForClient,
   getHoursElapsedSinceStart,
   getRequestsForUser,
@@ -72,6 +75,7 @@ import {
 import { formatNigerPhoneDisplay } from '../services/firebaseClient';
 import { getAdminToPartnerReminderWhatsAppUrl } from '../utils/whatsapp';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { FIRESTORE_COLLECTIONS_CATALOG } from '../data/seedData';
 
 type AdminTab = 'dashboard' | 'partners' | 'clients' | 'services' | 'commissions' | 'disputes' | 'collections';
 
@@ -113,7 +117,16 @@ export const AdminSpace: React.FC = () => {
   const [newPartnerVerticalId, setNewPartnerVerticalId] = useState<VerticalId>('it_services');
   const [newInitialStatus, setNewInitialStatus] = useState<PartnerStatus>('actif');
 
-  const [collectionsStatus, setCollectionsStatus] = useState<FirestoreCollectionStatus[]>([]);
+  const [collectionsStatus, setCollectionsStatus] = useState<FirestoreCollectionStatus[]>(() =>
+    FIRESTORE_COLLECTIONS_CATALOG.map((c) => ({
+      name: c.name,
+      label: c.label,
+      description: c.description,
+      category: c.category,
+      docCount: 0,
+      exists: false,
+    }))
+  );
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => getAuditLogs());
   const [collectionsLoading, setCollectionsLoading] = useState(false);
 
@@ -151,7 +164,28 @@ export const AdminSpace: React.FC = () => {
       setCollectionsStatus(result.statuses);
       setBanner({
         type: 'success',
-        text: `Collections Firebase synchronisées (${result.createdDocs} document(s) créé(s)).`,
+        text: `Collections de base synchronisées (${result.createdDocs} document(s) créé(s)).`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Erreur lors de la création des collections.',
+      });
+    } finally {
+      setCollectionsLoading(false);
+    }
+  };
+
+  const handleInitializeAllStarterCollections = async () => {
+    setBanner(null);
+    setCollectionsLoading(true);
+    try {
+      const result = await createStarterCollectionRecords(effectiveAdmin);
+      setCollectionsStatus(result.statuses);
+      setBanner({
+        type: 'success',
+        text: `Toutes les collections (services, settings/commissions, partners, requests, reviews) sont créées dans Firestore.`,
       });
       loadAdminData();
     } catch (err) {
@@ -215,9 +249,20 @@ export const AdminSpace: React.FC = () => {
   useEffect(() => {
     loadAdminData();
     refreshCollectionsInspector();
+    const initErr = getLastInitError();
+    if (initErr) {
+      setBanner({ type: 'error', text: initErr });
+    }
     const unsubServices = subscribeServices((list) => setServices(list));
     const unsubAudit = subscribeAuditLogs((logs) => setAuditLogs(logs));
-    const handler = () => loadAdminData();
+    const handler = () => {
+      loadAdminData();
+      refreshCollectionsInspector();
+      const latestErr = getLastInitError();
+      if (latestErr) {
+        setBanner({ type: 'error', text: latestErr });
+      }
+    };
     window.addEventListener('bukata-db-updated', handler);
     return () => {
       unsubServices();
@@ -554,6 +599,39 @@ export const AdminSpace: React.FC = () => {
         </div>
       </section>
 
+      {['partners', 'services', 'settings', 'requests', 'reviews'].some((name) =>
+        collectionsStatus.find((c) => c.name === name && !c.exists)
+      ) && (
+        <div className="p-4 sm:p-5 rounded-2xl border border-emerald-300 bg-emerald-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <Database className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+            <div className="text-xs space-y-1">
+              <p className="font-bold text-slate-900 text-sm">
+                Collections Firestore à matérialiser dans {firebaseConfig.firestoreDatabaseId}
+              </p>
+              <p className="text-slate-700">
+                Manquantes actuellement :{' '}
+                <span className="font-mono font-semibold">
+                  {['partners', 'services', 'settings', 'requests', 'reviews']
+                    .filter((name) => collectionsStatus.find((c) => c.name === name && !c.exists))
+                    .join(', ')}
+                </span>
+                . Cliquez pour écrire les documents initiaux conformes au schéma.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleInitializeAllStarterCollections}
+            disabled={collectionsLoading}
+            className="min-h-[42px] px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl flex items-center gap-2 shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{collectionsLoading ? 'Création en cours...' : 'Créer les 5 collections Firestore'}</span>
+          </button>
+        </div>
+      )}
+
       {banner && (
         <div
           className={`p-4 rounded-xl border flex items-center gap-2.5 text-sm font-medium ${
@@ -701,52 +779,69 @@ export const AdminSpace: React.FC = () => {
                 Aucun compte partenaire enregistré dans la base Firestore.
               </p>
             ) : (
-              partners.map((p) => (
-                <div
-                  key={p.uid}
-                  className="py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                >
-                  <div className="space-y-1 max-w-3xl">
-                    <div className="flex items-center flex-wrap gap-2 text-xs">
-                      <span className="font-bold text-sm text-slate-900">
-                        {p.businessName}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-slate-500">{p.fullName}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums text-slate-500">+{p.phone}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className={`font-semibold ${p.status === 'actif' ? 'text-emerald-700' : p.status === 'suspendu' ? 'text-red-700' : 'text-amber-700'}`}>
-                        {p.status.toUpperCase()}
-                      </span>
+              partners.map((p, idx) => {
+                const docKey = String(p.uid || idx);
+                const statusLabel = (p.status || 'en_validation').toUpperCase();
+                return (
+                  <div
+                    key={docKey}
+                    className="py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1 max-w-3xl">
+                      <div className="flex items-center flex-wrap gap-2 text-xs">
+                        <span className="font-bold text-sm text-slate-900">
+                          {p.businessName || '(Fiche sans nom commercial)'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-slate-500">{p.fullName || '—'}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums text-slate-500">+{p.phone || '—'}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className={`font-semibold ${p.status === 'actif' ? 'text-emerald-700' : p.status === 'suspendu' ? 'text-red-700' : 'text-amber-700'}`}>
+                          {statusLabel}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600">{p.bio || 'Aucune biographie renseignée.'}</p>
                     </div>
-                    <p className="text-xs text-slate-600">{p.bio || 'Aucune biographie renseignée.'}</p>
-                  </div>
 
-                  <div className="flex items-center flex-wrap gap-2 shrink-0">
-                    {p.status !== 'actif' && (
+                    <div className="flex items-center flex-wrap gap-2 shrink-0">
+                      {p.status !== 'actif' && (
+                        <button
+                          type="button"
+                          onClick={() => handlePartnerStatusChange(String(p.uid), 'actif')}
+                          className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center gap-1 cursor-pointer"
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                          <span>Activer</span>
+                        </button>
+                      )}
+                      {p.status !== 'suspendu' && (
+                        <button
+                          type="button"
+                          onClick={() => handlePartnerStatusChange(String(p.uid), 'suspendu')}
+                          className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-red-700 bg-white border border-slate-200 hover:bg-red-50 rounded-lg flex items-center gap-1 cursor-pointer"
+                        >
+                          <UserX className="w-3.5 h-3.5" />
+                          <span>Suspendre</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => handlePartnerStatusChange(p.uid, 'actif')}
-                        className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center gap-1 cursor-pointer"
+                        onClick={async () => {
+                          if (window.confirm(`Supprimer ce document partenaire (${p.businessName || docKey}) ?`)) {
+                            await deletePartnerByAdmin(effectiveAdmin, String(p.uid));
+                            loadAdminData();
+                          }
+                        }}
+                        className="min-h-[38px] px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-red-700 bg-white border border-slate-200 hover:bg-red-50 rounded-lg flex items-center gap-1 cursor-pointer"
+                        title="Supprimer ce partenaire"
                       >
-                        <UserCheck className="w-3.5 h-3.5" />
-                        <span>Activer</span>
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
-                    )}
-                    {p.status !== 'suspendu' && (
-                      <button
-                        type="button"
-                        onClick={() => handlePartnerStatusChange(p.uid, 'suspendu')}
-                        className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-red-700 bg-white border border-slate-200 hover:bg-red-50 rounded-lg flex items-center gap-1 cursor-pointer"
-                      >
-                        <UserX className="w-3.5 h-3.5" />
-                        <span>Suspendre</span>
-                      </button>
-                    )}
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </section>
@@ -1100,12 +1195,25 @@ export const AdminSpace: React.FC = () => {
                   type="button"
                   onClick={handleInitializeCollections}
                   disabled={collectionsLoading}
-                  className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Database className="w-3.5 h-3.5" />
-                  <span>Créer / Initialiser les collections</span>
+                  <span>Initialiser services &amp; settings</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleInitializeAllStarterCollections}
+                  disabled={collectionsLoading}
+                  className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Créer aussi partners, requests &amp; reviews</span>
                 </button>
               </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed">
+              Dans Cloud Firestore, une collection n’apparaît dans la console Firebase qu’après l’enregistrement de son premier document. Les collections de configuration et système (<span className="font-mono text-slate-800">admins, users, settings, services, zones, notifications, auditLogs</span>) sont créées via le bouton ci-dessus ; les collections métier (<span className="font-mono text-slate-800">partners, requests, reviews, disputes</span>) apparaissent dès le premier enregistrement réel.
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

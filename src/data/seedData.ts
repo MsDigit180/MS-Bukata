@@ -147,7 +147,7 @@ export const FIRESTORE_COLLECTIONS_CATALOG = [
   {
     name: 'settings',
     label: 'Paramètres (settings)',
-    description: 'Grille de commissions (commissions) et configuration globale (platform).',
+    description: 'Grille de commissions (1 seul document : commissions).',
     category: 'config' as const,
   },
   {
