@@ -117,18 +117,37 @@ service cloud.firestore {
         data.createdAt is string && data.createdAt.size() <= 64;
     }
 
+    function isValidServiceCategory(data) {
+      return data.keys().hasAll(['id', 'label', 'description', 'order', 'isActive', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'label', 'description', 'order', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 80 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 300 &&
+        data.order is number && data.order >= 0 &&
+        data.isActive is bool &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        isOptionalString(data, 'updatedAt', 64);
+    }
+
     function isValidService(data) {
       return data.keys().hasAll([
-          'id', 'title', 'shortTitle', 'billingModelLabel', 'commissionRuleLabel',
+          'id', 'categoryId', 'categoryLabel', 'title', 'shortTitle',
+          'billingModelLabel', 'commissionRuleLabel',
           'settlementCycle', 'settlementCycleLabel', 'targetPartnerCapacity',
           'description', 'examples'
         ]) &&
         data.keys().hasOnly([
-          'id', 'title', 'shortTitle', 'billingModelLabel', 'commissionRuleLabel',
+          'id', 'categoryId', 'categoryLabel', 'order', 'title', 'shortTitle',
+          'billingModelLabel', 'commissionRuleLabel',
           'settlementCycle', 'settlementCycleLabel', 'targetPartnerCapacity',
           'description', 'examples'
         ]) &&
         isValidId(data.id) &&
+        data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 64 &&
+        data.categoryLabel is string && data.categoryLabel.size() >= 1 && data.categoryLabel.size() <= 80 &&
+        isOptionalNumber(data, 'order') &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
         data.shortTitle is string && data.shortTitle.size() >= 1 && data.shortTitle.size() <= 60 &&
         data.billingModelLabel is string && data.billingModelLabel.size() <= 120 &&
@@ -354,7 +373,19 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 4. SERVICES VERTICALS COLLECTION (services/{serviceId})
+    // 4. SERVICE CATEGORIES COLLECTION (serviceCategories/{categoryId})
+    // =========================================================================
+    match /serviceCategories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+
+      allow create, update: if isAdmin() && isValidId(categoryId) && isValidServiceCategory(incoming()) &&
+        incoming().id == categoryId;
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    // =========================================================================
+    // 5. SERVICES VERTICALS COLLECTION (services/{serviceId})
     // =========================================================================
     match /services/{serviceId} {
       allow get: if isValidId(serviceId);

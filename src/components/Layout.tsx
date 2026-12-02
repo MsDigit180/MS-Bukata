@@ -309,7 +309,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 onClick={() => setMobileMenuOpen(false)}
                 className="block py-1.5 hover:text-slate-900"
               >
-                Nos 3 Services
+                Services par catégorie
               </a>
               <a
                 href="/#partenaires"
@@ -501,9 +501,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               MS-Bukata · Services Vérifiés
             </div>
             <p className="text-slate-500 max-w-md leading-relaxed">
-              Plateforme pilote de mise en relation entre clients et professionnels certifiés à
-              Niamey (République du Niger). Spécialisée en maintenance informatique,
-              encadrement scolaire et dépannage électrique.
+              Plateforme de mise en relation entre clients et professionnels certifiés à
+              Niamey (République du Niger) : informatique, bâtiment, énergie, tutorat,
+              maison, automobile et événementiel.
             </p>
             <div className="text-[11px] text-slate-400 font-mono pt-1">
               Plateau, Commune I, Niamey · Développé avec excellence pour le Niger
@@ -512,22 +512,27 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
           <div className="space-y-2">
             <div className="font-bold text-slate-900 uppercase tracking-wider text-[11px]">
-              Services
+              Catégories de services
             </div>
             <ul className="space-y-1.5 text-slate-600">
               <li>
                 <a href="/#services" className="hover:text-slate-900">
-                  Services informatiques
+                  Informatique &amp; Numérique
                 </a>
               </li>
               <li>
                 <a href="/#services" className="hover:text-slate-900">
-                  Encadrement scolaire
+                  Bâtiment, Énergie &amp; Dépannage
                 </a>
               </li>
               <li>
                 <a href="/#services" className="hover:text-slate-900">
-                  Dépannage électrique
+                  Éducation, Maison &amp; Logistique
+                </a>
+              </li>
+              <li>
+                <a href="/#services" className="hover:text-slate-900">
+                  Événements, Traiteur &amp; Beauté
                 </a>
               </li>
             </ul>

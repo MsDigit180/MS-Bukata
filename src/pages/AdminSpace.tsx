@@ -1,14 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Database,
+  FolderTree,
   KeyRound,
   MessageCircle,
+  Pencil,
   Plus,
   RefreshCw,
   Scale,
-  Settings,
   ShieldAlert,
   Trash2,
   UserCheck,
@@ -30,9 +31,11 @@ import { useAuth } from '../context/AuthContext';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import {
   createPartnerByAdmin,
+  createServiceCategory,
   createServiceVertical,
   createStarterCollectionRecords,
   deletePartnerByAdmin,
+  deleteServiceCategory,
   deleteServiceVertical,
   getAllPartnersForAdmin,
   getAllUsers,
@@ -43,6 +46,7 @@ import {
   getReviewsForClient,
   getHoursElapsedSinceStart,
   getRequestsForUser,
+  getServiceCategories,
   getServices,
   initializeAllBaseCollections,
   inspectFirestoreCollectionsStatus,
@@ -52,9 +56,12 @@ import {
   markCommissionPaidByAdmin,
   resolveDisputeByAdmin,
   subscribeAuditLogs,
+  subscribeServiceCategories,
   subscribeServices,
   updateCommissionSettings,
   updatePartnerStatusByAdmin,
+  updateServiceCategory,
+  updateServiceCategoryDoc,
 } from '../services/dataService';
 import {
   AuditLog,
@@ -66,16 +73,25 @@ import {
   PartnerAggregatedStats,
   PartnerProfile,
   PartnerStatus,
-  Review,
+  ServiceCategory,
   ServiceRequest,
   ServiceVertical,
+  SettlementCycle,
   UserProfile,
   VerticalId,
 } from '../types/models';
 import { formatNigerPhoneDisplay } from '../services/firebaseClient';
 import { getAdminToPartnerReminderWhatsAppUrl } from '../utils/whatsapp';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { FIRESTORE_COLLECTIONS_CATALOG } from '../data/seedData';
+import {
+  DEFAULT_SERVICE_CATEGORIES,
+  DEFAULT_SERVICES,
+  FIRESTORE_COLLECTIONS_CATALOG,
+} from '../data/seedData';
+import {
+  buildServiceCategoriesList,
+  groupServicesByCategory,
+} from '../utils/serviceCatalog';
 
 type AdminTab = 'dashboard' | 'partners' | 'clients' | 'services' | 'commissions' | 'disputes' | 'collections';
 
@@ -140,11 +156,60 @@ export const AdminSpace: React.FC = () => {
   const [elecDefaultInput, setElecDefaultInput] = useState('11');
 
   const [showCreateFiliereModal, setShowCreateFiliereModal] = useState(false);
+  const [newFiliereCategoryId, setNewFiliereCategoryId] = useState('tech_digital');
+  const [newCustomCategoryLabel, setNewCustomCategoryLabel] = useState('');
   const [newFiliereTitle, setNewFiliereTitle] = useState('');
+  const [newFiliereShortTitle, setNewFiliereShortTitle] = useState('');
   const [newFiliereDesc, setNewFiliereDesc] = useState('');
   const [newFiliereBilling, setNewFiliereBilling] = useState('Prestation ponctuelle');
+  const [newFiliereCommissionRule, setNewFiliereCommissionRule] = useState('10 % du montant déclaré');
+  const [newFiliereCycle, setNewFiliereCycle] = useState<SettlementCycle>('hebdomadaire');
+  const [newFiliereExamples, setNewFiliereExamples] = useState('');
 
+  const [serviceCategoryFilter, setServiceCategoryFilter] = useState<string>('all');
   const [services, setServices] = useState<ServiceVertical[]>(() => getServices());
+  const [serviceCategories, setServiceCategories] = useState<ServiceCategory[]>(() =>
+    getServiceCategories()
+  );
+
+  const [showCategoryModal, setShowCategoryModal] = useState(false);
+  const [editingCategory, setEditingCategory] = useState<ServiceCategory | null>(null);
+  const [catLabelInput, setCatLabelInput] = useState('');
+  const [catDescriptionInput, setCatDescriptionInput] = useState('');
+  const [catOrderInput, setCatOrderInput] = useState('1');
+  const [catIsActiveInput, setCatIsActiveInput] = useState(true);
+
+  const categoriesList = useMemo(
+    () =>
+      buildServiceCategoriesList(
+        services.length > 0 ? services : DEFAULT_SERVICES,
+        serviceCategories
+      ),
+    [services, serviceCategories]
+  );
+
+  const orderedCategoriesForAdmin = useMemo(() => {
+    const base =
+      serviceCategories.length > 0 ? serviceCategories : DEFAULT_SERVICE_CATEGORIES;
+    return [...base].sort((a, b) => a.order - b.order);
+  }, [serviceCategories]);
+
+  const filteredAdminServices = useMemo(() => {
+    const list =
+      serviceCategoryFilter === 'all'
+        ? services
+        : services.filter((s) => (s.categoryId || 'autres') === serviceCategoryFilter);
+    return [...list].sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+  }, [services, serviceCategoryFilter]);
+
+  const partnerModalServiceGroups = useMemo(
+    () =>
+      groupServicesByCategory(
+        services.length > 0 ? services : DEFAULT_SERVICES,
+        serviceCategories
+      ),
+    [services, serviceCategories]
+  );
 
   const refreshCollectionsInspector = async () => {
     setCollectionsLoading(true);
@@ -202,31 +267,141 @@ export const AdminSpace: React.FC = () => {
     e.preventDefault();
     setBanner(null);
     try {
+      const isCustomCat = newFiliereCategoryId === '__custom__';
+      const chosenCat = categoriesList.find((c) => c.id === newFiliereCategoryId);
+      const resolvedLabel = isCustomCat
+        ? newCustomCategoryLabel.trim() || 'Autres prestations'
+        : chosenCat?.label || 'Autres prestations';
+      const resolvedCatId = isCustomCat ? undefined : newFiliereCategoryId;
+      const examplesList = newFiliereExamples
+        .split(/[\n,;]+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      const cycleLabel =
+        newFiliereCycle === 'mensuel'
+          ? 'Règlement mensuel'
+          : newFiliereCycle === 'apres_intervention'
+          ? 'Règlement après intervention'
+          : 'Règlement hebdomadaire';
+
       await createServiceVertical(effectiveAdmin, {
+        categoryId: resolvedCatId,
+        categoryLabel: resolvedLabel,
         title: newFiliereTitle,
+        shortTitle: newFiliereShortTitle || undefined,
         description: newFiliereDesc,
         billingModelLabel: newFiliereBilling,
-        commissionRuleLabel: '10% du montant déclaré',
-        settlementCycle: 'hebdomadaire',
-        settlementCycleLabel: 'Règlement hebdomadaire',
-        targetPartnerCapacity: '5 à 10 partenaires',
+        commissionRuleLabel: newFiliereCommissionRule,
+        settlementCycle: newFiliereCycle,
+        settlementCycleLabel: cycleLabel,
+        targetPartnerCapacity: 'Partenaires vérifiés',
+        examples: examplesList.length > 0 ? examplesList : undefined,
       });
       setShowCreateFiliereModal(false);
       setNewFiliereTitle('');
+      setNewFiliereShortTitle('');
       setNewFiliereDesc('');
-      setBanner({ type: 'success', text: `Filière "${newFiliereTitle}" créée avec succès.` });
+      setNewFiliereExamples('');
+      setNewCustomCategoryLabel('');
+      setBanner({
+        type: 'success',
+        text: `Prestation "${newFiliereTitle}" ajoutée dans "${resolvedLabel}".`,
+      });
       loadAdminData();
     } catch (err) {
       setBanner({ type: 'error', text: err instanceof Error ? err.message : 'Erreur' });
     }
   };
 
+  const handleReclassifyService = async (serviceId: string, nextCategoryId: string) => {
+    setBanner(null);
+    const cat = categoriesList.find((c) => c.id === nextCategoryId);
+    if (!cat) return;
+    try {
+      await updateServiceCategory(effectiveAdmin, serviceId, cat.id, cat.label);
+      setBanner({
+        type: 'success',
+        text: `Prestation classée dans "${cat.label}".`,
+      });
+    } catch (err) {
+      setBanner({ type: 'error', text: err instanceof Error ? err.message : 'Erreur' });
+    }
+  };
+
   const handleDeleteFiliere = async (filiereId: string, title: string) => {
-    if (!window.confirm(`Êtes-vous sûr de vouloir supprimer la filière "${title}" ?`)) return;
+    if (!window.confirm(`Êtes-vous sûr de vouloir supprimer la prestation "${title}" ?`)) return;
     setBanner(null);
     try {
       await deleteServiceVertical(effectiveAdmin, filiereId);
-      setBanner({ type: 'success', text: `Filière "${title}" supprimée.` });
+      setBanner({ type: 'success', text: `Prestation "${title}" supprimée.` });
+      loadAdminData();
+    } catch (err) {
+      setBanner({ type: 'error', text: err instanceof Error ? err.message : 'Erreur' });
+    }
+  };
+
+  const openCreateCategoryModal = () => {
+    setEditingCategory(null);
+    setCatLabelInput('');
+    setCatDescriptionInput('');
+    setCatOrderInput(String(orderedCategoriesForAdmin.length + 1));
+    setCatIsActiveInput(true);
+    setShowCategoryModal(true);
+  };
+
+  const openEditCategoryModal = (cat: ServiceCategory) => {
+    setEditingCategory(cat);
+    setCatLabelInput(cat.label);
+    setCatDescriptionInput(cat.description);
+    setCatOrderInput(String(cat.order));
+    setCatIsActiveInput(cat.isActive);
+    setShowCategoryModal(true);
+  };
+
+  const handleSaveCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBanner(null);
+    try {
+      const parsedOrder = Math.max(1, parseInt(catOrderInput || '1', 10) || 1);
+      if (editingCategory) {
+        await updateServiceCategoryDoc(effectiveAdmin, editingCategory.id, {
+          label: catLabelInput,
+          description: catDescriptionInput,
+          order: parsedOrder,
+          isActive: catIsActiveInput,
+        });
+        setBanner({
+          type: 'success',
+          text: `Catégorie "${catLabelInput.trim()}" mise à jour dans /serviceCategories.`,
+        });
+      } else {
+        const created = await createServiceCategory(effectiveAdmin, {
+          label: catLabelInput,
+          description: catDescriptionInput,
+          order: parsedOrder,
+          isActive: catIsActiveInput,
+        });
+        setBanner({
+          type: 'success',
+          text: `Catégorie "${created.label}" créée dans /serviceCategories.`,
+        });
+      }
+      setShowCategoryModal(false);
+      loadAdminData();
+    } catch (err) {
+      setBanner({ type: 'error', text: err instanceof Error ? err.message : 'Erreur' });
+    }
+  };
+
+  const handleDeleteCategory = async (cat: ServiceCategory) => {
+    if (!window.confirm(`Supprimer la catégorie "${cat.label}" ?`)) return;
+    setBanner(null);
+    try {
+      await deleteServiceCategory(effectiveAdmin, cat.id);
+      setBanner({
+        type: 'success',
+        text: `Catégorie "${cat.label}" supprimée.`,
+      });
       loadAdminData();
     } catch (err) {
       setBanner({ type: 'error', text: err instanceof Error ? err.message : 'Erreur' });
@@ -254,6 +429,7 @@ export const AdminSpace: React.FC = () => {
       setBanner({ type: 'error', text: initErr });
     }
     const unsubServices = subscribeServices((list) => setServices(list));
+    const unsubCategories = subscribeServiceCategories((cats) => setServiceCategories(cats));
     const unsubAudit = subscribeAuditLogs((logs) => setAuditLogs(logs));
     const handler = () => {
       loadAdminData();
@@ -266,12 +442,13 @@ export const AdminSpace: React.FC = () => {
     window.addEventListener('bukata-db-updated', handler);
     return () => {
       unsubServices();
+      unsubCategories();
       unsubAudit();
       window.removeEventListener('bukata-db-updated', handler);
     };
   }, []);
 
-  const verticalStatsData = services.map((srv) => {
+  const allVerticalStats = services.map((srv) => {
     const vReqs = requests.filter((r) => r.verticalId === srv.id);
     const completed = vReqs.filter((r) => r.status === 'terminee');
     const completionRate =
@@ -292,6 +469,10 @@ export const AdminSpace: React.FC = () => {
       commissionsReglees: paidFcfa,
     };
   });
+
+  const activeVerticalStats = allVerticalStats.filter((item) => item.totalDemandes > 0);
+  const verticalStatsData =
+    activeVerticalStats.length > 0 ? activeVerticalStats.slice(0, 8) : allVerticalStats.slice(0, 6);
 
   const totalDeclaredVolume = requests
     .filter((r) => r.status === 'terminee')
@@ -507,8 +688,7 @@ export const AdminSpace: React.FC = () => {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-slate-200">
           <div className="flex flex-col sm:flex-row sm:items-center gap-4">
             <div>
-              <p className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              <p className="text-xs font-semibold text-emerald-700">
                 Supervision Pilote Niamey · Base Cloud Firestore
               </p>
               <h1 className="text-2xl font-bold text-slate-900 mt-1">
@@ -535,7 +715,7 @@ export const AdminSpace: React.FC = () => {
                 className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl transition-colors flex items-center gap-1.5 self-start cursor-pointer shadow-2xs"
               >
                 <Plus className="w-4 h-4" />
-                <span>Ajouter une filière</span>
+                <span>Ajouter un service</span>
               </button>
             </div>
           </div>
@@ -1069,39 +1249,163 @@ export const AdminSpace: React.FC = () => {
       {/* Onglet Services & Demandes */}
       {activeTab === 'services' && (
         <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h2 className="text-lg font-bold text-slate-900">
-                Catalogue et Demandes de Prestations ({requests.length})
+                Catalogue des prestations ({services.length}) &amp; Demandes ({requests.length})
               </h2>
               <p className="text-xs text-slate-500 mt-1">
-                Liste de toutes les demandes de prestations soumises sur la plateforme et gestion des filières métiers.
+                Classez vos prestations par catégorie, ajoutez de nouveaux métiers ou consultez les demandes soumises.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowCreateFiliereModal(true)}
-              className="min-h-[38px] px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Ajouter une filière</span>
-            </button>
+            <div className="flex items-center flex-wrap gap-2">
+              {(services.length < DEFAULT_SERVICES.length ||
+                serviceCategories.length < DEFAULT_SERVICE_CATEGORIES.length ||
+                services.some((s) => !s.categoryId || !s.categoryLabel)) && (
+                <button
+                  type="button"
+                  onClick={handleInitializeCollections}
+                  disabled={collectionsLoading}
+                  className="min-h-[38px] px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Database className="w-4 h-4" />
+                  <span>Synchroniser catégories &amp; {DEFAULT_SERVICES.length} prestations</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openCreateCategoryModal}
+                className="min-h-[38px] px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-900 font-semibold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <FolderTree className="w-4 h-4" />
+                <span>Nouvelle catégorie</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCreateFiliereModal(true)}
+                className="min-h-[38px] px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Ajouter un service</span>
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {services.map((srv) => {
+          {/* Gestion des catégories Firestore (/serviceCategories) */}
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Catégories de services (/serviceCategories · {orderedCategoriesForAdmin.length})
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Définissez l’ordre d’affichage, le libellé et la disponibilité de chaque catégorie métier.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {orderedCategoriesForAdmin.map((cat) => {
+                const count = services.filter((s) => (s.categoryId || 'autres') === cat.id).length;
+                return (
+                  <div
+                    key={cat.id}
+                    className={`p-3 rounded-lg border text-xs flex items-start justify-between gap-2 ${
+                      cat.isActive ? 'bg-white border-slate-200' : 'bg-slate-100 border-slate-200 opacity-75'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono text-[10px] font-bold text-slate-500">
+                          #{cat.order}
+                        </span>
+                        <span className="font-bold text-slate-900 truncate">{cat.label}</span>
+                        {!cat.isActive && (
+                          <span className="text-[10px] font-semibold text-amber-700">Masquée</span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 line-clamp-1">{cat.description}</p>
+                      <p className="text-[10px] font-mono text-emerald-700 font-semibold">
+                        {count} prestation{count > 1 ? 's' : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openEditCategoryModal(cat)}
+                        className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md cursor-pointer"
+                        title="Modifier cette catégorie"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      {count === 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCategory(cat)}
+                          className="p-1.5 text-red-600 hover:bg-red-50 rounded-md cursor-pointer"
+                          title="Supprimer cette catégorie vide"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Filtre par catégorie */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            <button
+              type="button"
+              onClick={() => setServiceCategoryFilter('all')}
+              className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-xl border whitespace-nowrap shrink-0 cursor-pointer ${
+                serviceCategoryFilter === 'all'
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-400'
+              }`}
+            >
+              Toutes ({services.length})
+            </button>
+            {categoriesList.map((cat) => {
+              const count = services.filter((s) => (s.categoryId || 'autres') === cat.id).length;
+              if (count === 0) return null;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setServiceCategoryFilter(cat.id)}
+                  className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-xl border whitespace-nowrap shrink-0 cursor-pointer ${
+                    serviceCategoryFilter === cat.id
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-400'
+                  }`}
+                >
+                  {cat.label} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredAdminServices.map((srv) => {
               const srvReqs = requests.filter((r) => r.verticalId === srv.id);
               return (
-                <div key={srv.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 flex flex-col justify-between">
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-bold text-slate-900 text-sm">{srv.title}</h3>
+                <div key={srv.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3 flex flex-col justify-between">
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="text-[11px] font-semibold text-emerald-700 block">
+                          {srv.categoryLabel || 'Autres prestations'}
+                        </span>
+                        <h3 className="font-bold text-slate-900 text-sm mt-0.5">{srv.title}</h3>
+                      </div>
                       {services.length > 1 && (
                         <button
                           type="button"
                           onClick={() => handleDeleteFiliere(srv.id, srv.title)}
-                          className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                          title="Supprimer cette filière"
+                          className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer shrink-0"
+                          title="Supprimer ce service"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1109,9 +1413,29 @@ export const AdminSpace: React.FC = () => {
                     </div>
                     <p className="text-xs text-slate-600 line-clamp-2">{srv.description}</p>
                   </div>
-                  <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-200">
-                    <span className="font-semibold text-emerald-700">{srv.billingModelLabel}</span>
-                    <span className="font-mono bg-white px-2 py-0.5 rounded border border-slate-200 font-bold">{srvReqs.length} demande(s)</span>
+
+                  <div className="space-y-2 pt-2 border-t border-slate-200 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] text-slate-500 shrink-0">Catégorie :</label>
+                      <select
+                        value={srv.categoryId || 'autres'}
+                        onChange={(e) => handleReclassifyService(srv.id, e.target.value)}
+                        aria-label={`Catégorie de ${srv.title}`}
+                        className="min-h-[30px] max-w-[190px] px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 rounded-lg text-slate-700"
+                      >
+                        {categoriesList.map((cat) => (
+                          <option key={cat.id} value={cat.id}>
+                            {cat.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-700">{srv.billingModelLabel}</span>
+                      <span className="font-mono tabular-nums text-slate-900 font-bold">
+                        {srvReqs.length} demande{srvReqs.length > 1 ? 's' : ''}
+                      </span>
+                    </div>
                   </div>
                 </div>
               );
@@ -1173,7 +1497,7 @@ export const AdminSpace: React.FC = () => {
                 </div>
                 <div>
                   <h2 className="text-lg font-bold text-slate-900">
-                    Collections Cloud Firestore ({collectionsStatus.filter((c) => c.exists).length}/{collectionsStatus.length || 11} actives)
+                    Collections Cloud Firestore ({collectionsStatus.filter((c) => c.exists).length}/{collectionsStatus.length || 12} actives)
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
                     Base connectée : <span className="font-mono font-semibold text-slate-700">{firebaseConfig.projectId}</span> / <span className="font-mono font-semibold text-emerald-700">{firebaseConfig.firestoreDatabaseId}</span>
@@ -1213,7 +1537,7 @@ export const AdminSpace: React.FC = () => {
             </div>
 
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed">
-              Dans Cloud Firestore, une collection n’apparaît dans la console Firebase qu’après l’enregistrement de son premier document. Les collections de configuration et système (<span className="font-mono text-slate-800">admins, users, settings, services, zones, notifications, auditLogs</span>) sont créées via le bouton ci-dessus ; les collections métier (<span className="font-mono text-slate-800">partners, requests, reviews, disputes</span>) apparaissent dès le premier enregistrement réel.
+              Dans Cloud Firestore, une collection n’apparaît dans la console Firebase qu’après l’enregistrement de son premier document. Les collections de configuration et système (<span className="font-mono text-slate-800">admins, users, settings, serviceCategories, services, zones, notifications, auditLogs</span>) sont créées via le bouton ci-dessus ; les collections métier (<span className="font-mono text-slate-800">partners, requests, reviews, disputes</span>) apparaissent dès le premier enregistrement réel.
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1344,26 +1668,22 @@ export const AdminSpace: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Filière *
+                    Prestation / Filière *
                   </label>
                   <select
                     value={newPartnerVerticalId}
                     onChange={(e) => setNewPartnerVerticalId(e.target.value as VerticalId)}
                     className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
                   >
-                    {services.length > 0 ? (
-                      services.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.shortTitle}
-                        </option>
-                      ))
-                    ) : (
-                      <>
-                        <option value="it_services">Informatique</option>
-                        <option value="tutoring">Encadrement scolaire</option>
-                        <option value="electrical">Électricité</option>
-                      </>
-                    )}
+                    {partnerModalServiceGroups.map(({ category, services: groupSvcs }) => (
+                      <optgroup key={category.id} label={category.label}>
+                        {groupSvcs.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.shortTitle}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -1609,40 +1929,120 @@ export const AdminSpace: React.FC = () => {
         </div>
       )}
 
-      {/* Modale de création de filière */}
+      {/* Modale de création de prestation classée par catégorie */}
       {showCreateFiliereModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 border border-slate-200 shadow-xl">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 border border-slate-200 shadow-xl max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-slate-900">
-              Ajouter une nouvelle filière / service
+              Ajouter un service / une prestation
             </h3>
             <form onSubmit={handleCreateFiliere} className="mt-4 space-y-3.5 text-xs">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
-                  Nom de la filière *
+                  Catégorie de classement *
                 </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ex: Plomberie & Sanitaire"
-                  value={newFiliereTitle}
-                  onChange={(e) => setNewFiliereTitle(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
-                />
+                <select
+                  value={newFiliereCategoryId}
+                  onChange={(e) => setNewFiliereCategoryId(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
+                >
+                  {categoriesList.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.label}
+                    </option>
+                  ))}
+                  <option value="__custom__">+ Créer une nouvelle catégorie...</option>
+                </select>
               </div>
+
+              {newFiliereCategoryId === '__custom__' && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Nom de la nouvelle catégorie *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ex: Santé, Sécurité & Garde"
+                    value={newCustomCategoryLabel}
+                    onChange={(e) => setNewCustomCategoryLabel(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Nom de la prestation *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ex: Plomberie & Sanitaire"
+                    value={newFiliereTitle}
+                    onChange={(e) => setNewFiliereTitle(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Nom court
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: Plomberie"
+                    value={newFiliereShortTitle}
+                    onChange={(e) => setNewFiliereShortTitle(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Modèle de facturation *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ex: Sur devis ou forfait"
+                    value={newFiliereBilling}
+                    onChange={(e) => setNewFiliereBilling(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Cycle de règlement *
+                  </label>
+                  <select
+                    value={newFiliereCycle}
+                    onChange={(e) => setNewFiliereCycle(e.target.value as SettlementCycle)}
+                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="hebdomadaire">Hebdomadaire</option>
+                    <option value="mensuel">Mensuel</option>
+                    <option value="apres_intervention">Après intervention</option>
+                  </select>
+                </div>
+              </div>
+
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
-                  Modèle de facturation *
+                  Règle de commission *
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Ex: Prestation ponctuelle sur devis"
-                  value={newFiliereBilling}
-                  onChange={(e) => setNewFiliereBilling(e.target.value)}
+                  placeholder="Ex: 10 % du montant déclaré"
+                  value={newFiliereCommissionRule}
+                  onChange={(e) => setNewFiliereCommissionRule(e.target.value)}
                   className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
                 />
               </div>
+
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
                   Description détaillée *
@@ -1656,6 +2056,20 @@ export const AdminSpace: React.FC = () => {
                   className="w-full p-2.5 border border-slate-300 rounded-lg"
                 />
               </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Exemples d'interventions (séparés par des virgules)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: Recherche de fuite, Pose de chauffe-eau, Débouchage canalisation"
+                  value={newFiliereExamples}
+                  onChange={(e) => setNewFiliereExamples(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                />
+              </div>
+
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
@@ -1669,7 +2083,91 @@ export const AdminSpace: React.FC = () => {
                   className="min-h-[40px] px-4 py-2 bg-slate-900 text-white font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Créer la filière</span>
+                  <span>Créer le service</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modale Création / Modification Catégorie (/serviceCategories) */}
+      {showCategoryModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 border border-slate-200 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900">
+              {editingCategory ? `Modifier "${editingCategory.label}"` : 'Nouvelle catégorie de services'}
+            </h3>
+            <form onSubmit={handleSaveCategory} className="mt-4 space-y-3.5 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Libellé de la catégorie *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  placeholder="Ex: Santé, Sécurité & Garde"
+                  value={catLabelInput}
+                  onChange={(e) => setCatLabelInput(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Description courte *
+                </label>
+                <textarea
+                  rows={2}
+                  required
+                  maxLength={300}
+                  placeholder="Ex: Gardiennage, premiers secours et accompagnement à domicile."
+                  value={catDescriptionInput}
+                  onChange={(e) => setCatDescriptionInput(e.target.value)}
+                  className="w-full p-2.5 border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 items-center">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Ordre d’affichage *
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={999}
+                    required
+                    value={catOrderInput}
+                    onChange={(e) => setCatOrderInput(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-1.5 font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <label className="flex items-center gap-2 pt-5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={catIsActiveInput}
+                    onChange={(e) => setCatIsActiveInput(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-slate-900"
+                  />
+                  <span className="font-semibold text-slate-700">Catégorie active</span>
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setShowCategoryModal(false)}
+                  className="min-h-[40px] px-4 py-2 text-slate-600 cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[40px] px-4 py-2 bg-slate-900 text-white font-semibold rounded-lg cursor-pointer"
+                >
+                  {editingCategory ? 'Enregistrer' : 'Créer la catégorie'}
                 </button>
               </div>
             </form>

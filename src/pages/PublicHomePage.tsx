@@ -1,49 +1,57 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  BookOpen,
   CheckCircle2,
   Clock,
   Compass,
-  FileText,
-  HelpCircle,
-  Laptop,
   MapPin,
   MessageCircle,
   Phone,
+  Search,
   ShieldCheck,
   Star,
-  Zap,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { DEFAULT_SERVICES } from '../data/seedData';
 import {
   getReviewsForPartner,
+  getServiceCategories,
   getServices,
   getVisiblePartnersForClient,
   subscribePartners,
+  subscribeServiceCategories,
   subscribeServices,
 } from '../services/dataService';
-import {
-  formatNigerPhoneDisplay,
-} from '../services/firebaseClient';
 import {
   NIAMEY_ZONES,
   PartnerAggregatedStats,
   PartnerProfile,
   Review,
+  ServiceCategory,
   ServiceVertical,
   VerticalId,
 } from '../types/models';
+import {
+  buildServiceCategoriesList,
+  getServiceIcon,
+  groupServicesByCategory,
+} from '../utils/serviceCatalog';
 import { buildWhatsAppUrl } from '../utils/whatsapp';
 
 export const PublicHomePage: React.FC = () => {
   const { currentUser } = useAuth();
   const navigate = useNavigate();
   const [services, setServices] = useState<ServiceVertical[]>(() => getServices());
+  const [serviceCategories, setServiceCategories] = useState<ServiceCategory[]>(() =>
+    getServiceCategories()
+  );
   const [allVisiblePartners, setAllVisiblePartners] = useState<
     Array<PartnerProfile & { stats: PartnerAggregatedStats }>
   >(() => getVisiblePartnersForClient());
 
+  const [selectedServiceCategory, setSelectedServiceCategory] = useState<string>('all');
+  const [serviceSearch, setServiceSearch] = useState<string>('');
+  const [partnerCategoryFilter, setPartnerCategoryFilter] = useState<string>('all');
   const [activeTab, setActiveTab] = useState<VerticalId | 'all'>('all');
   const [selectedZone, setSelectedZone] = useState<string>('all');
   const [inspectPartnerReviews, setInspectPartnerReviews] = useState<{
@@ -53,20 +61,59 @@ export const PublicHomePage: React.FC = () => {
 
   useEffect(() => {
     const unsubServices = subscribeServices((list) => setServices(list));
+    const unsubCategories = subscribeServiceCategories((cats) => setServiceCategories(cats));
     const unsubPartners = subscribePartners((list) => {
       setAllVisiblePartners(list.filter((p) => p.status === 'actif'));
     });
     return () => {
       unsubServices();
+      unsubCategories();
       unsubPartners();
     };
   }, []);
 
+  const catalogServices = useMemo(
+    () => (services.length > 0 ? services : DEFAULT_SERVICES),
+    [services]
+  );
+
+  const categoriesList = useMemo(
+    () => buildServiceCategoriesList(catalogServices, serviceCategories),
+    [catalogServices, serviceCategories]
+  );
+
+  const filteredServices = useMemo(() => {
+    const q = serviceSearch.trim().toLowerCase();
+    return catalogServices.filter((svc) => {
+      const matchCat =
+        selectedServiceCategory === 'all' ||
+        (svc.categoryId || 'autres') === selectedServiceCategory;
+      if (!matchCat) return false;
+      if (!q) return true;
+      return (
+        svc.title.toLowerCase().includes(q) ||
+        svc.shortTitle.toLowerCase().includes(q) ||
+        (svc.categoryLabel || '').toLowerCase().includes(q) ||
+        svc.description.toLowerCase().includes(q) ||
+        svc.examples.some((ex) => ex.toLowerCase().includes(q))
+      );
+    });
+  }, [catalogServices, selectedServiceCategory, serviceSearch]);
+
+  const groupedAllServices = useMemo(
+    () => groupServicesByCategory(filteredServices, serviceCategories),
+    [filteredServices, serviceCategories]
+  );
+
   const filteredPartners = allVisiblePartners.filter((p) => {
+    const svc = catalogServices.find((s) => s.id === p.verticalId);
+    const matchCategory =
+      partnerCategoryFilter === 'all' ||
+      (svc?.categoryId || 'autres') === partnerCategoryFilter;
     const matchVertical = activeTab === 'all' || p.verticalId === activeTab;
     const matchZone =
       selectedZone === 'all' || p.zones.some((z) => z.includes(selectedZone));
-    return matchVertical && matchZone;
+    return matchCategory && matchVertical && matchZone;
   });
 
   const handleRequestService = (verticalId: VerticalId, partnerId?: string) => {
@@ -106,19 +153,18 @@ export const PublicHomePage: React.FC = () => {
       {/* Hero Section */}
       <section className="relative overflow-hidden bg-gradient-to-b from-slate-900 to-slate-800 text-white py-16 px-4 sm:px-8 -mx-4 sm:-mx-8">
         <div className="max-w-5xl mx-auto text-center space-y-6">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs font-medium">
-            <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-            Pilote officiel à Niamey, Niger · 3 filières d’excellence
-          </div>
+          <p className="text-emerald-300 text-xs font-medium tracking-wide">
+            Plateforme officielle à Niamey, Niger · {catalogServices.length} prestations · {categoriesList.length} catégories
+          </p>
 
           <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight max-w-3xl mx-auto leading-tight">
             Trouvez un professionnel vérifié à Niamey en toute sérénité.
           </h1>
 
           <p className="text-slate-300 text-sm sm:text-base max-w-2xl mx-auto leading-relaxed">
-            MS-Bukata sélectionne et certifie des prestataires établis pour vos besoins
-            informatiques, l’encadrement scolaire de vos enfants et vos urgences électriques.
-            Tarifs clairs, professionnels vérifiés et règlement direct après chaque intervention.
+            MS-Bukata sélectionne et certifie des prestataires établis pour tous vos besoins
+            du quotidien et professionnels : informatique, bâtiment, énergie, tutorat scolaire,
+            maison, automobile et événementiel. Tarifs clairs et règlement direct après intervention.
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -127,7 +173,7 @@ export const PublicHomePage: React.FC = () => {
               className="min-h-[44px] px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer"
             >
               <Compass className="w-4 h-4" />
-              Découvrir nos 3 services
+              Découvrir toutes nos prestations ({catalogServices.length})
             </a>
             <a
               href="#partenaires"
@@ -161,109 +207,172 @@ export const PublicHomePage: React.FC = () => {
 
       {/* Services Presentation Section */}
       <section id="services" className="max-w-6xl mx-auto px-4 scroll-mt-20 space-y-8">
-        <div className="text-center max-w-2xl mx-auto space-y-2">
-          <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-            Nos 3 filières spécialisées à Niamey
-          </h2>
-          <p className="text-sm text-slate-600">
-            Chaque filière dispose d’une modalité tarifaire claire et d’un encadrement strict.
-          </p>
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="max-w-2xl space-y-2">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+              Prestations classées par catégorie à Niamey
+            </h2>
+            <p className="text-sm text-slate-600">
+              Parcourez nos {catalogServices.length} prestations réparties en {categoriesList.length} catégories métiers avec un encadrement et des modalités claires.
+            </p>
+          </div>
+
+          <div className="relative w-full md:w-72 shrink-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={serviceSearch}
+              onChange={(e) => setServiceSearch(e.target.value)}
+              placeholder="Rechercher : plomberie, PC, clim..."
+              aria-label="Rechercher une prestation"
+              className="w-full min-h-[42px] pl-10 pr-3.5 py-2 text-xs bg-white border border-slate-200 rounded-xl text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-slate-900"
+            />
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {services.length === 0 ? (
-            <div className="col-span-full py-12 px-4 text-center bg-white rounded-2xl border border-slate-200">
-              <p className="text-sm text-slate-500">Aucun service disponible pour le moment.</p>
-            </div>
-          ) : (
-            services.map((svc) => {
-            const icon =
-              svc.id === 'it_services' ? (
-                <Laptop className="w-5 h-5 text-blue-600" />
-              ) : svc.id === 'tutoring' ? (
-                <BookOpen className="w-5 h-5 text-amber-600" />
-              ) : (
-                <Zap className="w-5 h-5 text-emerald-600" />
-              );
-
-            const badgeColor =
-              svc.id === 'it_services'
-                ? 'bg-blue-50 text-blue-700 border-blue-200'
-                : svc.id === 'tutoring'
-                ? 'bg-amber-50 text-amber-700 border-amber-200'
-                : 'bg-emerald-50 text-emerald-700 border-emerald-200';
-
+        {/* Category Filter Tabs */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() => setSelectedServiceCategory('all')}
+            className={`min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-xl border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              selectedServiceCategory === 'all'
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
+            }`}
+          >
+            Toutes ({catalogServices.length})
+          </button>
+          {categoriesList.map((cat) => {
+            const count = catalogServices.filter(
+              (s) => (s.categoryId || 'autres') === cat.id
+            ).length;
+            if (count === 0) return null;
+            const active = selectedServiceCategory === cat.id;
             return (
-              <div
-                key={svc.id}
-                className="bg-white rounded-2xl border border-slate-200 p-6 flex flex-col justify-between hover:border-slate-300 hover:shadow-sm transition-all"
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setSelectedServiceCategory(cat.id)}
+                className={`min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-xl border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
+                }`}
               >
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center">
-                      {icon}
-                    </div>
-                    <span
-                      className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${badgeColor}`}
-                    >
-                      {svc.billingModelLabel}
-                    </span>
-                  </div>
+                {cat.label} ({count})
+              </button>
+            );
+          })}
+        </div>
 
+        {filteredServices.length === 0 ? (
+          <div className="py-12 px-4 text-center bg-white rounded-2xl border border-slate-200 space-y-2">
+            <p className="text-sm font-medium text-slate-700">
+              Aucune prestation ne correspond à votre recherche.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedServiceCategory('all');
+                setServiceSearch('');
+              }}
+              className="text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
+            >
+              Réinitialiser les filtres
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-10">
+            {groupedAllServices.map(({ category, services: catServices }) => (
+              <div key={category.id} className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 pb-2 border-b border-slate-200">
                   <div>
                     <h3 className="font-display text-lg font-bold text-slate-900">
-                      {svc.title}
+                      {category.label}
                     </h3>
-                    <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                      {svc.description}
-                    </p>
+                    <p className="text-xs text-slate-500">{category.description}</p>
                   </div>
-
-                  <div className="space-y-1.5 pt-2 border-t border-slate-100">
-                    <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                      Exemples d’interventions :
-                    </div>
-                    {svc.examples.map((ex, idx) => (
-                      <div
-                        key={idx}
-                        className="text-xs text-slate-700 flex items-start gap-1.5"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                        <span>{ex}</span>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="bg-slate-50 rounded-xl p-3 text-xs space-y-1 text-slate-600 border border-slate-100">
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Règlement :</span>
-                      <span className="font-medium text-slate-900">
-                        {svc.settlementCycleLabel}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Mise en relation :</span>
-                      <span className="font-semibold text-emerald-700">
-                        Professionnels vérifiés
-                      </span>
-                    </div>
-                  </div>
+                  <span className="text-xs font-mono tabular-nums text-slate-500 shrink-0">
+                    {catServices.length} prestation{catServices.length > 1 ? 's' : ''}
+                  </span>
                 </div>
 
-                <div className="pt-6">
-                  <button
-                    type="button"
-                    onClick={() => handleRequestService(svc.id)}
-                    className="w-full min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
-                  >
-                    <span>Demander ce service</span>
-                  </button>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {catServices.map((svc) => (
+                    <div
+                      key={svc.id}
+                      className="bg-white rounded-2xl border border-slate-200 p-6 flex flex-col justify-between hover:border-slate-300 hover:shadow-sm transition-all"
+                    >
+                      <div className="space-y-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center shrink-0">
+                            {getServiceIcon(svc.id, svc.categoryId)}
+                          </div>
+                          <div className="text-right text-[11px] text-slate-500 font-medium leading-tight">
+                            <span className="text-emerald-700 font-semibold block">
+                              {svc.categoryLabel || category.label}
+                            </span>
+                            <span>{svc.billingModelLabel}</span>
+                          </div>
+                        </div>
+
+                        <div>
+                          <h4 className="font-display text-base font-bold text-slate-900">
+                            {svc.title}
+                          </h4>
+                          <p className="text-xs text-slate-600 mt-2 leading-relaxed">
+                            {svc.description}
+                          </p>
+                        </div>
+
+                        <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                          <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                            Exemples d’interventions :
+                          </div>
+                          {svc.examples.slice(0, 3).map((ex, idx) => (
+                            <div
+                              key={idx}
+                              className="text-xs text-slate-700 flex items-start gap-1.5"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                              <span>{ex}</span>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="bg-slate-50 rounded-xl p-3 text-xs space-y-1 text-slate-600 border border-slate-100">
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-500">Règlement :</span>
+                            <span className="font-medium text-slate-900 text-right">
+                              {svc.settlementCycleLabel}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-500">Réseau :</span>
+                            <span className="font-semibold text-emerald-700 text-right">
+                              {svc.targetPartnerCapacity}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="pt-5">
+                        <button
+                          type="button"
+                          onClick={() => handleRequestService(svc.id)}
+                          className="w-full min-h-[42px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                        >
+                          <span>Demander ce service</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
-            );
-          })
+            ))}
+          </div>
         )}
-        </div>
       </section>
 
       {/* Verified Partners Catalog Section */}
@@ -280,56 +389,50 @@ export const PublicHomePage: React.FC = () => {
 
           {/* Filters */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center p-1 bg-slate-100 rounded-xl">
-              <button
-                type="button"
-                onClick={() => setActiveTab('all')}
-                className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
-                  activeTab === 'all'
-                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Tous ({allVisiblePartners.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('it_services')}
-                className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
-                  activeTab === 'it_services'
-                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Informatique
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('tutoring')}
-                className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
-                  activeTab === 'tutoring'
-                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Tutorat
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('electrical')}
-                className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
-                  activeTab === 'electrical'
-                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Électricité
-              </button>
-            </div>
+            <select
+              value={partnerCategoryFilter}
+              onChange={(e) => {
+                setPartnerCategoryFilter(e.target.value);
+                setActiveTab('all');
+              }}
+              aria-label="Filtrer par catégorie"
+              className="min-h-[38px] px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl text-slate-700 font-medium focus:outline-none focus:ring-1 focus:ring-slate-900"
+            >
+              <option value="all">Toutes les catégories ({allVisiblePartners.length})</option>
+              {categoriesList.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={activeTab}
+              onChange={(e) => setActiveTab(e.target.value as VerticalId | 'all')}
+              aria-label="Filtrer par prestation"
+              className="min-h-[38px] px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl text-slate-700 font-medium focus:outline-none focus:ring-1 focus:ring-slate-900"
+            >
+              <option value="all">Toutes les prestations</option>
+              {groupServicesByCategory(
+                partnerCategoryFilter === 'all'
+                  ? catalogServices
+                  : catalogServices.filter((s) => (s.categoryId || 'autres') === partnerCategoryFilter),
+                serviceCategories
+              ).map(({ category, services: groupSvcs }) => (
+                <optgroup key={category.id} label={category.label}>
+                  {groupSvcs.map((svc) => (
+                    <option key={svc.id} value={svc.id}>
+                      {svc.shortTitle}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
 
             <select
               value={selectedZone}
               onChange={(e) => setSelectedZone(e.target.value)}
+              aria-label="Filtrer par quartier"
               className="min-h-[38px] px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl text-slate-700 font-medium focus:outline-none focus:ring-1 focus:ring-slate-900"
             >
               <option value="all">Tous les quartiers de Niamey</option>
@@ -345,7 +448,7 @@ export const PublicHomePage: React.FC = () => {
         {/* Partners Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredPartners.map((partner) => {
-            const vertical = services.find((s) => s.id === partner.verticalId);
+            const vertical = catalogServices.find((s) => s.id === partner.verticalId);
 
             return (
               <div
@@ -368,9 +471,14 @@ export const PublicHomePage: React.FC = () => {
                       </div>
                     </div>
 
-                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
-                      {vertical?.shortTitle}
-                    </span>
+                    <div className="text-right text-[11px] leading-tight shrink-0">
+                      <span className="font-semibold text-slate-800 block">
+                        {vertical?.shortTitle || partner.verticalId}
+                      </span>
+                      {vertical?.categoryLabel && (
+                        <span className="text-slate-500">{vertical.categoryLabel}</span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Rating & Reviews */}
@@ -464,7 +572,7 @@ export const PublicHomePage: React.FC = () => {
               Sélection & Demande
             </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Consultez nos 3 filières, choisissez votre partenaire en fonction de ses avis et
+              Parcourez nos catégories de prestations, choisissez votre partenaire en fonction de ses avis et
               de son quartier, puis décrivez votre besoin en 2 minutes.
             </p>
           </div>

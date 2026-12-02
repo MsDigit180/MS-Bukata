@@ -20,6 +20,7 @@ import {
   getHoursElapsedSinceStart,
   getPartnerById,
   getRequestsForUser,
+  getServices,
   isRequestOverdue48h,
   subscribeRequestsForUser,
   updateRequestStatusByPartner,
@@ -126,19 +127,24 @@ export const PartnerSpace: React.FC = () => {
   }
 
   const commissionSettings = getCommissionSettings();
+  const currentService = getServices().find((s) => s.id === partnerData.verticalId);
+
   const applicableRate =
     partnerData.verticalId === 'it_services'
       ? commissionSettings.it_services.defaultRate
       : partnerData.verticalId === 'tutoring'
       ? commissionSettings.tutoring.defaultRate
-      : partnerData.customCommissionRate ?? commissionSettings.electrical.defaultRate;
+      : partnerData.verticalId === 'electrical'
+      ? partnerData.customCommissionRate ?? commissionSettings.electrical.defaultRate
+      : partnerData.customCommissionRate ?? 10;
 
   const settlementCycleLabel =
-    partnerData.verticalId === 'it_services'
+    currentService?.settlementCycleLabel ||
+    (partnerData.verticalId === 'it_services'
       ? 'Règlement hebdomadaire'
       : partnerData.verticalId === 'tutoring'
       ? 'Règlement mensuel'
-      : 'Règlement après chaque intervention';
+      : 'Règlement après chaque intervention');
 
   const parsedAmount = Math.max(0, parseInt(declaredAmountInput || '0', 10) || 0);
   const computedCommission = calculateCommissionFcfa(parsedAmount, applicableRate);

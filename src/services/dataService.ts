@@ -21,8 +21,10 @@ import {
 import {
   DEFAULT_COMMISSION_SETTINGS,
   DEFAULT_NIAMEY_ZONES,
+  DEFAULT_SERVICE_CATEGORIES,
   DEFAULT_SERVICES,
   FIRESTORE_COLLECTIONS_CATALOG,
+  SERVICE_CATEGORIES,
 } from '../data/seedData';
 import {
   AdminRecord,
@@ -38,6 +40,7 @@ import {
   PartnerStatus,
   RequestStatus,
   Review,
+  ServiceCategory,
   ServiceRequest,
   ServiceVertical,
   UrgencyLevel,
@@ -73,8 +76,42 @@ function normalizePartnerDoc(docId: string, raw: Record<string, unknown>): Partn
   };
 }
 
+function slugifyCategoryId(label: string): string {
+  const slug = label
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64);
+  return slug || 'autres';
+}
+
+function normalizeServiceDoc(docId: string, raw: Record<string, unknown>): ServiceVertical {
+  const base = raw as unknown as ServiceVertical;
+  const defaultMatch = DEFAULT_SERVICES.find((s) => s.id === (base.id || docId));
+  const rawCategoryId =
+    typeof raw.categoryId === 'string' && raw.categoryId.trim().length > 0
+      ? raw.categoryId.trim()
+      : defaultMatch?.categoryId;
+  const rawCategoryLabel =
+    typeof raw.categoryLabel === 'string' && raw.categoryLabel.trim().length > 0
+      ? raw.categoryLabel.trim()
+      : defaultMatch?.categoryLabel ||
+        SERVICE_CATEGORIES.find((c) => c.id === rawCategoryId)?.label;
+
+  return {
+    ...base,
+    id: (typeof raw.id === 'string' && raw.id.trim().length > 0 ? raw.id : docId) as VerticalId,
+    categoryId: rawCategoryId || 'autres',
+    categoryLabel: rawCategoryLabel || 'Autres prestations',
+    examples: Array.isArray(raw.examples) ? (raw.examples as string[]) : [],
+  };
+}
+
 // Cache mémoire local alimenté exclusivement par les lectures Firestore
 interface MemoryCache {
+  serviceCategories: ServiceCategory[];
   services: ServiceVertical[];
   zones: NiameyZoneDoc[];
   partners: PartnerProfile[];
@@ -88,6 +125,7 @@ interface MemoryCache {
 }
 
 const memoryState: MemoryCache = {
+  serviceCategories: [],
   services: [],
   zones: [],
   partners: [],
@@ -232,12 +270,32 @@ export async function initializeAllBaseCollections(adminUser: UserProfile): Prom
       createdDocs += 1;
     }
 
-    // 4. services/{serviceId} (3 documents : it_services, tutoring, electrical)
+    // 4. serviceCategories/{categoryId} (catégories officielles de classement)
+    const existingCategoriesSnap = await getDocs(collection(db, 'serviceCategories'));
+    const existingCategoryIds = new Set(existingCategoriesSnap.docs.map((d) => d.id));
+    for (const cat of DEFAULT_SERVICE_CATEGORIES) {
+      if (!existingCategoryIds.has(cat.id)) {
+        await setDoc(doc(db, 'serviceCategories', cat.id), { ...cat, createdAt: now });
+        createdDocs += 1;
+        existingCategoryIds.add(cat.id);
+      }
+    }
+
+    // 5. services/{serviceId} (catalogue complet des prestations classées par catégorie)
     const existingServicesSnap = await getDocs(collection(db, 'services'));
-    const existingServiceIds = new Set(existingServicesSnap.docs.map((d) => d.id));
+    const existingServiceDocs = new Map<string, Record<string, unknown>>(
+      existingServicesSnap.docs.map((d) => [d.id, d.data() as Record<string, unknown>])
+    );
     for (const s of DEFAULT_SERVICES) {
-      if (!existingServiceIds.has(s.id)) {
+      const existingData = existingServiceDocs.get(s.id);
+      if (!existingData) {
         await setDoc(doc(db, 'services', s.id), s);
+        createdDocs += 1;
+      } else if (!existingData.categoryId || !existingData.categoryLabel) {
+        await updateDoc(doc(db, 'services', s.id), {
+          categoryId: s.categoryId,
+          categoryLabel: s.categoryLabel,
+        });
         createdDocs += 1;
       }
     }
@@ -480,6 +538,7 @@ export async function initFirestoreConfiguration(
           const [
             commissionsSnap,
             adminSnap,
+            categoriesSnap,
             servicesSnap,
             zonesSnap,
             requestsSnap,
@@ -487,15 +546,24 @@ export async function initFirestoreConfiguration(
           ] = await Promise.all([
             getDocFromServer(doc(db, 'settings', 'commissions')),
             getDocFromServer(doc(db, 'admins', auth.currentUser.uid)),
+            getDocsFromServer(collection(db, 'serviceCategories')),
             getDocsFromServer(collection(db, 'services')),
             getDocsFromServer(collection(db, 'zones')),
             getDocsFromServer(collection(db, 'requests')),
             getDocsFromServer(collection(db, 'reviews')),
           ]);
+          const hasMissingServiceCategories = servicesSnap.docs.some((d) => {
+            const data = d.data() as Record<string, unknown>;
+            return !data.categoryId || !data.categoryLabel;
+          });
           needsBaseInit =
             !commissionsSnap.exists() ||
             !adminSnap.exists() ||
+            categoriesSnap.empty ||
+            categoriesSnap.size < DEFAULT_SERVICE_CATEGORIES.length ||
             servicesSnap.empty ||
+            servicesSnap.size < DEFAULT_SERVICES.length ||
+            hasMissingServiceCategories ||
             zonesSnap.empty;
           needsStarterBusinessInit = requestsSnap.empty || reviewsSnap.empty;
         } catch {
@@ -533,11 +601,23 @@ export async function initFirestoreConfiguration(
  */
 export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
   try {
+    // 0. Service Categories
+    try {
+      const catSnap = await getDocs(collection(db, 'serviceCategories'));
+      memoryState.serviceCategories = catSnap.empty
+        ? []
+        : catSnap.docs
+            .map((d) => d.data() as ServiceCategory)
+            .sort((a, b) => a.order - b.order);
+    } catch {
+      memoryState.serviceCategories = [];
+    }
+
     // 1. Services
     const servSnap = await getDocs(collection(db, 'services'));
     memoryState.services = servSnap.empty
       ? []
-      : servSnap.docs.map((d) => d.data() as ServiceVertical);
+      : servSnap.docs.map((d) => normalizeServiceDoc(d.id, d.data() as Record<string, unknown>));
 
     // 2. Zones
     try {
@@ -764,6 +844,196 @@ export function subscribeZones(callback: (zones: NiameyZoneDoc[]) => void): () =
 }
 
 // =============================================================================
+// SERVICE CATEGORIES (serviceCategories/{categoryId})
+// =============================================================================
+
+export function getServiceCategories(): ServiceCategory[] {
+  return [...memoryState.serviceCategories].sort((a, b) => a.order - b.order);
+}
+
+export function subscribeServiceCategories(
+  callback: (categories: ServiceCategory[]) => void
+): () => void {
+  return onSnapshot(
+    collection(db, 'serviceCategories'),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as ServiceCategory)
+        .sort((a, b) => a.order - b.order);
+      memoryState.serviceCategories = list;
+      callback(list);
+      notifyLocalListeners();
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /serviceCategories :', err);
+      callback(getServiceCategories());
+    }
+  );
+}
+
+export async function createServiceCategory(
+  actor: UserProfile,
+  payload: {
+    id?: string;
+    label: string;
+    description?: string;
+    order?: number;
+    isActive?: boolean;
+  }
+): Promise<ServiceCategory> {
+  if (actor.role !== 'admin') {
+    throw new Error('Accès refusé : seul un administrateur peut créer une catégorie.');
+  }
+
+  const label = payload.label.trim().slice(0, 80);
+  if (!label) {
+    throw new Error('Le nom de la catégorie est obligatoire.');
+  }
+
+  const id = (payload.id?.trim() || slugifyCategoryId(label)).slice(0, 64);
+  const now = new Date().toISOString();
+  const nextOrder =
+    typeof payload.order === 'number' && Number.isFinite(payload.order)
+      ? Math.max(0, Math.round(payload.order))
+      : memoryState.serviceCategories.length + 1;
+
+  const newCat: ServiceCategory = {
+    id,
+    label,
+    description: (payload.description?.trim() || `Prestations classées dans ${label}.`).slice(0, 300),
+    order: nextOrder,
+    isActive: payload.isActive !== false,
+    createdAt: now,
+  };
+
+  try {
+    await setDoc(doc(db, 'serviceCategories', id), newCat);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `serviceCategories/${id}`);
+  }
+
+  await recordAuditLog({
+    actor,
+    action: 'CREATE_SERVICE_CATEGORY',
+    targetCollection: 'serviceCategories',
+    targetId: id,
+    details: `Catégorie "${newCat.label}" créée (ordre ${newCat.order}).`,
+  });
+
+  const existingIdx = memoryState.serviceCategories.findIndex((c) => c.id === id);
+  if (existingIdx >= 0) {
+    memoryState.serviceCategories[existingIdx] = newCat;
+  } else {
+    memoryState.serviceCategories.push(newCat);
+  }
+  memoryState.serviceCategories.sort((a, b) => a.order - b.order);
+  notifyLocalListeners();
+  return newCat;
+}
+
+export async function updateServiceCategoryDoc(
+  actor: UserProfile,
+  categoryId: string,
+  updates: {
+    label?: string;
+    description?: string;
+    order?: number;
+    isActive?: boolean;
+  }
+): Promise<ServiceCategory> {
+  if (actor.role !== 'admin') {
+    throw new Error('Accès refusé : seul un administrateur peut modifier une catégorie.');
+  }
+
+  const idx = memoryState.serviceCategories.findIndex((c) => c.id === categoryId);
+  const current = idx >= 0 ? memoryState.serviceCategories[idx] : undefined;
+  const now = new Date().toISOString();
+
+  const updated: ServiceCategory = {
+    id: categoryId,
+    label: (updates.label ?? current?.label ?? categoryId).trim().slice(0, 80),
+    description: (
+      updates.description ??
+      current?.description ??
+      `Prestations classées dans ${categoryId}.`
+    )
+      .trim()
+      .slice(0, 300),
+    order:
+      typeof updates.order === 'number' && Number.isFinite(updates.order)
+        ? Math.max(0, Math.round(updates.order))
+        : current?.order ?? 1,
+    isActive: updates.isActive ?? current?.isActive ?? true,
+    createdAt: current?.createdAt ?? now,
+    updatedAt: now,
+  };
+
+  try {
+    await setDoc(doc(db, 'serviceCategories', categoryId), updated);
+    if (updates.label && updates.label.trim() !== current?.label) {
+      const affected = memoryState.services.filter((s) => s.categoryId === categoryId);
+      for (const srv of affected) {
+        await updateDoc(doc(db, 'services', srv.id), { categoryLabel: updated.label });
+        srv.categoryLabel = updated.label;
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `serviceCategories/${categoryId}`);
+  }
+
+  if (idx >= 0) {
+    memoryState.serviceCategories[idx] = updated;
+  } else {
+    memoryState.serviceCategories.push(updated);
+  }
+  memoryState.serviceCategories.sort((a, b) => a.order - b.order);
+
+  await recordAuditLog({
+    actor,
+    action: 'UPDATE_SERVICE_CATEGORY_DOC',
+    targetCollection: 'serviceCategories',
+    targetId: categoryId,
+    details: `Catégorie "${updated.label}" mise à jour.`,
+  });
+
+  notifyLocalListeners();
+  return updated;
+}
+
+export async function deleteServiceCategory(
+  actor: UserProfile,
+  categoryId: string
+): Promise<void> {
+  if (actor.role !== 'admin') {
+    throw new Error('Accès refusé : seul un administrateur peut supprimer une catégorie.');
+  }
+
+  const linkedCount = memoryState.services.filter((s) => s.categoryId === categoryId).length;
+  if (linkedCount > 0) {
+    throw new Error(
+      `Impossible de supprimer cette catégorie : ${linkedCount} prestation(s) y sont encore rattachée(s).`
+    );
+  }
+
+  try {
+    await deleteDoc(doc(db, 'serviceCategories', categoryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `serviceCategories/${categoryId}`);
+  }
+
+  await recordAuditLog({
+    actor,
+    action: 'DELETE_SERVICE_CATEGORY',
+    targetCollection: 'serviceCategories',
+    targetId: categoryId,
+    details: `Catégorie "${categoryId}" supprimée.`,
+  });
+
+  memoryState.serviceCategories = memoryState.serviceCategories.filter((c) => c.id !== categoryId);
+  notifyLocalListeners();
+}
+
+// =============================================================================
 // SERVICES (FILIÈRES)
 // =============================================================================
 
@@ -775,7 +1045,9 @@ export function subscribeServices(callback: (services: ServiceVertical[]) => voi
   return onSnapshot(
     collection(db, 'services'),
     (snap) => {
-      const list = snap.docs.map((d) => d.data() as ServiceVertical);
+      const list = snap.docs.map((d) =>
+        normalizeServiceDoc(d.id, d.data() as Record<string, unknown>)
+      );
       memoryState.services = list;
       callback(list);
       notifyLocalListeners();
@@ -791,6 +1063,9 @@ export async function createServiceVertical(
   actor: UserProfile,
   service: {
     id?: string;
+    categoryId?: string;
+    categoryLabel?: string;
+    order?: number;
     title: string;
     shortTitle?: string;
     billingModelLabel?: string;
@@ -803,7 +1078,7 @@ export async function createServiceVertical(
   }
 ): Promise<ServiceVertical> {
   if (actor.role !== 'admin') {
-    throw new Error('Accès refusé : seul un administrateur peut créer une filière.');
+    throw new Error('Accès refusé : seul un administrateur peut créer une prestation.');
   }
 
   const normalizedSlug = service.title
@@ -816,21 +1091,67 @@ export async function createServiceVertical(
   const rawId = service.id || normalizedSlug || `srv_${Date.now()}`;
   const id = rawId as VerticalId;
 
-  const newVert: ServiceVertical = {
+  const knownCategories =
+    memoryState.serviceCategories.length > 0
+      ? memoryState.serviceCategories
+      : DEFAULT_SERVICE_CATEGORIES;
+  const matchedCategory = knownCategories.find((c) => c.id === service.categoryId);
+  const categoryLabel = (
+    service.categoryLabel ||
+    matchedCategory?.label ||
+    'Autres prestations'
+  )
+    .trim()
+    .slice(0, 80);
+  const categoryId = (
+    service.categoryId?.trim() ||
+    slugifyCategoryId(categoryLabel)
+  ).slice(0, 64);
+
+  // Garantit que la catégorie existe également dans serviceCategories/{categoryId}
+  if (!memoryState.serviceCategories.some((c) => c.id === categoryId)) {
+    try {
+      await createServiceCategory(actor, {
+        id: categoryId,
+        label: categoryLabel,
+        description: `Prestations classées dans ${categoryLabel}.`,
+      });
+    } catch (catErr) {
+      console.warn('Note création catégorie associée :', catErr);
+    }
+  }
+
+  const cycle = service.settlementCycle || 'hebdomadaire';
+  const defaultCycleLabel =
+    cycle === 'mensuel'
+      ? 'Règlement mensuel'
+      : cycle === 'apres_intervention'
+      ? 'Règlement après intervention'
+      : 'Règlement hebdomadaire';
+
+  const cleanExamples = (service.examples || [])
+    .map((ex) => ex.trim())
+    .filter((ex) => ex.length > 0)
+    .slice(0, 15);
+
+  const newVert: ServiceVertical = stripUndefined<ServiceVertical>({
     id,
-    title: service.title.trim(),
+    categoryId,
+    categoryLabel,
+    order: typeof service.order === 'number' ? service.order : undefined,
+    title: service.title.trim().slice(0, 120),
     shortTitle: (service.shortTitle || service.title).trim().slice(0, 60),
-    billingModelLabel: service.billingModelLabel || 'Prestation ponctuelle',
-    commissionRuleLabel: service.commissionRuleLabel || '10% du montant',
-    settlementCycle: service.settlementCycle || 'hebdomadaire',
-    settlementCycleLabel: service.settlementCycleLabel || 'Règlement hebdomadaire',
-    targetPartnerCapacity: service.targetPartnerCapacity || 'Partenaires vérifiés',
-    description: service.description.trim(),
+    billingModelLabel: (service.billingModelLabel || 'Prestation ponctuelle').trim().slice(0, 120),
+    commissionRuleLabel: (service.commissionRuleLabel || '10 % du montant déclaré').trim().slice(0, 120),
+    settlementCycle: cycle,
+    settlementCycleLabel: (service.settlementCycleLabel || defaultCycleLabel).trim().slice(0, 100),
+    targetPartnerCapacity: (service.targetPartnerCapacity || 'Partenaires vérifiés').trim().slice(0, 100),
+    description: service.description.trim().slice(0, 1000),
     examples:
-      service.examples && service.examples.length > 0
-        ? service.examples
-        : ['Intervention à domicile', 'Diagnostic et réparation'],
-  };
+      cleanExamples.length > 0
+        ? cleanExamples
+        : ['Intervention à domicile ou au bureau', 'Diagnostic et devis préalable'],
+  });
 
   try {
     await setDoc(doc(db, 'services', id), newVert);
@@ -843,7 +1164,7 @@ export async function createServiceVertical(
     action: 'CREATE_SERVICE_VERTICAL',
     targetCollection: 'services',
     targetId: id,
-    details: `Filière "${newVert.title}" créée.`,
+    details: `Prestation "${newVert.title}" créée dans la catégorie "${categoryLabel}".`,
   });
 
   const existingIdx = memoryState.services.findIndex((s) => s.id === id);
@@ -854,6 +1175,58 @@ export async function createServiceVertical(
   }
   notifyLocalListeners();
   return newVert;
+}
+
+export async function updateServiceCategory(
+  actor: UserProfile,
+  serviceId: string,
+  categoryId: string,
+  categoryLabel: string
+): Promise<ServiceVertical> {
+  if (actor.role !== 'admin') {
+    throw new Error('Accès refusé : seul un administrateur peut reclasser une prestation.');
+  }
+
+  const cleanLabel = categoryLabel.trim().slice(0, 80) || 'Autres prestations';
+  const cleanCatId = (categoryId.trim() || slugifyCategoryId(cleanLabel)).slice(0, 64);
+
+  try {
+    await updateDoc(doc(db, 'services', serviceId), {
+      categoryId: cleanCatId,
+      categoryLabel: cleanLabel,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `services/${serviceId}`);
+  }
+
+  const idx = memoryState.services.findIndex((s) => s.id === serviceId);
+  let updated: ServiceVertical | undefined;
+  if (idx >= 0) {
+    updated = {
+      ...memoryState.services[idx],
+      categoryId: cleanCatId,
+      categoryLabel: cleanLabel,
+    };
+    memoryState.services[idx] = updated;
+  }
+
+  await recordAuditLog({
+    actor,
+    action: 'UPDATE_SERVICE_CATEGORY',
+    targetCollection: 'services',
+    targetId: serviceId,
+    details: `Prestation "${serviceId}" classée dans "${cleanLabel}".`,
+  });
+
+  notifyLocalListeners();
+  return (
+    updated ||
+    normalizeServiceDoc(serviceId, {
+      id: serviceId,
+      categoryId: cleanCatId,
+      categoryLabel: cleanLabel,
+    })
+  );
 }
 
 export async function deleteServiceVertical(actor: UserProfile, serviceId: string): Promise<void> {

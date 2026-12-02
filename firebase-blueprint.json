@@ -54,12 +54,30 @@
       },
       "required": ["uid", "fullName", "businessName", "phone", "verticalId", "status", "isExclusive", "indicativePriceLabel", "basePriceFcfa", "zones", "bio", "availabilityNote", "warningCount", "antiBypassAcceptedAt", "createdAt"]
     },
-    "ServiceVertical": {
-      "title": "ServiceVertical",
-      "description": "Business service verticals offered in Niamey (IT, Tutoring, Electrical, etc.).",
+    "ServiceCategory": {
+      "title": "ServiceCategory",
+      "description": "Service categories stored in Firestore to organize and group services.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 64 },
+        "label": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "order": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "label", "description", "order", "isActive", "createdAt"]
+    },
+    "ServiceVertical": {
+      "title": "ServiceVertical",
+      "description": "Categorized business services and prestations offered in Niamey.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "categoryId": { "type": "string", "maxLength": 64 },
+        "categoryLabel": { "type": "string", "maxLength": 80 },
+        "order": { "type": "number" },
         "title": { "type": "string", "maxLength": 120 },
         "shortTitle": { "type": "string", "maxLength": 60 },
         "billingModelLabel": { "type": "string", "maxLength": 120 },
@@ -70,7 +88,7 @@
         "description": { "type": "string", "maxLength": 1000 },
         "examples": { "type": "array" }
       },
-      "required": ["id", "title", "shortTitle", "billingModelLabel", "commissionRuleLabel", "settlementCycle", "settlementCycleLabel", "targetPartnerCapacity", "description", "examples"]
+      "required": ["id", "categoryId", "categoryLabel", "title", "shortTitle", "billingModelLabel", "commissionRuleLabel", "settlementCycle", "settlementCycleLabel", "targetPartnerCapacity", "description", "examples"]
     },
     "NiameyZone": {
       "title": "NiameyZone",
@@ -220,6 +238,10 @@
     "/partners/{partnerId}": {
       "schema": { "$ref": "#/entities/Partner" },
       "description": "Verified partners in Niamey."
+    },
+    "/serviceCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/ServiceCategory" },
+      "description": "Service categories used to organize and group prestations."
     },
     "/services/{serviceId}": {
       "schema": { "$ref": "#/entities/ServiceVertical" },

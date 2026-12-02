@@ -1,28 +1,30 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   AlertTriangle,
-  BookOpen,
   CheckCircle2,
   Clock,
-  Laptop,
   MessageCircle,
+  Search,
   Send,
   Star,
   XCircle,
-  Zap,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { DEFAULT_SERVICES } from '../data/seedData';
 import {
   cancelRequestByClient,
   createDispute,
   createServiceRequest,
   getRequestsForUser,
   getReviewsForPartner,
+  getServiceCategories,
   getServices,
   getVisiblePartnersForClient,
   submitClientReview,
   subscribeRequestsForUser,
+  subscribeServiceCategories,
+  subscribeServices,
 } from '../services/dataService';
 import {
   NIAMEY_ZONES,
@@ -30,10 +32,16 @@ import {
   PartnerProfile,
   RequestStatus,
   Review,
+  ServiceCategory,
   ServiceRequest,
+  ServiceVertical,
   UrgencyLevel,
   VerticalId,
 } from '../types/models';
+import {
+  buildServiceCategoriesList,
+  getServiceIcon,
+} from '../utils/serviceCatalog';
 import { getClientToPartnerWhatsAppUrl } from '../utils/whatsapp';
 
 const STATUS_LABELS: Record<RequestStatus, string> = {
@@ -54,11 +62,30 @@ export const ClientSpace: React.FC = () => {
     draft?: string;
   }) || {};
 
-  const services = getServices();
+  const [services, setServices] = useState<ServiceVertical[]>(() => getServices());
+  const [serviceCategories, setServiceCategories] = useState<ServiceCategory[]>(() =>
+    getServiceCategories()
+  );
+  const catalogServices = useMemo(
+    () => (services.length > 0 ? services : DEFAULT_SERVICES),
+    [services]
+  );
+  const categoriesList = useMemo(
+    () => buildServiceCategoriesList(catalogServices, serviceCategories),
+    [catalogServices, serviceCategories]
+  );
 
   const [selectedVertical, setSelectedVertical] = useState<VerticalId>(
     incomingState.targetVertical || 'it_services'
   );
+  const [selectedCategory, setSelectedCategory] = useState<string>(() => {
+    if (!incomingState.targetVertical) return 'all';
+    const match = (getServices().length > 0 ? getServices() : DEFAULT_SERVICES).find(
+      (s) => s.id === incomingState.targetVertical
+    );
+    return match?.categoryId || 'all';
+  });
+  const [serviceSearch, setServiceSearch] = useState<string>('');
   const [partners, setPartners] = useState<Array<PartnerProfile & { stats: PartnerAggregatedStats }>>([]);
   const [selectedPartnerId, setSelectedPartnerId] = useState<string>(
     incomingState.targetPartnerId || ''
@@ -102,6 +129,8 @@ export const ClientSpace: React.FC = () => {
 
   useEffect(() => {
     loadData();
+    const unsubServices = subscribeServices((list) => setServices(list));
+    const unsubCategories = subscribeServiceCategories((cats) => setServiceCategories(cats));
 
     // Abonnement en direct aux demandes Firestore du client
     let unsubRequests: (() => void) | undefined;
@@ -118,12 +147,33 @@ export const ClientSpace: React.FC = () => {
     const handler = () => loadData();
     window.addEventListener('bukata-db-updated', handler);
     return () => {
+      unsubServices();
+      unsubCategories();
       if (unsubRequests) unsubRequests();
       window.removeEventListener('bukata-db-updated', handler);
     };
   }, [selectedVertical, currentUser, statusFilter]);
 
-  const activeService = services.find((s) => s.id === selectedVertical) || services[0];
+  const filteredCatalogServices = useMemo(() => {
+    const q = serviceSearch.trim().toLowerCase();
+    return catalogServices
+      .filter((svc) => {
+        const matchCat =
+          selectedCategory === 'all' || (svc.categoryId || 'autres') === selectedCategory;
+        if (!matchCat) return false;
+        if (!q) return true;
+        return (
+          svc.title.toLowerCase().includes(q) ||
+          svc.shortTitle.toLowerCase().includes(q) ||
+          (svc.categoryLabel || '').toLowerCase().includes(q) ||
+          svc.description.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+  }, [catalogServices, selectedCategory, serviceSearch]);
+
+  const activeService =
+    catalogServices.find((s) => s.id === selectedVertical) || catalogServices[0];
   const selectedPartner = partners.find((p) => p.uid === selectedPartnerId) || partners[0];
 
   const handleCreateRequest = async (e: React.FormEvent) => {
@@ -240,70 +290,132 @@ export const ClientSpace: React.FC = () => {
     }
   };
 
-  const getVerticalIcon = (id: VerticalId) => {
-    if (id === 'it_services') return <Laptop className="w-5 h-5 text-emerald-700" />;
-    if (id === 'tutoring') return <BookOpen className="w-5 h-5 text-emerald-700" />;
-    return <Zap className="w-5 h-5 text-amber-600" />;
-  };
-
   return (
     <div className="space-y-8">
       {/* En-tête éditorial */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8">
-        <div className="max-w-3xl space-y-2">
-          <p className="text-xs font-medium text-emerald-700">
-            Pilote Niamey (Communes I à V) · Base Firestore connectée
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-            Trouvez un professionnel vérifié à Niamey
-          </h1>
-          <p className="text-sm text-slate-600 leading-relaxed">
-            Choisissez l’une des 3 verticales, sélectionnez un partenaire actif et décrivez votre besoin. Le règlement s’effectue directement auprès du partenaire hors application après intervention.
-          </p>
+      <section className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-6">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="max-w-3xl space-y-2">
+            <p className="text-xs font-medium text-emerald-700">
+              Niamey (Communes I à V) · {catalogServices.length} prestations · {categoriesList.length} catégories
+            </p>
+            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+              Trouvez un professionnel vérifié à Niamey
+            </h1>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Filtrez par catégorie de prestation, sélectionnez le service adapté puis un partenaire actif et décrivez votre besoin. Le règlement s’effectue directement auprès du partenaire après intervention.
+            </p>
+          </div>
+
+          <div className="relative w-full md:w-72 shrink-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={serviceSearch}
+              onChange={(e) => setServiceSearch(e.target.value)}
+              placeholder="Rechercher une prestation..."
+              aria-label="Rechercher une prestation"
+              className="w-full min-h-[40px] pl-10 pr-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-slate-900"
+            />
+          </div>
         </div>
 
-        {/* Sélecteur des 3 verticales */}
-        <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4">
-          {services.map((service) => {
-            const isSelected = service.id === selectedVertical;
+        {/* Sélecteur de catégories */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() => setSelectedCategory('all')}
+            className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-xl border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              selectedCategory === 'all'
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-400'
+            }`}
+          >
+            Toutes ({catalogServices.length})
+          </button>
+          {categoriesList.map((cat) => {
+            const count = catalogServices.filter(
+              (s) => (s.categoryId || 'autres') === cat.id
+            ).length;
+            if (count === 0) return null;
             return (
               <button
-                key={service.id}
+                key={cat.id}
                 type="button"
-                onClick={() => setSelectedVertical(service.id)}
-                className={`text-left p-5 rounded-xl border transition-colors cursor-pointer flex flex-col justify-between ${
-                  isSelected
+                onClick={() => setSelectedCategory(cat.id)}
+                className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-xl border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  selectedCategory === cat.id
                     ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-slate-50/70 text-slate-900 border-slate-200 hover:border-slate-400'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-400'
                 }`}
               >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-base font-bold">{service.title}</span>
-                    {getVerticalIcon(service.id)}
-                  </div>
-                  <p
-                    className={`mt-2 text-xs leading-relaxed ${
-                      isSelected ? 'text-slate-300' : 'text-slate-600'
-                    }`}
-                  >
-                    {service.description}
-                  </p>
-                </div>
-                <div
-                  className={`mt-4 pt-3 border-t text-[11px] flex items-center flex-wrap gap-1.5 ${
-                    isSelected
-                      ? 'border-slate-800 text-slate-300'
-                      : 'border-slate-200 text-slate-500'
-                  }`}
-                >
-                  <span>{service.billingModelLabel}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{service.targetPartnerCapacity}</span>
-                </div>
+                {cat.label} ({count})
               </button>
             );
           })}
+        </div>
+
+        {/* Sélecteur des prestations */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {filteredCatalogServices.length === 0 ? (
+            <div className="col-span-full py-8 text-center text-xs text-slate-500">
+              Aucune prestation ne correspond à votre filtre.
+            </div>
+          ) : (
+            filteredCatalogServices.map((service) => {
+              const isSelected = service.id === selectedVertical;
+              return (
+                <button
+                  key={service.id}
+                  type="button"
+                  onClick={() => setSelectedVertical(service.id)}
+                  className={`text-left p-4 rounded-xl border transition-colors cursor-pointer flex flex-col justify-between ${
+                    isSelected
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50/70 text-slate-900 border-slate-200 hover:border-slate-400'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span
+                          className={`text-[11px] font-medium block ${
+                            isSelected ? 'text-emerald-300' : 'text-emerald-700'
+                          }`}
+                        >
+                          {service.categoryLabel || 'Prestation'}
+                        </span>
+                        <span className="text-sm font-bold leading-snug block mt-0.5">
+                          {service.title}
+                        </span>
+                      </div>
+                      <span className="shrink-0 mt-0.5">
+                        {getServiceIcon(service.id, service.categoryId)}
+                      </span>
+                    </div>
+                    <p
+                      className={`mt-2 text-xs leading-relaxed line-clamp-2 ${
+                        isSelected ? 'text-slate-300' : 'text-slate-600'
+                      }`}
+                    >
+                      {service.description}
+                    </p>
+                  </div>
+                  <div
+                    className={`mt-3 pt-2.5 border-t text-[11px] flex items-center flex-wrap gap-1.5 ${
+                      isSelected
+                        ? 'border-slate-800 text-slate-300'
+                        : 'border-slate-200 text-slate-500'
+                    }`}
+                  >
+                    <span>{service.billingModelLabel}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{service.targetPartnerCapacity}</span>
+                  </div>
+                </button>
+              );
+            })
+          )}
         </div>
       </section>
 
@@ -343,7 +455,7 @@ export const ClientSpace: React.FC = () => {
           <div className="flex items-baseline justify-between">
             <div>
               <h2 className="text-lg font-bold text-slate-900">
-                01. Partenaires actifs — {activeService.title}
+                01. Partenaires actifs — {activeService?.title || 'Prestation sélectionnée'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 Seuls les partenaires statut actif sont affichés.

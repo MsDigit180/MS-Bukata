@@ -2,6 +2,31 @@ export type UserRole = 'client' | 'partner' | 'admin';
 
 export type VerticalId = 'it_services' | 'tutoring' | 'electrical' | (string & {});
 
+export type ServiceCategoryId =
+  | 'tech_digital'
+  | 'home_building'
+  | 'education_training'
+  | 'home_daily'
+  | 'auto_logistics'
+  | 'events_wellness'
+  | (string & {});
+
+export interface ServiceCategoryMeta {
+  id: ServiceCategoryId;
+  label: string;
+  description: string;
+}
+
+export interface ServiceCategory {
+  id: ServiceCategoryId;
+  label: string;
+  description: string;
+  order: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export type PartnerStatus = 'en_validation' | 'actif' | 'suspendu';
 
 export type RequestStatus =
@@ -105,6 +130,9 @@ export interface PartnerProfile {
 
 export interface ServiceVertical {
   id: VerticalId;
+  categoryId: ServiceCategoryId;
+  categoryLabel: string;
+  order?: number;
   title: string;
   shortTitle: string;
   billingModelLabel: string;
@@ -115,6 +143,8 @@ export interface ServiceVertical {
   description: string;
   examples: string[];
 }
+
+export type Service = ServiceVertical;
 
 export interface CommissionSettings {
   it_services: {
