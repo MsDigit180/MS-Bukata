@@ -1,17 +1,48 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-app-bg: #f8fafc;
+  --color-card-bg: #ffffff;
+  --color-muted-bg: #f1f5f9;
+  --color-border-subtle: #e2e8f0;
+  --color-ink: #0f172a;
+  --color-ink-muted: #64748b;
+  --color-accent: #047857;
+}
+
+:root {
+  --color-app-bg: #f8fafc;
+  --color-card-bg: #ffffff;
+  --color-muted-bg: #f1f5f9;
+  --color-border-subtle: #e2e8f0;
+  --color-ink: #0f172a;
+  --color-ink-muted: #64748b;
+  --color-accent: #047857;
+}
+
+.dark {
+  --color-app-bg: #020617;
+  --color-card-bg: #0f172a;
+  --color-muted-bg: #1e293b;
+  --color-border-subtle: #1e293b;
+  --color-ink: #f8fafc;
+  --color-ink-muted: #94a3b8;
+  --color-accent: #10b981;
 }
 
 @layer base {
   body {
     font-family: var(--font-sans);
-    color: #0f172a;
-    background-color: #f8fafc;
+    color: var(--color-ink);
+    background-color: var(--color-app-bg);
     margin: 0;
+    transition: background-color 150ms ease, color 150ms ease;
   }
 
   h1, h2, h3, h4 {

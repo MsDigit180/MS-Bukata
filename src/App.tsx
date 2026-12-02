@@ -3,10 +3,12 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { RoleGuard } from './components/RoleGuard';
 import { AuthProvider } from './context/AuthContext';
+import { ThemeProvider } from './context/ThemeContext';
 import { ClientSpace } from './pages/ClientSpace';
 import { LoginPage } from './pages/LoginPage';
 import { OfflinePage } from './pages/OfflinePage';
 import { PublicHomePage } from './pages/PublicHomePage';
+import { ServicesCatalogPage } from './pages/ServicesCatalogPage';
 import { TermsPage } from './pages/TermsPage';
 
 // Helper pour gérer le rechargement automatique en cas de 404 sur les chunks après une mise à jour
@@ -45,60 +47,64 @@ export function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <Layout>
-          <Suspense
-            fallback={
-              <div className="py-16 text-center text-xs text-slate-500 font-medium">
-                Chargement sécurisé...
-              </div>
-            }
-          >
-            <Routes>
-              {/* Accès public */}
-              <Route path="/" element={<PublicHomePage />} />
-              <Route path="/cgu" element={<TermsPage />} />
-              <Route path="/connexion" element={<LoginPage />} />
-              <Route path="/offline" element={<OfflinePage />} />
+        <ThemeProvider>
+          <Layout>
+            <Suspense
+              fallback={
+                <div className="py-16 text-center text-xs text-slate-500 dark:text-slate-400 font-medium">
+                  Chargement sécurisé...
+                </div>
+              }
+            >
+              <Routes>
+                {/* Accès public */}
+                <Route path="/" element={<PublicHomePage />} />
+                <Route path="/services" element={<ServicesCatalogPage />} />
+                <Route path="/filieres" element={<Navigate to="/services" replace />} />
+                <Route path="/cgu" element={<TermsPage />} />
+                <Route path="/connexion" element={<LoginPage />} />
+                <Route path="/offline" element={<OfflinePage />} />
 
-              {/* Espaces protégés par rôle avec RoleGuard */}
-              <Route
-                path="/client"
-                element={
-                  <RoleGuard allowedRoles={['client']}>
-                    <ClientSpace />
-                  </RoleGuard>
-                }
-              />
-              <Route
-                path="/partenaire"
-                element={
-                  <RoleGuard allowedRoles={['partner']}>
-                    <PartnerSpace />
-                  </RoleGuard>
-                }
-              />
-              <Route
-                path="/admin"
-                element={
-                  <RoleGuard allowedRoles={['admin']}>
-                    <AdminSpace />
-                  </RoleGuard>
-                }
-              />
-              <Route
-                path="/admin/architecture"
-                element={
-                  <RoleGuard allowedRoles={['admin']}>
-                    <ArchitectureDocsPage />
-                  </RoleGuard>
-                }
-              />
+                {/* Espaces protégés par rôle avec RoleGuard */}
+                <Route
+                  path="/client"
+                  element={
+                    <RoleGuard allowedRoles={['client']}>
+                      <ClientSpace />
+                    </RoleGuard>
+                  }
+                />
+                <Route
+                  path="/partenaire"
+                  element={
+                    <RoleGuard allowedRoles={['partner']}>
+                      <PartnerSpace />
+                    </RoleGuard>
+                  }
+                />
+                <Route
+                  path="/admin"
+                  element={
+                    <RoleGuard allowedRoles={['admin']}>
+                      <AdminSpace />
+                    </RoleGuard>
+                  }
+                />
+                <Route
+                  path="/admin/architecture"
+                  element={
+                    <RoleGuard allowedRoles={['admin']}>
+                      <ArchitectureDocsPage />
+                    </RoleGuard>
+                  }
+                />
 
-              {/* Redirection vers accueil pour toute route inconnue */}
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </Suspense>
-        </Layout>
+                {/* Redirection vers accueil pour toute route inconnue */}
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
+          </Layout>
+        </ThemeProvider>
       </AuthProvider>
     </BrowserRouter>
   );

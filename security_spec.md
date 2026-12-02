@@ -36,6 +36,9 @@
 7. **Audit Logs (`auditLogs/{logId}`)**:
    - Readable and creatable only by verified admins; strictly immutable (`update` and `delete` forbidden).
 
+8. **FCM Push Tokens (`fcmTokens/{tokenId}`)**:
+   - Strictly isolated by owner (`userId == request.auth.uid`) or verified admin; no user can read, list, hijack, or delete another user's FCM device token.
+
 ## 2. The "Dirty Dozen" Adversarial Payloads
 
 1. **Role Escalation on Signup (`/users/attacker1`)**:

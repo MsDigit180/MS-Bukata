@@ -224,6 +224,23 @@
         "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["id", "action", "actorUid", "actorName", "targetCollection", "targetId", "details", "createdAt"]
+    },
+    "FcmToken": {
+      "title": "FcmToken",
+      "description": "Firebase Cloud Messaging device registration tokens for real-time push notifications.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["client", "partner", "admin"] },
+        "token": { "type": "string", "maxLength": 512 },
+        "platform": { "type": "string", "maxLength": 32 },
+        "userAgent": { "type": "string", "maxLength": 250 },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "userId", "role", "token", "platform", "enabled", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -274,6 +291,10 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Immutable administrative audit logs."
+    },
+    "/fcmTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/FcmToken" },
+      "description": "FCM push notification tokens registered by users and partners."
     }
   }
 }

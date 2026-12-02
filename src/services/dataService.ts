@@ -120,6 +120,7 @@ interface MemoryCache {
   disputes: Dispute[];
   notifications: AppNotification[];
   auditLogs: AuditLog[];
+  admins: AdminRecord[];
   commissionSettings: CommissionSettings;
   users: UserProfile[];
 }
@@ -134,6 +135,7 @@ const memoryState: MemoryCache = {
   disputes: [],
   notifications: [],
   auditLogs: [],
+  admins: [],
   commissionSettings: { ...DEFAULT_COMMISSION_SETTINGS },
   users: [],
 };
@@ -700,6 +702,17 @@ export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
       } catch {
         // Réservé aux admins
       }
+
+      try {
+        const adminSnap = await getDocs(collection(db, 'admins'));
+        if (!adminSnap.empty) {
+          memoryState.admins = adminSnap.docs
+            .map((d) => d.data() as AdminRecord)
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        }
+      } catch {
+        // Réservé aux admins
+      }
     }
 
     notifyLocalListeners();
@@ -869,6 +882,59 @@ export function subscribeServiceCategories(
       callback(getServiceCategories());
     }
   );
+}
+
+/**
+ * Récupère directement depuis Cloud Firestore les catégories (`serviceCategories`),
+ * les services (`services`) et les partenaires (`partners`) pour la page de présentation publique.
+ */
+export async function fetchServicesCatalogFromFirestore(): Promise<{
+  categories: ServiceCategory[];
+  services: ServiceVertical[];
+  partners: PartnerProfile[];
+}> {
+  let categories: ServiceCategory[] = [];
+  let services: ServiceVertical[] = [];
+  let partners: PartnerProfile[] = [];
+
+  try {
+    const catSnap = await getDocsFromServer(collection(db, 'serviceCategories')).catch(() =>
+      getDocs(collection(db, 'serviceCategories'))
+    );
+    categories = catSnap.docs
+      .map((d) => d.data() as ServiceCategory)
+      .sort((a, b) => a.order - b.order);
+    memoryState.serviceCategories = categories;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, 'serviceCategories');
+  }
+
+  try {
+    const srvSnap = await getDocsFromServer(collection(db, 'services')).catch(() =>
+      getDocs(collection(db, 'services'))
+    );
+    services = srvSnap.docs
+      .map((d) => normalizeServiceDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+    memoryState.services = services;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, 'services');
+  }
+
+  try {
+    const partSnap = await getDocsFromServer(collection(db, 'partners')).catch(() =>
+      getDocs(collection(db, 'partners'))
+    );
+    partners = partSnap.docs.map((d) =>
+      normalizePartnerDoc(d.id, d.data() as Record<string, unknown>)
+    );
+    memoryState.partners = partners;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, 'partners');
+  }
+
+  notifyLocalListeners();
+  return { categories, services, partners };
 }
 
 export async function createServiceCategory(
@@ -1534,6 +1600,112 @@ export async function updatePartnerStatusByAdmin(
   return updated;
 }
 
+export async function updatePartnerByAdmin(
+  adminUser: UserProfile,
+  partnerId: string,
+  updates: {
+    fullName: string;
+    businessName: string;
+    phone: string;
+    verticalId: VerticalId;
+    status: PartnerStatus;
+    isExclusive: boolean;
+    indicativePriceLabel: string;
+    basePriceFcfa: number;
+    zones: string[];
+    bio: string;
+    availabilityNote: string;
+    customCommissionRate?: number;
+    warningCount?: number;
+  }
+): Promise<PartnerProfile> {
+  if (adminUser.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  const idx = memoryState.partners.findIndex((p) => p.uid === partnerId);
+  if (idx === -1) throw new Error('Partenaire introuvable.');
+  const current = memoryState.partners[idx];
+
+  const normalizedPhone = normalizeNigerPhone(updates.phone);
+  const cleanZones = updates.zones
+    .map((z) => z.trim())
+    .filter((z) => z.length > 0)
+    .slice(0, 20);
+  if (cleanZones.length === 0) {
+    throw new Error('Sélectionnez au moins un quartier d’intervention à Niamey.');
+  }
+
+  const cleanCommission =
+    typeof updates.customCommissionRate === 'number' &&
+    Number.isFinite(updates.customCommissionRate) &&
+    updates.customCommissionRate >= 0 &&
+    updates.customCommissionRate <= 100
+      ? updates.customCommissionRate
+      : undefined;
+
+  const updatedPartner: PartnerProfile = stripUndefined<PartnerProfile>({
+    uid: current.uid,
+    fullName: updates.fullName.trim().slice(0, 100),
+    businessName: updates.businessName.trim().slice(0, 120),
+    phone: normalizedPhone,
+    verticalId: updates.verticalId,
+    status: updates.status,
+    isExclusive: Boolean(updates.isExclusive),
+    indicativePriceLabel: (updates.indicativePriceLabel.trim() || 'Sur devis').slice(0, 120),
+    basePriceFcfa: Number.isFinite(updates.basePriceFcfa)
+      ? Math.max(0, Math.round(updates.basePriceFcfa))
+      : 0,
+    zones: cleanZones,
+    bio: updates.bio.trim().slice(0, 600),
+    availabilityNote: (updates.availabilityNote.trim() || 'Disponible à Niamey').slice(0, 200),
+    customCommissionRate: cleanCommission,
+    warningCount:
+      typeof updates.warningCount === 'number' && Number.isFinite(updates.warningCount)
+        ? Math.max(0, Math.round(updates.warningCount))
+        : current.warningCount,
+    antiBypassAcceptedAt: current.antiBypassAcceptedAt || current.createdAt,
+    createdAt: current.createdAt,
+  });
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'partners', partnerId), updatedPartner);
+
+    const existingUserIdx = memoryState.users.findIndex((u) => u.uid === partnerId);
+    if (existingUserIdx >= 0) {
+      const updatedUser: UserProfile = {
+        ...memoryState.users[existingUserIdx],
+        fullName: updatedPartner.fullName,
+        phone: normalizedPhone,
+        niameyZone: cleanZones[0],
+      };
+      batch.update(doc(db, 'users', partnerId), {
+        fullName: updatedPartner.fullName,
+        phone: normalizedPhone,
+        niameyZone: cleanZones[0],
+      });
+      memoryState.users[existingUserIdx] = updatedUser;
+    }
+
+    await batch.commit();
+  } catch (e) {
+    handleFirestoreError(e, OperationType.UPDATE, `partners/${partnerId}`);
+  }
+
+  await recordAuditLog({
+    actor: adminUser,
+    action: 'UPDATE_PARTNER',
+    targetCollection: 'partners',
+    targetId: partnerId,
+    details: `Compte partenaire "${updatedPartner.businessName}" mis à jour (${updatedPartner.status}, ${updatedPartner.verticalId}).`,
+  });
+
+  memoryState.partners[idx] = updatedPartner;
+  notifyLocalListeners();
+  return updatedPartner;
+}
+
 export async function deletePartnerByAdmin(
   adminUser: UserProfile,
   partnerId: string
@@ -1616,6 +1788,180 @@ export async function issue48hWarningToPartner(
 
   memoryState.partners[idx] = updated;
   memoryState.notifications.unshift(notif);
+  notifyLocalListeners();
+  return updated;
+}
+
+/**
+ * Charge l'espace complet d'un partenaire directement depuis Cloud Firestore :
+ * fiche partenaire, demandes assignées, avis clients, catalogue de services, zones et taux de commission.
+ */
+export async function fetchPartnerWorkspaceFromFirestore(partnerUid: string): Promise<{
+  partner: (PartnerProfile & { stats: PartnerAggregatedStats }) | null;
+  requests: ServiceRequest[];
+  reviews: Review[];
+}> {
+  if (!partnerUid) {
+    return { partner: null, requests: [], reviews: [] };
+  }
+
+  let partnerProfile: PartnerProfile | null = null;
+  try {
+    const pRef = doc(db, 'partners', partnerUid);
+    const pSnap = await getDocFromServer(pRef).catch(() => getDoc(pRef));
+    if (pSnap.exists()) {
+      partnerProfile = normalizePartnerDoc(pSnap.id, pSnap.data() as Record<string, unknown>);
+      const idx = memoryState.partners.findIndex((p) => p.uid === partnerUid);
+      if (idx >= 0) {
+        memoryState.partners[idx] = partnerProfile;
+      } else {
+        memoryState.partners.push(partnerProfile);
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `partners/${partnerUid}`);
+  }
+
+  let partnerRequests: ServiceRequest[] = [];
+  try {
+    const reqQ = query(collection(db, 'requests'), where('partnerId', '==', partnerUid));
+    const reqSnap = await getDocsFromServer(reqQ).catch(() => getDocs(reqQ));
+    partnerRequests = reqSnap.docs
+      .map((d) => d.data() as ServiceRequest)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const otherReqs = memoryState.requests.filter((r) => r.partnerId !== partnerUid);
+    memoryState.requests = [...partnerRequests, ...otherReqs].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `requests?partnerId=${partnerUid}`);
+  }
+
+  let partnerReviews: Review[] = [];
+  try {
+    const revQ = query(collection(db, 'reviews'), where('partnerId', '==', partnerUid));
+    const revSnap = await getDocsFromServer(revQ).catch(() => getDocs(revQ));
+    partnerReviews = revSnap.docs
+      .map((d) => d.data() as Review)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const otherRevs = memoryState.reviews.filter((r) => r.partnerId !== partnerUid);
+    memoryState.reviews = [...partnerReviews, ...otherRevs].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `reviews?partnerId=${partnerUid}`);
+  }
+
+  // Charger les paramètres de commissions et le catalogue de services si non encore en cache
+  try {
+    const commRef = doc(db, 'settings', 'commissions');
+    const commSnap = await getDocFromServer(commRef).catch(() => getDoc(commRef));
+    if (commSnap.exists()) {
+      memoryState.commissionSettings = commSnap.data() as CommissionSettings;
+    }
+  } catch {
+    // Garder les paramètres en mémoire
+  }
+
+  if (memoryState.services.length === 0) {
+    try {
+      const srvSnap = await getDocsFromServer(collection(db, 'services')).catch(() =>
+        getDocs(collection(db, 'services'))
+      );
+      if (!srvSnap.empty) {
+        memoryState.services = srvSnap.docs
+          .map((d) => normalizeServiceDoc(d.id, d.data() as Record<string, unknown>))
+          .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+      }
+    } catch {
+      // Ignorer
+    }
+  }
+
+  if (memoryState.zones.length === 0) {
+    try {
+      const zSnap = await getDocsFromServer(collection(db, 'zones')).catch(() =>
+        getDocs(collection(db, 'zones'))
+      );
+      if (!zSnap.empty) {
+        memoryState.zones = zSnap.docs
+          .map((d) => d.data() as NiameyZoneDoc)
+          .sort((a, b) => a.order - b.order);
+      }
+    } catch {
+      // Ignorer
+    }
+  }
+
+  notifyLocalListeners();
+
+  const resolvedPartner = partnerProfile
+    ? { ...partnerProfile, stats: getPartnerStats(partnerProfile.uid) }
+    : getPartnerById(partnerUid);
+
+  return {
+    partner: resolvedPartner,
+    requests: partnerRequests,
+    reviews: partnerReviews,
+  };
+}
+
+/**
+ * Permet au partenaire connecté de mettre à jour uniquement les 5 champs autorisés
+ * par firestore.rules (`bio`, `availabilityNote`, `indicativePriceLabel`, `basePriceFcfa`, `zones`).
+ */
+export async function updatePartnerSelfProfile(
+  partnerUser: UserProfile,
+  updates: {
+    bio: string;
+    availabilityNote: string;
+    indicativePriceLabel: string;
+    basePriceFcfa: number;
+    zones: string[];
+  }
+): Promise<PartnerProfile> {
+  if (partnerUser.role !== 'partner' || !auth.currentUser || auth.currentUser.uid !== partnerUser.uid) {
+    throw new Error('Accès refusé : seul le titulaire du compte partenaire peut modifier ce profil.');
+  }
+
+  const idx = memoryState.partners.findIndex((p) => p.uid === partnerUser.uid);
+  if (idx === -1) {
+    throw new Error('Fiche partenaire introuvable dans Firestore.');
+  }
+
+  const cleanZones = updates.zones
+    .map((z) => z.trim())
+    .filter((z) => z.length > 0)
+    .slice(0, 20);
+  if (cleanZones.length === 0) {
+    throw new Error('Sélectionnez au moins un quartier d’intervention à Niamey.');
+  }
+
+  const cleanBasePrice = Number.isFinite(updates.basePriceFcfa)
+    ? Math.max(0, Math.round(updates.basePriceFcfa))
+    : 0;
+
+  const payload = {
+    bio: updates.bio.trim().slice(0, 600),
+    availabilityNote: (updates.availabilityNote.trim() || 'Disponible à Niamey').slice(0, 200),
+    indicativePriceLabel: (updates.indicativePriceLabel.trim() || 'Sur devis').slice(0, 120),
+    basePriceFcfa: cleanBasePrice,
+    zones: cleanZones,
+  };
+
+  try {
+    await updateDoc(doc(db, 'partners', partnerUser.uid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `partners/${partnerUser.uid}`);
+  }
+
+  const updated: PartnerProfile = {
+    ...memoryState.partners[idx],
+    ...payload,
+  };
+  memoryState.partners[idx] = updated;
   notifyLocalListeners();
   return updated;
 }
@@ -1870,9 +2216,25 @@ export async function updateRequestStatusByPartner(
   requestId: string,
   nextStatus: 'acceptee' | 'refusee' | 'en_cours'
 ): Promise<ServiceRequest> {
+  if (partnerUser.role !== 'partner') {
+    throw new Error('Accès refusé : action réservée au partenaire assigné.');
+  }
+
   const idx = memoryState.requests.findIndex((r) => r.id === requestId);
   if (idx === -1) throw new Error('Demande introuvable.');
   const current = memoryState.requests[idx];
+
+  if (current.partnerId !== partnerUser.uid) {
+    throw new Error('Accès refusé : cette demande est assignée à un autre partenaire.');
+  }
+
+  if ((nextStatus === 'acceptee' || nextStatus === 'refusee') && current.status !== 'en_attente') {
+    throw new Error(`Transition refusée : une demande "${current.status}" ne peut plus être acceptée ou refusée.`);
+  }
+
+  if (nextStatus === 'en_cours' && current.status !== 'acceptee') {
+    throw new Error('Transition refusée : vous devez d’abord accepter la demande avant de la démarrer.');
+  }
 
   const now = new Date().toISOString();
   const updated: ServiceRequest = {
@@ -2241,6 +2603,310 @@ export async function markAllNotificationsRead(uid: string): Promise<void> {
 
 export function getAllUsers(): UserProfile[] {
   return memoryState.users;
+}
+
+export function subscribeUsers(callback: (users: UserProfile[]) => void): () => void {
+  if (!auth.currentUser) {
+    callback(memoryState.users);
+    return () => {};
+  }
+  return onSnapshot(
+    collection(db, 'users'),
+    (snap) => {
+      memoryState.users = snap.docs.map((d) => d.data() as UserProfile);
+      callback(memoryState.users);
+      notifyLocalListeners();
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /users :', err);
+      callback(memoryState.users);
+    }
+  );
+}
+
+// =============================================================================
+// ADMINISTRATORS MANAGEMENT (admins/{uid} & users/{uid})
+// =============================================================================
+
+export function getAllAdmins(): AdminRecord[] {
+  return [...memoryState.admins].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function subscribeAdmins(callback: (admins: AdminRecord[]) => void): () => void {
+  if (!auth.currentUser) {
+    callback(getAllAdmins());
+    return () => {};
+  }
+  return onSnapshot(
+    collection(db, 'admins'),
+    (snap) => {
+      memoryState.admins = snap.docs
+        .map((d) => d.data() as AdminRecord)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      callback(getAllAdmins());
+      notifyLocalListeners();
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /admins :', err);
+      callback(getAllAdmins());
+    }
+  );
+}
+
+export async function createAdminByAdmin(params: {
+  actor: UserProfile;
+  fullName: string;
+  phone: string;
+  contactEmail?: string;
+  tempPassword: string;
+}): Promise<AdminRecord> {
+  const { actor, fullName, phone, contactEmail, tempPassword } = params;
+
+  if (actor.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+  if (!fullName.trim()) {
+    throw new Error('Le nom complet de l’administrateur est obligatoire.');
+  }
+  if (tempPassword.trim().length < 6) {
+    throw new Error('Le mot de passe temporaire doit contenir au moins 6 caractères.');
+  }
+
+  const normalizedPhone = normalizeNigerPhone(phone);
+  const syntheticEmail = phoneToSyntheticEmail(normalizedPhone);
+  const displayEmail = (contactEmail?.trim() || syntheticEmail).slice(0, 120);
+
+  let newUid = '';
+  try {
+    const cred = await createUserWithEmailAndPassword(
+      secondaryPartnerAuth,
+      syntheticEmail,
+      tempPassword.trim()
+    );
+    newUid = cred.user.uid;
+    await firebaseSignOut(secondaryPartnerAuth).catch(() => {});
+  } catch (authErr: unknown) {
+    const code = (authErr as { code?: string })?.code;
+    if (code === 'auth/email-already-in-use') {
+      throw new Error(
+        'Ce numéro de téléphone est déjà associé à un compte existant. Utilisez "Promouvoir un compte existant" pour lui attribuer le rôle administrateur.'
+      );
+    }
+    throw new Error(
+      authErr instanceof Error
+        ? authErr.message
+        : 'Impossible de créer le compte Firebase Auth pour cet administrateur.'
+    );
+  }
+
+  const now = new Date().toISOString();
+  const newUserDoc: UserProfile = stripUndefined<UserProfile>({
+    uid: newUid,
+    phone: normalizedPhone,
+    syntheticEmail,
+    recoveryEmail: contactEmail?.trim() || undefined,
+    fullName: fullName.trim().slice(0, 100),
+    role: 'admin',
+    niameyZone: 'Plateau (Commune I)',
+    createdAt: now,
+  });
+
+  const newAdminDoc: AdminRecord = {
+    uid: newUid,
+    email: displayEmail,
+    fullName: fullName.trim().slice(0, 100),
+    role: 'admin',
+    createdAt: now,
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users', newUid), newUserDoc);
+    batch.set(doc(db, 'admins', newUid), newAdminDoc);
+    await batch.commit();
+  } catch (e) {
+    handleFirestoreError(e, OperationType.WRITE, `admins/${newUid}`);
+  }
+
+  await recordAuditLog({
+    actor,
+    action: 'CREATE_ADMIN',
+    targetCollection: 'admins',
+    targetId: newUid,
+    details: `Compte administrateur "${newAdminDoc.fullName}" (+${normalizedPhone}) créé.`,
+  });
+
+  memoryState.users = [newUserDoc, ...memoryState.users.filter((u) => u.uid !== newUid)];
+  memoryState.admins = [newAdminDoc, ...memoryState.admins.filter((a) => a.uid !== newUid)];
+  notifyLocalListeners();
+  return newAdminDoc;
+}
+
+export async function promoteUserToAdmin(
+  actor: UserProfile,
+  targetUid: string
+): Promise<AdminRecord> {
+  if (actor.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  let targetUser = memoryState.users.find((u) => u.uid === targetUid) || null;
+  if (!targetUser) {
+    const snap = await getDoc(doc(db, 'users', targetUid));
+    if (snap.exists()) {
+      targetUser = snap.data() as UserProfile;
+    }
+  }
+  if (!targetUser) {
+    throw new Error('Utilisateur introuvable dans Firestore.');
+  }
+
+  const now = new Date().toISOString();
+  const adminDoc: AdminRecord = {
+    uid: targetUser.uid,
+    email: (targetUser.recoveryEmail || targetUser.syntheticEmail || `${targetUser.uid}@bukata.app`).slice(0, 120),
+    fullName: (targetUser.fullName || 'Administrateur MS-Bukata').slice(0, 100),
+    role: 'admin',
+    createdAt: now,
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', targetUser.uid), { role: 'admin' });
+    batch.set(doc(db, 'admins', targetUser.uid), adminDoc);
+    await batch.commit();
+  } catch (e) {
+    handleFirestoreError(e, OperationType.WRITE, `admins/${targetUser.uid}`);
+  }
+
+  await recordAuditLog({
+    actor,
+    action: 'PROMOTE_ADMIN',
+    targetCollection: 'admins',
+    targetId: targetUser.uid,
+    details: `Utilisateur "${adminDoc.fullName}" promu administrateur.`,
+  });
+
+  const uIdx = memoryState.users.findIndex((u) => u.uid === targetUser.uid);
+  if (uIdx >= 0) {
+    memoryState.users[uIdx] = { ...memoryState.users[uIdx], role: 'admin' };
+  }
+  memoryState.admins = [adminDoc, ...memoryState.admins.filter((a) => a.uid !== adminDoc.uid)];
+  notifyLocalListeners();
+  return adminDoc;
+}
+
+export async function updateAdminByAdmin(
+  actor: UserProfile,
+  adminId: string,
+  updates: {
+    fullName: string;
+    email: string;
+    phone?: string;
+  }
+): Promise<AdminRecord> {
+  if (actor.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  const idx = memoryState.admins.findIndex((a) => a.uid === adminId);
+  if (idx === -1) throw new Error('Compte administrateur introuvable.');
+  const current = memoryState.admins[idx];
+
+  const cleanName = updates.fullName.trim().slice(0, 100);
+  const cleanEmail = updates.email.trim().slice(0, 120);
+  if (!cleanName || !cleanEmail) {
+    throw new Error('Le nom et l’adresse e-mail sont obligatoires.');
+  }
+
+  const updatedAdmin: AdminRecord = {
+    ...current,
+    fullName: cleanName,
+    email: cleanEmail,
+    role: 'admin',
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'admins', adminId), updatedAdmin);
+
+    const userIdx = memoryState.users.findIndex((u) => u.uid === adminId);
+    if (userIdx >= 0) {
+      const nextPhone = updates.phone?.trim()
+        ? normalizeNigerPhone(updates.phone)
+        : memoryState.users[userIdx].phone;
+      batch.update(doc(db, 'users', adminId), {
+        fullName: cleanName,
+        recoveryEmail: cleanEmail,
+        phone: nextPhone,
+      });
+      memoryState.users[userIdx] = {
+        ...memoryState.users[userIdx],
+        fullName: cleanName,
+        recoveryEmail: cleanEmail,
+        phone: nextPhone,
+      };
+    }
+
+    await batch.commit();
+  } catch (e) {
+    handleFirestoreError(e, OperationType.UPDATE, `admins/${adminId}`);
+  }
+
+  await recordAuditLog({
+    actor,
+    action: 'UPDATE_ADMIN',
+    targetCollection: 'admins',
+    targetId: adminId,
+    details: `Compte administrateur "${updatedAdmin.fullName}" mis à jour.`,
+  });
+
+  memoryState.admins[idx] = updatedAdmin;
+  notifyLocalListeners();
+  return updatedAdmin;
+}
+
+export async function revokeAdminByAdmin(
+  actor: UserProfile,
+  adminId: string
+): Promise<void> {
+  if (actor.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  if (adminId === actor.uid || adminId === auth.currentUser.uid) {
+    throw new Error('Sécurité : vous ne pouvez pas révoquer votre propre compte administrateur.');
+  }
+
+  const target = memoryState.admins.find((a) => a.uid === adminId);
+  if (target && target.email.toLowerCase() === 'mslawali85@gmail.com') {
+    throw new Error('Le compte Super Administrateur principal ne peut pas être révoqué.');
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'admins', adminId));
+
+    const userIdx = memoryState.users.findIndex((u) => u.uid === adminId);
+    if (userIdx >= 0) {
+      batch.update(doc(db, 'users', adminId), { role: 'client' });
+      memoryState.users[userIdx] = { ...memoryState.users[userIdx], role: 'client' };
+    }
+    await batch.commit();
+  } catch (e) {
+    handleFirestoreError(e, OperationType.DELETE, `admins/${adminId}`);
+  }
+
+  await recordAuditLog({
+    actor,
+    action: 'REVOKE_ADMIN',
+    targetCollection: 'admins',
+    targetId: adminId,
+    details: `Droits administrateur révoqués pour "${target?.fullName || adminId}".`,
+  });
+
+  memoryState.admins = memoryState.admins.filter((a) => a.uid !== adminId);
+  notifyLocalListeners();
 }
 
 export async function fetchUserProfileFromFirestore(uid: string): Promise<UserProfile | null> {

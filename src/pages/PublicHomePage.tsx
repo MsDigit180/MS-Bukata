@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   CheckCircle2,
   Clock,
@@ -37,6 +37,7 @@ import {
   groupServicesByCategory,
 } from '../utils/serviceCatalog';
 import { buildWhatsAppUrl } from '../utils/whatsapp';
+import { DynamicFaqSection } from '../components/DynamicFaqSection';
 
 export const PublicHomePage: React.FC = () => {
   const { currentUser } = useAuth();
@@ -168,13 +169,13 @@ export const PublicHomePage: React.FC = () => {
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            <a
-              href="#services"
+            <Link
+              to="/services"
               className="min-h-[44px] px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer"
             >
               <Compass className="w-4 h-4" />
-              Découvrir toutes nos prestations ({catalogServices.length})
-            </a>
+              Découvrir nos services ou filières ({catalogServices.length})
+            </Link>
             <a
               href="#partenaires"
               className="min-h-[44px] px-6 py-2.5 bg-white/10 hover:bg-white/15 text-white text-sm font-semibold rounded-xl border border-white/10 transition-all flex items-center gap-2 cursor-pointer"
@@ -210,10 +211,13 @@ export const PublicHomePage: React.FC = () => {
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="max-w-2xl space-y-2">
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-              Prestations classées par catégorie à Niamey
+              Nos services ou filières par catégorie à Niamey
             </h2>
             <p className="text-sm text-slate-600">
-              Parcourez nos {catalogServices.length} prestations réparties en {categoriesList.length} catégories métiers avec un encadrement et des modalités claires.
+              Parcourez nos services ou filières ({catalogServices.length}) répartis en {categoriesList.length} catégories métiers avec un encadrement et des modalités claires.{' '}
+              <Link to="/services" className="font-semibold text-emerald-700 hover:underline">
+                Ouvrir le catalogue complet →
+              </Link>
             </p>
           </div>
 
@@ -642,6 +646,13 @@ export const PublicHomePage: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* Dynamic Gemini FAQ Section */}
+      <DynamicFaqSection
+        categoriesCount={categoriesList.length}
+        servicesCount={catalogServices.length}
+        activePartnersCount={allVisiblePartners.length}
+      />
 
       {/* Contact & Support Section */}
       <section id="contact" className="max-w-5xl mx-auto px-4 scroll-mt-20 space-y-6">

@@ -551,4 +551,10 @@ export const FIRESTORE_COLLECTIONS_CATALOG = [
     description: 'Historique immuable des opérations administratives.',
     category: 'security' as const,
   },
+  {
+    name: 'fcmTokens',
+    label: 'Jetons Push FCM (fcmTokens)',
+    description: 'Jetons Firebase Cloud Messaging enregistrés pour les alertes push temps réel.',
+    category: 'security' as const,
+  },
 ];

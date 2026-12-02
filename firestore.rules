@@ -308,6 +308,24 @@ service cloud.firestore {
         data.createdAt is string && data.createdAt.size() <= 64;
     }
 
+    function isValidFcmToken(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'role', 'token', 'platform', 'enabled', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'role', 'token', 'platform', 'userAgent', 'enabled', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.role in ['client', 'partner', 'admin'] &&
+        data.token is string && data.token.size() >= 10 && data.token.size() <= 512 &&
+        data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 32 &&
+        isOptionalString(data, 'userAgent', 250) &&
+        data.enabled is bool &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
     // =========================================================================
     // 1. USERS COLLECTION (users/{userId}) - PII Protected
     // =========================================================================
@@ -595,6 +613,38 @@ service cloud.firestore {
         incoming().actorUid == request.auth.uid;
 
       allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 12. FCM PUSH TOKENS COLLECTION (fcmTokens/{tokenId}) - Owner & Admin Only
+    // =========================================================================
+    match /fcmTokens/{tokenId} {
+      allow get: if isSignedIn() && isValidId(tokenId) && (
+        existing().userId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() && isValidId(tokenId) && isValidFcmToken(incoming()) &&
+        incoming().id == tokenId &&
+        incoming().userId == request.auth.uid;
+
+      allow update: if isSignedIn() && isValidId(tokenId) && isValidFcmToken(incoming()) && (
+        isAdmin() ||
+        (existing().userId == request.auth.uid &&
+         incoming().id == existing().id &&
+         incoming().userId == existing().userId &&
+         incoming().createdAt == existing().createdAt &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['token', 'role', 'platform', 'userAgent', 'enabled', 'updatedAt']))
+      );
+
+      allow delete: if isSignedIn() && isValidId(tokenId) && (
+        existing().userId == request.auth.uid ||
+        isAdmin()
+      );
     }
   }
 }

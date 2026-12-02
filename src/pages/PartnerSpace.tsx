@@ -1,642 +1,2184 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
+  BellOff,
+  BellRing,
+  CalendarClock,
+  Check,
   CheckCircle2,
+  ClipboardList,
   Clock,
+  Coins,
   FileCheck2,
   KeyRound,
+  MapPin,
   MessageCircle,
+  Phone,
   Play,
+  RefreshCw,
+  Search,
+  ShieldAlert,
   ShieldCheck,
+  Star,
   ThumbsDown,
   ThumbsUp,
+  TrendingUp,
+  UserCheck,
+  Volume2,
+  X,
 } from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import {
   calculateCommissionFcfa,
   completeRequestWithDeclaredAmount,
+  fetchPartnerWorkspaceFromFirestore,
   getCommissionSettings,
   getHoursElapsedSinceStart,
   getPartnerById,
   getRequestsForUser,
+  getReviewsForPartner,
   getServices,
+  getZones,
   isRequestOverdue48h,
+  subscribePartners,
   subscribeRequestsForUser,
+  subscribeReviews,
+  subscribeServices,
+  subscribeZones,
+  updatePartnerSelfProfile,
   updateRequestStatusByPartner,
 } from '../services/dataService';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import {
+  PushStatusSummary,
+  disablePartnerPushNotifications,
+  enablePartnerPushNotifications,
+  getPushStatusSummary,
+  playPartnerAlertChime,
+  showPartnerNativeNotification,
+  subscribeForegroundFcmMessages,
+  syncExistingFcmTokenIfPermitted,
+} from '../services/fcmService';
+import {
+  NIAMEY_ZONES,
+  NiameyZoneDoc,
   PartnerAggregatedStats,
   PartnerProfile,
   RequestStatus,
+  Review,
   ServiceRequest,
+  ServiceVertical,
+  UrgencyLevel,
 } from '../types/models';
 import {
   getPartnerToAdminSettlementWhatsAppUrl,
   getPartnerToClientWhatsAppUrl,
 } from '../utils/whatsapp';
+import { formatNigerPhoneDisplay } from '../services/firebaseClient';
 
-const STATUS_LABELS: Record<RequestStatus, string> = {
-  en_attente: 'Nouvelle demande (En attente)',
-  acceptee: 'Acceptée (À démarrer)',
-  refusee: 'Refusée',
-  en_cours: 'En cours (À clôturer sous 48h)',
-  terminee: 'Terminée & Déclarée',
-  annulee: 'Annulée par le client',
+type DashboardTab = 'requests' | 'ledger' | 'profile';
+type RequestFilterKey = 'all' | 'en_attente' | 'acceptee' | 'en_cours' | 'terminee' | 'closed_other';
+
+const STATUS_META: Record<
+  RequestStatus,
+  { label: string; dotClass: string; textClass: string; borderClass: string }
+> = {
+  en_attente: {
+    label: 'À traiter',
+    dotClass: 'bg-amber-500',
+    textClass: 'text-amber-800 dark:text-amber-300',
+    borderClass: 'border-amber-200 dark:border-amber-800/80 bg-amber-50/70 dark:bg-amber-950/50',
+  },
+  acceptee: {
+    label: 'Acceptée',
+    dotClass: 'bg-sky-600 dark:bg-sky-400',
+    textClass: 'text-sky-800 dark:text-sky-300',
+    borderClass: 'border-sky-200 dark:border-sky-800/80 bg-sky-50/70 dark:bg-sky-950/50',
+  },
+  en_cours: {
+    label: 'En cours',
+    dotClass: 'bg-indigo-600 dark:bg-indigo-400',
+    textClass: 'text-indigo-800 dark:text-indigo-300',
+    borderClass: 'border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/70 dark:bg-indigo-950/50',
+  },
+  terminee: {
+    label: 'Terminée & Déclarée',
+    dotClass: 'bg-emerald-600 dark:bg-emerald-400',
+    textClass: 'text-emerald-800 dark:text-emerald-300',
+    borderClass: 'border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/70 dark:bg-emerald-950/50',
+  },
+  refusee: {
+    label: 'Refusée',
+    dotClass: 'bg-rose-500',
+    textClass: 'text-rose-700 dark:text-rose-300',
+    borderClass: 'border-rose-200 dark:border-rose-800/80 bg-rose-50/70 dark:bg-rose-950/50',
+  },
+  annulee: {
+    label: 'Annulée client',
+    dotClass: 'bg-slate-400',
+    textClass: 'text-slate-600 dark:text-slate-300',
+    borderClass: 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60',
+  },
+};
+
+const URGENCY_LABELS: Record<UrgencyLevel, { label: string; className: string }> = {
+  normale: { label: 'Normale', className: 'text-slate-600 dark:text-slate-400' },
+  urgente: { label: 'Urgente', className: 'text-amber-700 dark:text-amber-400 font-semibold' },
+  critique: { label: 'Critique', className: 'text-rose-700 dark:text-rose-400 font-semibold' },
+};
+
+const PARTNER_STATUS_LABELS: Record<PartnerProfile['status'], { label: string; className: string }> = {
+  actif: { label: 'Compte vérifié et actif', className: 'text-emerald-700 dark:text-emerald-400' },
+  en_validation: { label: 'En attente de validation', className: 'text-amber-700 dark:text-amber-400' },
+  suspendu: { label: 'Compte suspendu', className: 'text-rose-700 dark:text-rose-400' },
+};
+
+function formatDateTime(iso: string): string {
+  try {
+    return new Date(iso).toLocaleString('fr-FR', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return iso;
+  }
+}
+
+function formatShortDate(iso: string): string {
+  try {
+    return new Date(iso).toLocaleDateString('fr-FR', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return iso;
+  }
+}
+
+interface MonthlyRevenuePoint {
+  monthKey: string;
+  monthLabel: string;
+  fullMonthLabel: string;
+  totalFacture: number;
+  netPartner: number;
+  commission: number;
+  interventions: number;
+}
+
+function formatCompactFcfaAxis(value: number): string {
+  if (value === 0) return '0';
+  if (value >= 1_000_000) {
+    const m = value / 1_000_000;
+    return `${Number.isInteger(m) ? m : m.toFixed(1)}M`;
+  }
+  if (value >= 1_000) {
+    return `${Math.round(value / 1_000)}k`;
+  }
+  return String(value);
+}
+
+const MonthlyRevenueTooltip: React.FC<{
+  active?: boolean;
+  payload?: Array<{ payload?: MonthlyRevenuePoint }>;
+}> = ({ active, payload }) => {
+  const item = active && payload && payload.length > 0 ? payload[0]?.payload : undefined;
+  if (!item) return null;
+
+  return (
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-md px-3.5 py-2.5 text-xs space-y-1.5 min-w-[200px]">
+      <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-1.5">
+        <span className="font-bold text-slate-900 dark:text-slate-100 capitalize">{item.fullMonthLabel}</span>
+        <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+          {item.interventions} intervention{item.interventions > 1 ? 's' : ''}
+        </span>
+      </div>
+      <div className="flex items-center justify-between gap-4 text-slate-700 dark:text-slate-300">
+        <span>Total facturé</span>
+        <span className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+          {item.totalFacture.toLocaleString('fr-FR')} FCFA
+        </span>
+      </div>
+      <div className="flex items-center justify-between gap-4 text-emerald-700 dark:text-emerald-400">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2 h-2 rounded-xs bg-emerald-700 dark:bg-emerald-500" />
+          Net partenaire
+        </span>
+        <span className="font-semibold tabular-nums">
+          {item.netPartner.toLocaleString('fr-FR')} FCFA
+        </span>
+      </div>
+      <div className="flex items-center justify-between gap-4 text-amber-700 dark:text-amber-400">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2 h-2 rounded-xs bg-amber-500" />
+          Commission
+        </span>
+        <span className="font-semibold tabular-nums">
+          {item.commission.toLocaleString('fr-FR')} FCFA
+        </span>
+      </div>
+    </div>
+  );
 };
 
 export const PartnerSpace: React.FC = () => {
   const { currentUser } = useAuth();
-  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const { isDark } = useTheme();
+  const effectivePartnerUid = currentUser?.role === 'partner' ? currentUser.uid : '';
 
-  const effectivePartnerUid =
-    currentUser?.role === 'partner' ? currentUser.uid : '';
+  const [activeTab, setActiveTab] = useState<DashboardTab>('requests');
+  const [statusFilter, setStatusFilter] = useState<RequestFilterKey>('all');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const [partnerData, setPartnerData] = useState<
     (PartnerProfile & { stats: PartnerAggregatedStats }) | null
-  >(null);
-  const [requests, setRequests] = useState<ServiceRequest[]>([]);
-  const [statusFilter, setStatusFilter] = useState<RequestStatus | 'all'>('all');
+  >(() => (effectivePartnerUid ? getPartnerById(effectivePartnerUid) : null));
+  const [allRequests, setAllRequests] = useState<ServiceRequest[]>(() =>
+    currentUser?.role === 'partner' ? getRequestsForUser(currentUser) : []
+  );
+  const [reviews, setReviews] = useState<Review[]>(() =>
+    effectivePartnerUid ? getReviewsForPartner(effectivePartnerUid, 50) : []
+  );
+  const [services, setServices] = useState<ServiceVertical[]>(() => getServices());
+  const [zonesCatalog, setZonesCatalog] = useState<NiameyZoneDoc[]>(() => getZones());
+
+  const [initialLoading, setInitialLoading] = useState<boolean>(Boolean(effectivePartnerUid));
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
 
+  // Modales d'action
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [confirmRefuseReq, setConfirmRefuseReq] = useState<ServiceRequest | null>(null);
   const [closingReq, setClosingReq] = useState<ServiceRequest | null>(null);
   const [declaredAmountInput, setDeclaredAmountInput] = useState<string>('25000');
-  const [simulateTamperedSubmission, setSimulateTamperedSubmission] = useState(false);
+  const [isSubmittingClosure, setIsSubmittingClosure] = useState(false);
 
-  const loadPartnerWorkspace = () => {
-    if (!effectivePartnerUid) {
+  // Formulaire de mise à jour du profil partenaire (5 champs autorisés par firestore.rules)
+  const [bioInput, setBioInput] = useState('');
+  const [availabilityInput, setAvailabilityInput] = useState('');
+  const [priceLabelInput, setPriceLabelInput] = useState('');
+  const [basePriceInput, setBasePriceInput] = useState('0');
+  const [selectedZones, setSelectedZones] = useState<string[]>([]);
+  const [profileSyncedUid, setProfileSyncedUid] = useState<string | null>(null);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+
+  // Notifications push FCM & alertes temps réel
+  const [pushStatus, setPushStatus] = useState<PushStatusSummary | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [incomingAlertReq, setIncomingAlertReq] = useState<ServiceRequest | null>(null);
+  const knownRequestIdsRef = useRef<Set<string>>(new Set());
+  const requestsStreamInitializedRef = useRef(false);
+
+  const syncFromMemoryCache = useCallback(() => {
+    if (!effectivePartnerUid || !currentUser || currentUser.role !== 'partner') {
       setPartnerData(null);
-      setRequests([]);
+      setAllRequests([]);
+      setReviews([]);
       return;
     }
-    const profile = getPartnerById(effectivePartnerUid);
-    setPartnerData(profile);
-    if (profile) {
-      setRequests(
-        getRequestsForUser(
-          {
-            uid: profile.uid,
-            phone: profile.phone,
-            syntheticEmail: `${profile.phone}@bukata.app`,
-            fullName: profile.fullName,
-            role: 'partner',
-            createdAt: profile.createdAt,
-          },
-          { statusFilter }
-        )
-      );
+    const p = getPartnerById(effectivePartnerUid);
+    setPartnerData(p);
+    setAllRequests(getRequestsForUser(currentUser, { pageSize: 200 }));
+    setReviews(getReviewsForPartner(effectivePartnerUid, 50));
+    setServices(getServices());
+    setZonesCatalog(getZones());
+  }, [effectivePartnerUid, currentUser]);
+
+  const refreshFromServer = useCallback(
+    async (silent = false) => {
+      if (!effectivePartnerUid) {
+        setInitialLoading(false);
+        return;
+      }
+      if (!silent) {
+        setIsRefreshing(true);
+      }
+      setLoadError(null);
+      try {
+        const res = await fetchPartnerWorkspaceFromFirestore(effectivePartnerUid);
+        setPartnerData(res.partner);
+        setAllRequests(res.requests);
+        setReviews(res.reviews);
+        setServices(getServices());
+        setZonesCatalog(getZones());
+      } catch (err) {
+        setLoadError(
+          err instanceof Error
+            ? err.message
+            : 'Impossible de synchroniser les données avec Firestore.'
+        );
+      } finally {
+        setInitialLoading(false);
+        setIsRefreshing(false);
+      }
+    },
+    [effectivePartnerUid]
+  );
+
+  useEffect(() => {
+    if (!currentUser || currentUser.role !== 'partner' || !effectivePartnerUid) {
+      setInitialLoading(false);
+      return;
+    }
+
+    syncFromMemoryCache();
+    void refreshFromServer(true);
+
+    const unsubPartners = subscribePartners((list) => {
+      const match = list.find((p) => p.uid === effectivePartnerUid) || null;
+      if (match) {
+        setPartnerData(match);
+        setInitialLoading(false);
+      }
+    });
+
+    const unsubRequests = subscribeRequestsForUser(currentUser, (reqs) => {
+      if (!requestsStreamInitializedRef.current) {
+        knownRequestIdsRef.current = new Set(reqs.map((r) => r.id));
+        requestsStreamInitializedRef.current = true;
+      } else {
+        const newlyAssigned = reqs.filter(
+          (r) => !knownRequestIdsRef.current.has(r.id) && r.status === 'en_attente'
+        );
+        for (const r of reqs) {
+          knownRequestIdsRef.current.add(r.id);
+        }
+        if (newlyAssigned.length > 0) {
+          const newest = newlyAssigned[0];
+          setIncomingAlertReq(newest);
+          playPartnerAlertChime();
+          void showPartnerNativeNotification({
+            title: `Nouvelle demande · ${newest.niameyZone}`,
+            body: `${newest.clientName} (${newest.urgency}) : ${newest.description.slice(0, 110)}`,
+            requestId: newest.id,
+            url: '/partenaire',
+          });
+        }
+      }
+      setAllRequests(reqs);
+    });
+
+    const unsubReviews = subscribeReviews(() => {
+      setReviews(getReviewsForPartner(effectivePartnerUid, 50));
+    });
+
+    const unsubServices = subscribeServices((srvList) => {
+      setServices(srvList);
+    });
+
+    const unsubZones = subscribeZones((zList) => {
+      setZonesCatalog(zList);
+    });
+
+    // Synchronisation FCM & écoute des messages foreground
+    void (async () => {
+      await syncExistingFcmTokenIfPermitted(currentUser);
+      const summary = await getPushStatusSummary(effectivePartnerUid);
+      setPushStatus(summary);
+    })();
+
+    const unsubForegroundFcm = subscribeForegroundFcmMessages((payload) => {
+      playPartnerAlertChime();
+      void showPartnerNativeNotification({
+        title: payload.title,
+        body: payload.body,
+        requestId: payload.requestId,
+        url: payload.url,
+      });
+      setFeedback({
+        type: 'success',
+        text: `${payload.title} — ${payload.body}`,
+      });
+      void refreshFromServer(true);
+    });
+
+    const handleCacheUpdate = () => syncFromMemoryCache();
+    window.addEventListener('bukata-db-updated', handleCacheUpdate);
+
+    return () => {
+      unsubPartners();
+      unsubRequests();
+      unsubReviews();
+      unsubServices();
+      unsubZones();
+      unsubForegroundFcm();
+      window.removeEventListener('bukata-db-updated', handleCacheUpdate);
+    };
+  }, [currentUser, effectivePartnerUid, syncFromMemoryCache, refreshFromServer]);
+
+  const handleEnablePush = async () => {
+    if (!currentUser || pushBusy) return;
+    setPushBusy(true);
+    setFeedback(null);
+    try {
+      const res = await enablePartnerPushNotifications(currentUser);
+      const summary = await getPushStatusSummary(currentUser.uid);
+      setPushStatus(summary);
+      setFeedback({
+        type: 'success',
+        text: res.detail,
+      });
+    } catch (err) {
+      const summary = await getPushStatusSummary(currentUser.uid);
+      setPushStatus(summary);
+      setFeedback({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Impossible d’activer les notifications push sur cet appareil.',
+      });
+    } finally {
+      setPushBusy(false);
     }
   };
 
-  useEffect(() => {
-    loadPartnerWorkspace();
-
-    // Abonnement temps réel aux demandes assignées au partenaire
-    let unsub: (() => void) | undefined;
-    if (currentUser?.role === 'partner') {
-      unsub = subscribeRequestsForUser(currentUser, (reqs) => {
-        if (statusFilter === 'all') {
-          setRequests(reqs);
-        } else {
-          setRequests(reqs.filter((r) => r.status === statusFilter));
-        }
+  const handleDisablePush = async () => {
+    if (!currentUser || pushBusy) return;
+    setPushBusy(true);
+    setFeedback(null);
+    try {
+      await disablePartnerPushNotifications(currentUser);
+      const summary = await getPushStatusSummary(currentUser.uid);
+      setPushStatus(summary);
+      setFeedback({
+        type: 'success',
+        text: 'Notifications push désactivées sur cet appareil.',
       });
+    } finally {
+      setPushBusy(false);
     }
+  };
 
-    const handler = () => loadPartnerWorkspace();
-    window.addEventListener('bukata-db-updated', handler);
-    return () => {
-      if (unsub) unsub();
-      window.removeEventListener('bukata-db-updated', handler);
-    };
-  }, [effectivePartnerUid, statusFilter, currentUser]);
+  const handleTestPushAlert = async () => {
+    if (!currentUser) return;
+    playPartnerAlertChime();
+    const displayed = await showPartnerNativeNotification({
+      title: 'Test alerte MS-Bukata',
+      body: 'Vous recevrez vos nouvelles demandes de prestation en temps réel sur cet appareil.',
+      url: '/partenaire',
+    });
+    setFeedback({
+      type: displayed ? 'success' : 'error',
+      text: displayed
+        ? 'Notification de test envoyée avec succès sur votre navigateur.'
+        : 'Notification bloquée : vérifiez les permissions de votre navigateur.',
+    });
+  };
 
-  if (!partnerData) {
-    return (
-      <div className="max-w-md mx-auto py-16 px-4 text-center space-y-3 bg-white rounded-2xl border border-slate-200 mt-8">
-        <h2 className="text-base font-bold text-slate-900">Espace Partenaire</h2>
-        <p className="text-xs text-slate-500">
-          Aucun profil partenaire actif associé à votre compte. Les profils partenaires sont activés par l'administrateur dans Firestore.
-        </p>
-      </div>
-    );
-  }
+  // Synchroniser les valeurs initiales du formulaire Profil dès réception de la fiche partenaire
+  useEffect(() => {
+    if (partnerData && profileSyncedUid !== partnerData.uid) {
+      setBioInput(partnerData.bio || '');
+      setAvailabilityInput(partnerData.availabilityNote || '');
+      setPriceLabelInput(partnerData.indicativePriceLabel || '');
+      setBasePriceInput(String(partnerData.basePriceFcfa ?? 0));
+      setSelectedZones(Array.isArray(partnerData.zones) ? [...partnerData.zones] : []);
+      setProfileSyncedUid(partnerData.uid);
+    }
+  }, [partnerData, profileSyncedUid]);
 
   const commissionSettings = getCommissionSettings();
-  const currentService = getServices().find((s) => s.id === partnerData.verticalId);
+  const currentService = useMemo(
+    () => (partnerData ? services.find((s) => s.id === partnerData.verticalId) : undefined),
+    [partnerData, services]
+  );
 
-  const applicableRate =
-    partnerData.verticalId === 'it_services'
-      ? commissionSettings.it_services.defaultRate
-      : partnerData.verticalId === 'tutoring'
-      ? commissionSettings.tutoring.defaultRate
-      : partnerData.verticalId === 'electrical'
-      ? partnerData.customCommissionRate ?? commissionSettings.electrical.defaultRate
-      : partnerData.customCommissionRate ?? 10;
+  const getApplicableRateForVertical = useCallback(
+    (verticalId: string): number => {
+      if (verticalId === 'it_services') {
+        return commissionSettings.it_services.defaultRate;
+      }
+      if (verticalId === 'tutoring') {
+        return commissionSettings.tutoring.defaultRate;
+      }
+      if (verticalId === 'electrical') {
+        return partnerData?.customCommissionRate ?? commissionSettings.electrical.defaultRate;
+      }
+      return partnerData?.customCommissionRate ?? 10;
+    },
+    [commissionSettings, partnerData]
+  );
+
+  const defaultRate = partnerData ? getApplicableRateForVertical(partnerData.verticalId) : 10;
 
   const settlementCycleLabel =
     currentService?.settlementCycleLabel ||
-    (partnerData.verticalId === 'it_services'
+    (partnerData?.verticalId === 'it_services'
       ? 'Règlement hebdomadaire'
-      : partnerData.verticalId === 'tutoring'
+      : partnerData?.verticalId === 'tutoring'
       ? 'Règlement mensuel'
       : 'Règlement après chaque intervention');
 
-  const parsedAmount = Math.max(0, parseInt(declaredAmountInput || '0', 10) || 0);
-  const computedCommission = calculateCommissionFcfa(parsedAmount, applicableRate);
-  const netForPartner = Math.max(0, parsedAmount - computedCommission);
+  // Compteurs & indicateurs temps réel calculés sur l'ensemble des demandes reçues
+  const counts = useMemo(() => {
+    let enAttente = 0;
+    let acceptee = 0;
+    let enCours = 0;
+    let terminee = 0;
+    let closedOther = 0;
+    let totalDeclaredFcfa = 0;
+    let unpaidCommissionFcfa = 0;
+    let paidCommissionFcfa = 0;
 
-  const overdueRequests = requests.filter((r) => isRequestOverdue48h(r));
+    for (const r of allRequests) {
+      if (r.status === 'en_attente') enAttente += 1;
+      else if (r.status === 'acceptee') acceptee += 1;
+      else if (r.status === 'en_cours') enCours += 1;
+      else if (r.status === 'terminee') {
+        terminee += 1;
+        totalDeclaredFcfa += r.declaredAmount || 0;
+        if (r.commissionPaid) {
+          paidCommissionFcfa += r.commissionAmount || 0;
+        } else {
+          unpaidCommissionFcfa += r.commissionAmount || 0;
+        }
+      } else if (r.status === 'refusee' || r.status === 'annulee') {
+        closedOther += 1;
+      }
+    }
+
+    return {
+      all: allRequests.length,
+      en_attente: enAttente,
+      acceptee,
+      en_cours: enCours,
+      terminee,
+      closed_other: closedOther,
+      totalDeclaredFcfa,
+      unpaidCommissionFcfa,
+      paidCommissionFcfa,
+    };
+  }, [allRequests]);
+
+  const overdueRequests = useMemo(
+    () => allRequests.filter((r) => isRequestOverdue48h(r)),
+    [allRequests]
+  );
+
+  const filteredRequests = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return allRequests.filter((r) => {
+      const matchesStatus =
+        statusFilter === 'all'
+          ? true
+          : statusFilter === 'closed_other'
+          ? r.status === 'refusee' || r.status === 'annulee'
+          : r.status === statusFilter;
+
+      if (!matchesStatus) return false;
+      if (!q) return true;
+
+      return (
+        r.id.toLowerCase().includes(q) ||
+        r.clientName.toLowerCase().includes(q) ||
+        r.niameyZone.toLowerCase().includes(q) ||
+        r.description.toLowerCase().includes(q) ||
+        r.clientPhone.toLowerCase().includes(q)
+      );
+    });
+  }, [allRequests, statusFilter, searchQuery]);
+
+  const completedRequests = useMemo(
+    () => allRequests.filter((r) => r.status === 'terminee'),
+    [allRequests]
+  );
+
+  const monthlyRevenueData = useMemo<MonthlyRevenuePoint[]>(() => {
+    const now = new Date();
+    const buckets: MonthlyRevenuePoint[] = [];
+    const byKey = new Map<string, MonthlyRevenuePoint>();
+
+    for (let offset = 5; offset >= 0; offset -= 1) {
+      const d = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+      const monthKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const rawShort = d.toLocaleDateString('fr-FR', { month: 'short' }).replace(/\.$/, '');
+      const monthLabel = rawShort.charAt(0).toUpperCase() + rawShort.slice(1);
+      const fullMonthLabel = d.toLocaleDateString('fr-FR', {
+        month: 'long',
+        year: 'numeric',
+      });
+      const point: MonthlyRevenuePoint = {
+        monthKey,
+        monthLabel,
+        fullMonthLabel,
+        totalFacture: 0,
+        netPartner: 0,
+        commission: 0,
+        interventions: 0,
+      };
+      buckets.push(point);
+      byKey.set(monthKey, point);
+    }
+
+    for (const req of completedRequests) {
+      const refIso = req.completedAt || req.updatedAt || req.createdAt;
+      const dt = new Date(refIso);
+      if (Number.isNaN(dt.getTime())) continue;
+      const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+      const target = byKey.get(key);
+      if (!target) continue;
+
+      const declared = req.declaredAmount || 0;
+      const comm = req.commissionAmount || 0;
+      const net = Math.max(0, declared - comm);
+
+      target.totalFacture += declared;
+      target.netPartner += net;
+      target.commission += comm;
+      target.interventions += 1;
+    }
+
+    return buckets;
+  }, [completedRequests]);
+
+  const sixMonthTotalDeclared = useMemo(
+    () => monthlyRevenueData.reduce((sum, m) => sum + m.totalFacture, 0),
+    [monthlyRevenueData]
+  );
+  const sixMonthTotalNet = useMemo(
+    () => monthlyRevenueData.reduce((sum, m) => sum + m.netPartner, 0),
+    [monthlyRevenueData]
+  );
+
+  const availableZoneNames = useMemo(() => {
+    const activeCatalog = zonesCatalog.filter((z) => z.isActive).map((z) => z.name);
+    const base = activeCatalog.length > 0 ? activeCatalog : [...NIAMEY_ZONES];
+    const extras = selectedZones.filter((z) => !base.includes(z));
+    return [...base, ...extras];
+  }, [zonesCatalog, selectedZones]);
+
+  // Calcul en direct pour la modale de déclaration de montant
+  const closingRate = closingReq ? getApplicableRateForVertical(closingReq.verticalId) : defaultRate;
+  const parsedAmount = Number(declaredAmountInput.trim());
+  const isAmountValid =
+    Number.isInteger(parsedAmount) && parsedAmount >= 500;
+  const safePreviewAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? Math.round(parsedAmount) : 0;
+  const computedCommission = calculateCommissionFcfa(safePreviewAmount, closingRate);
+  const netForPartner = Math.max(0, safePreviewAmount - computedCommission);
 
   const handleStatusTransition = async (
     req: ServiceRequest,
     nextStatus: 'acceptee' | 'refusee' | 'en_cours'
   ) => {
+    if (!currentUser || busyRequestId) return;
     setFeedback(null);
+    setBusyRequestId(req.id);
     try {
-      await updateRequestStatusByPartner(
-        {
-          uid: partnerData.uid,
-          phone: partnerData.phone,
-          syntheticEmail: `${partnerData.phone}@bukata.app`,
-          fullName: partnerData.fullName,
-          role: 'partner',
-          createdAt: partnerData.createdAt,
-        },
-        req.id,
-        nextStatus
-      );
+      await updateRequestStatusByPartner(currentUser, req.id, nextStatus);
       setFeedback({
         type: 'success',
-        text: `Statut mis à jour sur #${req.id}.`,
+        text:
+          nextStatus === 'acceptee'
+            ? `Demande #${req.id} acceptée. Contactez ${req.clientName} pour planifier l’intervention.`
+            : nextStatus === 'en_cours'
+            ? `Intervention #${req.id} démarrée. Le suivi de délai de 48h est activé.`
+            : `Demande #${req.id} refusée. Le client pourra choisir un autre prestataire.`,
       });
-      loadPartnerWorkspace();
+      setConfirmRefuseReq(null);
     } catch (err) {
       setFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Erreur',
+        text: err instanceof Error ? err.message : 'Erreur lors de la mise à jour du statut.',
       });
+    } finally {
+      setBusyRequestId(null);
     }
   };
 
-  const handleClosureSubmit = async (e: React.FormEvent) => {
+  const handleOpenClosureModal = (req: ServiceRequest) => {
+    setFeedback(null);
+    setClosingReq(req);
+    const defaultVal =
+      partnerData && partnerData.basePriceFcfa >= 500 ? partnerData.basePriceFcfa : 25000;
+    setDeclaredAmountInput(String(defaultVal));
+  };
+
+  const handleConfirmClosure = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!closingReq) return;
+    if (!closingReq || !currentUser || isSubmittingClosure) return;
     setFeedback(null);
 
+    if (!isAmountValid) {
+      setFeedback({
+        type: 'error',
+        text: 'Veuillez saisir un montant entier d’au moins 500 FCFA.',
+      });
+      return;
+    }
+
+    setIsSubmittingClosure(true);
+    setBusyRequestId(closingReq.id);
     try {
-      await completeRequestWithDeclaredAmount({
-        partnerUser: {
-          uid: partnerData.uid,
-          phone: partnerData.phone,
-          syntheticEmail: `${partnerData.phone}@bukata.app`,
-          fullName: partnerData.fullName,
-          role: 'partner',
-          createdAt: partnerData.createdAt,
-        },
+      const closed = await completeRequestWithDeclaredAmount({
+        partnerUser: currentUser,
         requestId: closingReq.id,
         declaredAmountFcfa: parsedAmount,
-        overrideRateForTest: simulateTamperedSubmission ? 2 : undefined,
-        overrideCommissionForTest: simulateTamperedSubmission ? 100 : undefined,
       });
-
-      setClosingReq(null);
-      setSimulateTamperedSubmission(false);
       setFeedback({
         type: 'success',
-        text: `Prestation #${closingReq.id} clôturée. Commission : ${computedCommission.toLocaleString('fr-FR')} FCFA (${applicableRate}%).`,
+        text: `Intervention #${closed.id} clôturée à ${closed.declaredAmount?.toLocaleString('fr-FR')} FCFA (commission MS-Bukata : ${closed.commissionAmount?.toLocaleString('fr-FR')} FCFA).`,
       });
-      loadPartnerWorkspace();
+      setClosingReq(null);
     } catch (err) {
       setFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Rejet par les règles de sécurité',
+        text: err instanceof Error ? err.message : 'Échec lors de la déclaration du montant.',
       });
+    } finally {
+      setIsSubmittingClosure(false);
+      setBusyRequestId(null);
     }
   };
 
-  return (
-    <div className="space-y-8">
-      {/* Profil partenaire & Sécurité */}
-      <div className="p-4 rounded-xl bg-white border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="text-xs text-slate-600 space-y-0.5">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-slate-900 text-sm">{partnerData.businessName}</span>
-            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-              {partnerData.status.toUpperCase()}
-            </span>
+  const handleToggleZone = (zoneName: string) => {
+    setSelectedZones((prev) =>
+      prev.includes(zoneName) ? prev.filter((z) => z !== zoneName) : [...prev, zoneName]
+    );
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser || !partnerData || isSavingProfile) return;
+    setFeedback(null);
+
+    if (selectedZones.length === 0) {
+      setFeedback({
+        type: 'error',
+        text: 'Sélectionnez au moins un quartier d’intervention à Niamey.',
+      });
+      return;
+    }
+
+    setIsSavingProfile(true);
+    try {
+      const updated = await updatePartnerSelfProfile(currentUser, {
+        bio: bioInput,
+        availabilityNote: availabilityInput,
+        indicativePriceLabel: priceLabelInput,
+        basePriceFcfa: Number(basePriceInput) || 0,
+        zones: selectedZones,
+      });
+      setPartnerData((prev) => (prev ? { ...prev, ...updated } : null));
+      setFeedback({
+        type: 'success',
+        text: 'Votre fiche publique partenaire a été mise à jour dans Firestore.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Erreur lors de la sauvegarde du profil.',
+      });
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
+
+  // État de chargement initial
+  if (initialLoading && !partnerData) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-3">
+          <div className="h-5 w-48 bg-slate-200 dark:bg-slate-800 rounded" />
+          <div className="h-4 w-80 bg-slate-100 dark:bg-slate-800/60 rounded" />
+        </div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map((idx) => (
+            <div key={idx} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2">
+              <div className="h-3 w-24 bg-slate-100 dark:bg-slate-800/60 rounded" />
+              <div className="h-7 w-28 bg-slate-200 dark:bg-slate-800 rounded" />
+            </div>
+          ))}
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+          {[1, 2, 3].map((idx) => (
+            <div key={idx} className="h-20 bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 rounded-lg" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // Aucun profil partenaire enregistré dans Firestore pour cet utilisateur
+  if (!partnerData) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-12">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 text-center space-y-4">
+          <div className="w-11 h-11 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center mx-auto">
+            <UserCheck className="w-5 h-5" />
           </div>
-          <div className="text-slate-500">
-            Représentant : <strong className="text-slate-700">{partnerData.fullName}</strong> · Téléphone : {partnerData.phone}
+          <div className="space-y-1.5">
+            <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">Tableau de bord Partenaire</h1>
+            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              Aucun profil prestataire actif n’est encore associé à votre compte (
+              <span className="font-mono text-xs text-slate-800 dark:text-slate-200">{effectivePartnerUid || 'non connecté'}</span>
+              ). Les fiches partenaires sont activées par l’administrateur MS-Bukata.
+            </p>
+          </div>
+          {loadError && (
+            <div className="rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 px-3 py-2 text-xs text-rose-800 dark:text-rose-300">
+              {loadError}
+            </div>
+          )}
+          <div className="flex items-center justify-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => void refreshFromServer(false)}
+              disabled={isRefreshing}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              Vérifier à nouveau
+            </button>
           </div>
         </div>
-
-        <button
-          type="button"
-          onClick={() => setShowPasswordModal(true)}
-          className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors flex items-center gap-1.5 self-start md:self-auto cursor-pointer"
-        >
-          <KeyRound className="w-3.5 h-3.5 text-slate-600" />
-          <span>Modifier mon mot de passe</span>
-        </button>
       </div>
+    );
+  }
 
-      {/* Alerte 48h */}
-      {overdueRequests.length > 0 && (
-        <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5 text-xs text-amber-950">
-            <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold text-sm">
-                Déclaration sous 48h requise ({overdueRequests.length} demande en attente de clôture)
+  const accountStatusMeta = PARTNER_STATUS_LABELS[partnerData.status];
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      {/* En-tête unique du tableau de bord */}
+      <header className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+              <span>Espace Partenaire MS-Bukata</span>
+              <span aria-hidden="true">·</span>
+              <span className={accountStatusMeta.className}>{accountStatusMeta.label}</span>
+              {partnerData.isExclusive && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Partenaire Exclusif
+                  </span>
+                </>
+              )}
+            </div>
+
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+              {partnerData.businessName}
+            </h1>
+
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-medium text-slate-800 dark:text-slate-200">{partnerData.fullName}</span>
+              <span aria-hidden="true">·</span>
+              <span>{currentService?.title || partnerData.verticalId}</span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                Commission {defaultRate}% ({settlementCycleLabel})
+              </span>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {pushStatus && pushStatus.supportedNotifications && (
+              <button
+                type="button"
+                disabled={pushBusy || pushStatus.mode === 'denied'}
+                onClick={() => {
+                  if (pushStatus.mode === 'fcm' || pushStatus.mode === 'browser_realtime') {
+                    void handleDisablePush();
+                  } else {
+                    void handleEnablePush();
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                  pushStatus.mode === 'fcm' || pushStatus.mode === 'browser_realtime'
+                    ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/80'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {pushStatus.mode === 'fcm' || pushStatus.mode === 'browser_realtime' ? (
+                  <>
+                    <BellRing className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                    <span>{pushStatus.mode === 'fcm' ? 'Push FCM actif' : 'Alertes actives'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Bell className="w-3.5 h-3.5" />
+                    <span>{pushBusy ? 'Activation...' : 'Activer alertes push'}</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void refreshFromServer(false)}
+              disabled={isRefreshing}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              Actualiser
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowPasswordModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              Mot de passe
+            </button>
+
+            {counts.unpaidCommissionFcfa > 0 && (
+              <a
+                href={getPartnerToAdminSettlementWhatsAppUrl(
+                  partnerData.businessName,
+                  counts.unpaidCommissionFcfa
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-xs font-semibold text-white"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span className="tabular-nums">
+                  Régler {counts.unpaidCommissionFcfa.toLocaleString('fr-FR')} FCFA
+                </span>
+              </a>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Alerte Push Temps Réel lors de l'arrivée d'une nouvelle demande assignée */}
+      {incomingAlertReq && (
+        <div
+          role="status"
+          className="rounded-xl border-2 border-emerald-500 dark:border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm"
+        >
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-lg bg-emerald-700 text-white flex items-center justify-center shrink-0">
+              <BellRing className="w-5 h-5" />
+            </div>
+            <div className="text-xs space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-sm text-emerald-950 dark:text-emerald-100">
+                  Nouvelle demande assignée #{incomingAlertReq.id}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 font-semibold text-emerald-800 dark:text-emerald-300">
+                  {incomingAlertReq.niameyZone}
+                </span>
+                <span className="font-semibold text-amber-800 dark:text-amber-300 uppercase">
+                  {incomingAlertReq.urgency}
+                </span>
+              </div>
+              <p className="text-emerald-900 dark:text-emerald-200">
+                <strong>{incomingAlertReq.clientName}</strong> : {incomingAlertReq.description}
               </p>
-              <p className="mt-0.5">
-                La demande #{overdueRequests[0].id} dépasse le délai de 48h. Clôturez-la rapidement.
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={busyRequestId === incomingAlertReq.id}
+              onClick={() => {
+                const target = incomingAlertReq;
+                setIncomingAlertReq(null);
+                setActiveTab('requests');
+                setStatusFilter('acceptee');
+                void handleStatusTransition(target, 'acceptee');
+              }}
+              className="px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+            >
+              Accepter
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIncomingAlertReq(null);
+                setActiveTab('requests');
+                setStatusFilter('en_attente');
+              }}
+              className="px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 text-xs font-semibold cursor-pointer"
+            >
+              Voir
+            </button>
+            <button
+              type="button"
+              onClick={() => setIncomingAlertReq(null)}
+              aria-label="Fermer l’alerte"
+              className="p-2 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded-lg cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Carte d'état Notifications Push Firebase Cloud Messaging (FCM) */}
+      {pushStatus && (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3 text-xs">
+            <div
+              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                pushStatus.mode === 'fcm' || pushStatus.mode === 'browser_realtime'
+                  ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400'
+                  : pushStatus.mode === 'denied'
+                  ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-400'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {pushStatus.mode === 'fcm' || pushStatus.mode === 'browser_realtime' ? (
+                <BellRing className="w-4 h-4" />
+              ) : pushStatus.mode === 'denied' ? (
+                <BellOff className="w-4 h-4" />
+              ) : (
+                <Bell className="w-4 h-4" />
+              )}
+            </div>
+
+            <div>
+              <p className="font-semibold text-slate-900 dark:text-slate-100">
+                {pushStatus.mode === 'fcm'
+                  ? 'Notifications push Firebase Cloud Messaging (FCM) activées'
+                  : pushStatus.mode === 'browser_realtime'
+                  ? 'Alertes navigateur en temps réel activées'
+                  : pushStatus.mode === 'denied'
+                  ? 'Notifications bloquées dans votre navigateur'
+                  : pushStatus.mode === 'unsupported'
+                  ? 'Notifications push non supportées par ce navigateur'
+                  : 'Alertes push temps réel désactivées sur cet appareil'}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                {pushStatus.mode === 'fcm'
+                  ? 'Jeton FCM enregistré dans Firestore (/fcmTokens) pour recevoir les alertes dès réception d’une demande.'
+                  : pushStatus.mode === 'browser_realtime'
+                  ? pushStatus.hasVapidKey
+                    ? 'Alertes sonores et notifications navigateur actives dès qu’une demande est assignée.'
+                    : 'Alertes en temps réel actives quand le tableau de bord est ouvert (clé VAPID FCM optionnelle pour l’arrière-plan).'
+                  : pushStatus.mode === 'denied'
+                  ? 'Autorisez les notifications dans les réglages du navigateur puis rechargez la page.'
+                  : 'Activez les alertes pour être prévenu instantanément dès qu’un client vous choisit à Niamey.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {(pushStatus.mode === 'fcm' || pushStatus.mode === 'browser_realtime') && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleTestPushAlert()}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>Tester</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={pushBusy}
+                  onClick={() => void handleDisablePush()}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer disabled:opacity-50"
+                >
+                  Désactiver
+                </button>
+              </>
+            )}
+            {pushStatus.mode === 'disabled' && (
+              <button
+                type="button"
+                disabled={pushBusy}
+                onClick={() => void handleEnablePush()}
+                className="px-3.5 py-1.5 rounded-lg bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {pushBusy ? 'Activation...' : 'Activer les notifications push'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Alertes statut compte & délai 48h */}
+      {partnerData.status !== 'actif' && (
+        <div
+          role="alert"
+          className={`rounded-xl border p-4 flex items-start gap-3 ${
+            partnerData.status === 'suspendu'
+              ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200'
+              : 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+          }`}
+        >
+          <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5" />
+          <div className="text-xs sm:text-sm space-y-0.5">
+            <p className="font-semibold">
+              {partnerData.status === 'suspendu'
+                ? 'Votre compte partenaire est actuellement suspendu'
+                : 'Votre dossier partenaire est en cours de validation'}
+            </p>
+            <p className="opacity-90">
+              {partnerData.status === 'suspendu'
+                ? 'Votre fiche n’est plus visible aux clients et la clôture de nouvelles interventions est bloquée. Contactez l’administration MS-Bukata.'
+                : 'Une fois validé par l’administrateur, votre profil apparaîtra dans le catalogue et vous pourrez recevoir et clôturer des demandes.'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {overdueRequests.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5 text-rose-900 dark:text-rose-200">
+            <AlertTriangle className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0 mt-0.5" />
+            <div className="text-xs">
+              <p className="font-semibold">
+                Délai de 48h dépassé sur {overdueRequests.length} intervention
+                {overdueRequests.length > 1 ? 's' : ''}
+              </p>
+              <p className="text-rose-800 dark:text-rose-300 mt-0.5">
+                Déclarez le montant réel dès la fin de la prestation pour éviter un avertissement
+                administratif ({partnerData.warningCount}/3 enregistré{partnerData.warningCount > 1 ? 's' : ''}).
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => {
-              setClosingReq(overdueRequests[0]);
-              setDeclaredAmountInput('18000');
+              setActiveTab('requests');
+              setStatusFilter('en_cours');
             }}
-            className="min-h-[40px] px-3.5 py-2 bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+            className="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-rose-700 text-white text-xs font-semibold hover:bg-rose-800 shrink-0"
           >
-            Clôturer #{overdueRequests[0].id}
+            Voir les interventions
           </button>
         </div>
       )}
 
-      {/* Alerte Nouvelle Demande en attente (Temps réel) */}
-      {requests.filter((r) => r.status === 'en_attente').length > 0 && (
-        <div className="p-5 rounded-2xl bg-emerald-50 border-2 border-emerald-500 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-pulse">
-          <div className="flex items-start gap-3 text-xs text-emerald-950">
-            <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-              <Bell className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="font-bold text-sm text-emerald-950">
-                🚨 Nouvelle demande de service reçue ! ({requests.filter((r) => r.status === 'en_attente').length} en attente)
-              </p>
-              <p className="mt-1 text-emerald-900">
-                La demande #{requests.filter((r) => r.status === 'en_attente')[0].id} de <strong>{requests.filter((r) => r.status === 'en_attente')[0].clientName}</strong> ({requests.filter((r) => r.status === 'en_attente')[0].niameyZone}) vient d'arriver. Répondez-lui rapidement.
-              </p>
-            </div>
+      {counts.en_attente > 0 && (
+        <div className="rounded-xl border border-amber-200 dark:border-amber-800/80 bg-amber-50/70 dark:bg-amber-950/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+            <Clock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+            <span>
+              <strong className="tabular-nums">{counts.en_attente}</strong>{' '}
+              {counts.en_attente > 1
+                ? 'nouvelles demandes attendent votre réponse.'
+                : 'nouvelle demande attend votre réponse.'}
+            </span>
           </div>
           <button
             type="button"
-            onClick={() => handleStatusTransition(requests.filter((r) => r.status === 'en_attente')[0], 'acceptee')}
-            className="min-h-[40px] px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg shadow-xs whitespace-nowrap cursor-pointer"
+            onClick={() => {
+              setActiveTab('requests');
+              setStatusFilter('en_attente');
+            }}
+            className="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-semibold hover:bg-amber-800 shrink-0"
           >
-            Accepter #{requests.filter((r) => r.status === 'en_attente')[0].id}
+            Traiter maintenant
           </button>
         </div>
       )}
 
-      {/* KPI Partenaire */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-slate-200">
-          <div className="space-y-1.5">
-            <div className="flex items-center flex-wrap gap-2 text-xs text-slate-500">
-              <span className="font-semibold text-emerald-700">
-                Espace Partenaire
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>{settlementCycleLabel}</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">
-                Taux grille : {applicableRate} %
-              </span>
-            </div>
-            <h1 className="text-2xl font-bold text-slate-900">
-              {partnerData.businessName}
-            </h1>
-          </div>
-
-          {partnerData.stats.unpaidCommissionTotal > 0 && (
-            <a
-              href={getPartnerToAdminSettlementWhatsAppUrl(
-                partnerData.businessName,
-                partnerData.stats.unpaidCommissionTotal
-              )}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[44px] px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-xl flex items-center gap-2 whitespace-nowrap shrink-0"
-            >
-              <MessageCircle className="w-4 h-4" />
-              <span>
-                Confirmer règlement ({partnerData.stats.unpaidCommissionTotal.toLocaleString('fr-FR')} FCFA)
-              </span>
-            </a>
-          )}
-        </div>
-
-        <div className="mt-6 grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-            <p className="text-xs text-slate-500">Commissions dues (Non réglées)</p>
-            <p className="mt-1 text-xl font-bold font-mono tabular-nums text-amber-800">
-              {partnerData.stats.unpaidCommissionTotal.toLocaleString('fr-FR')} FCFA
-            </p>
-          </div>
-
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-            <p className="text-xs text-slate-500">Commissions réglées</p>
-            <p className="mt-1 text-xl font-bold font-mono tabular-nums text-emerald-700">
-              {partnerData.stats.paidCommissionTotal.toLocaleString('fr-FR')} FCFA
-            </p>
-          </div>
-
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-            <p className="text-xs text-slate-500">Prestations terminées</p>
-            <p className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-900">
-              {partnerData.stats.completedCount}
-            </p>
-          </div>
-
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-            <p className="text-xs text-slate-500">Note moyenne</p>
-            <p className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-900">
-              {partnerData.stats.averageRating !== null
-                ? `★ ${partnerData.stats.averageRating} / 5`
-                : '—'}
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {feedback && (
+      {(loadError || feedback) && (
         <div
-          className={`p-4 rounded-xl border flex items-center gap-2.5 text-sm font-medium ${
-            feedback.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
-              : 'bg-red-50 border-red-200 text-red-900'
+          role={feedback?.type === 'error' || loadError ? 'alert' : 'status'}
+          className={`rounded-xl border px-4 py-3 flex items-center justify-between gap-3 text-xs font-medium ${
+            feedback?.type === 'error' || loadError
+              ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+              : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
           }`}
         >
-          {feedback.type === 'success' ? (
-            <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
-          ) : (
-            <AlertTriangle className="w-5 h-5 text-red-600 shrink-0" />
-          )}
-          <span>{feedback.text}</span>
+          <span>{loadError || feedback?.text}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setFeedback(null);
+              setLoadError(null);
+            }}
+            className="text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 p-1"
+            aria-label="Fermer le message"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
-      {/* Demandes assignées */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              Demandes assignées
-            </h2>
-          </div>
-
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
-            {(
-              [
-                ['all', 'Toutes'],
-                ['en_attente', 'À traiter'],
-                ['en_cours', 'En cours'],
-                ['terminee', 'Clôturées'],
-              ] as const
-            ).map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => setStatusFilter(val)}
-                className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
-                  statusFilter === val
-                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+      {/* 4 indicateurs KPI alignés */}
+      <section aria-label="Indicateurs d’activité" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-1">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Demandes à traiter</p>
+          <p className="text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+            {counts.en_attente + counts.acceptee + counts.en_cours}
+          </p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            {counts.en_attente} en attente · {counts.acceptee + counts.en_cours} actives
+          </p>
         </div>
 
-        <div className="divide-y divide-slate-200">
-          {requests.length === 0 ? (
-            <p className="py-12 text-center text-sm text-slate-500">
-              Aucune demande dans ce filtre.
-            </p>
-          ) : (
-            requests.map((req) => {
-              const overdue = isRequestOverdue48h(req);
-              const hoursElapsed = getHoursElapsedSinceStart(req);
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-1">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Volume déclaré</p>
+          <p className="text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+            {counts.totalDeclaredFcfa.toLocaleString('fr-FR')}{' '}
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">FCFA</span>
+          </p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            {counts.terminee} intervention{counts.terminee > 1 ? 's' : ''} clôturée
+            {counts.terminee > 1 ? 's' : ''}
+          </p>
+        </div>
 
-              return (
-                <div
-                  key={req.id}
-                  className="py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                >
-                  <div className="space-y-1.5 max-w-3xl">
-                    <div className="flex items-center flex-wrap gap-2 text-xs text-slate-500">
-                      <span className="font-mono tabular-nums font-bold text-slate-900">
-                        #{req.id}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-semibold text-slate-800">
-                        {STATUS_LABELS[req.status]}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>Client : {req.clientName}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{req.niameyZone}</span>
-                      {(req.status === 'en_cours' || req.status === 'acceptee') && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span
-                            className={`font-mono tabular-nums font-semibold ${
-                              overdue ? 'text-red-700' : 'text-amber-700'
-                            }`}
-                          >
-                            <Clock className="w-3.5 h-3.5 inline mr-1" />
-                            {hoursElapsed}h {overdue ? '(> 48H)' : '(< 48h)'}
-                          </span>
-                        </>
-                      )}
-                    </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-1">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Commissions à régler</p>
+          <p
+            className={`text-2xl font-bold tabular-nums ${
+              counts.unpaidCommissionFcfa > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-900 dark:text-slate-100'
+            }`}
+          >
+            {counts.unpaidCommissionFcfa.toLocaleString('fr-FR')}{' '}
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">FCFA</span>
+          </p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">{settlementCycleLabel}</p>
+        </div>
 
-                    <p className="text-sm text-slate-800 leading-relaxed">
-                      {req.description}
-                    </p>
-
-                    {req.status === 'terminee' && req.declaredAmount !== null && (
-                      <div className="pt-1 flex items-center flex-wrap gap-2 text-xs font-mono tabular-nums text-slate-600">
-                        <span>
-                          Montant déclaré :{' '}
-                          <strong className="text-slate-900">
-                            {req.declaredAmount.toLocaleString('fr-FR')} FCFA
-                          </strong>
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          Commission :{' '}
-                          <strong className="text-slate-900">
-                            {req.commissionAmount?.toLocaleString('fr-FR')} FCFA
-                          </strong>
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className={req.commissionPaid ? 'text-emerald-700 font-semibold' : 'text-amber-800 font-semibold'}>
-                          {req.commissionPaid ? '✓ Réglé' : 'À régler'}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center flex-wrap gap-2 shrink-0">
-                    <a
-                      href={getPartnerToClientWhatsAppUrl(req)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[40px] px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      <span>WhatsApp</span>
-                    </a>
-
-                    {req.status === 'en_attente' && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleStatusTransition(req, 'acceptee')}
-                          className="min-h-[40px] px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <ThumbsUp className="w-3.5 h-3.5" />
-                          <span>Accepter</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleStatusTransition(req, 'refusee')}
-                          className="min-h-[40px] px-3.5 py-1.5 text-xs font-medium text-red-700 bg-white border border-slate-200 hover:bg-red-50 rounded-lg flex items-center gap-1 cursor-pointer"
-                        >
-                          <ThumbsDown className="w-3.5 h-3.5" />
-                          <span>Refuser</span>
-                        </button>
-                      </>
-                    )}
-
-                    {req.status === 'acceptee' && (
-                      <button
-                        type="button"
-                        onClick={() => handleStatusTransition(req, 'en_cours')}
-                        className="min-h-[40px] px-3.5 py-1.5 text-xs font-semibold text-slate-900 bg-amber-100 hover:bg-amber-200 rounded-lg flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        <span>Démarrer</span>
-                      </button>
-                    )}
-
-                    {(req.status === 'en_cours' || req.status === 'acceptee') && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setClosingReq(req);
-                          setDeclaredAmountInput(String(partnerData.basePriceFcfa || 25000));
-                          setSimulateTamperedSubmission(false);
-                        }}
-                        className="min-h-[40px] px-4 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <FileCheck2 className="w-3.5 h-3.5" />
-                        <span>Clôturer</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-1">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Commissions réglées & note</p>
+          <p className="text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+            {counts.paidCommissionFcfa.toLocaleString('fr-FR')}{' '}
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">FCFA</span>
+          </p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            {partnerData.stats.averageRating !== null
+              ? `Note moyenne ${partnerData.stats.averageRating}/5 (${partnerData.stats.reviewCount} avis)`
+              : 'Aucun avis client enregistré'}
+          </p>
         </div>
       </section>
 
-      {/* Modal Clôture */}
-      {closingReq && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 border border-slate-200 shadow-xl">
-            <h3 className="text-base font-bold text-slate-900">
-              Clôturer la prestation #{closingReq.id}
-            </h3>
+      {/* Graphique compact des revenus mensuels sur les 6 derniers mois */}
+      <section
+        aria-label="Activité de facturation sur les 6 derniers mois"
+        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-3"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-950 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <TrendingUp className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Revenus mensuels (6 derniers mois)
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                Facturé :{' '}
+                <strong className="text-slate-800 dark:text-slate-200">
+                  {sixMonthTotalDeclared.toLocaleString('fr-FR')} FCFA
+                </strong>{' '}
+                · Net partenaire :{' '}
+                <strong className="text-emerald-700 dark:text-emerald-400">
+                  {sixMonthTotalNet.toLocaleString('fr-FR')} FCFA
+                </strong>
+              </p>
+            </div>
+          </div>
 
-            <form onSubmit={handleClosureSubmit} className="mt-4 space-y-4">
+          <div className="flex items-center gap-4 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-xs bg-emerald-700 dark:bg-emerald-500" />
+              Net partenaire
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-xs bg-amber-500" />
+              Commission MS-Bukata
+            </span>
+          </div>
+        </div>
+
+        <div className="h-48 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart
+              data={monthlyRevenueData}
+              margin={{ top: 8, right: 8, left: -8, bottom: 0 }}
+              barCategoryGap="26%"
+            >
+              <CartesianGrid
+                strokeDasharray="3 3"
+                vertical={false}
+                stroke={isDark ? '#1e293b' : '#e2e8f0'}
+              />
+              <XAxis
+                dataKey="monthLabel"
+                axisLine={false}
+                tickLine={false}
+                tick={{ fontSize: 11, fill: isDark ? '#94a3b8' : '#64748b' }}
+              />
+              <YAxis
+                axisLine={false}
+                tickLine={false}
+                tick={{ fontSize: 11, fill: isDark ? '#94a3b8' : '#64748b' }}
+                tickFormatter={formatCompactFcfaAxis}
+                allowDecimals={false}
+                width={46}
+              />
+              <Tooltip
+                cursor={{ fill: isDark ? '#1e293b' : '#f8fafc' }}
+                content={<MonthlyRevenueTooltip />}
+              />
+              <Bar
+                dataKey="netPartner"
+                stackId="revenue"
+                fill={isDark ? '#10b981' : '#047857'}
+                radius={[0, 0, 4, 4]}
+                maxBarSize={42}
+              />
+              <Bar
+                dataKey="commission"
+                stackId="revenue"
+                fill="#f59e0b"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={42}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+
+        {sixMonthTotalDeclared === 0 && (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center pt-1">
+            Aucune intervention clôturée sur les 6 derniers mois. Vos barres mensuelles apparaîtront
+            dès votre première déclaration de montant.
+          </p>
+        )}
+      </section>
+
+      {/* Navigation par onglets principaux */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <nav
+          aria-label="Sections du tableau de bord partenaire"
+          className="flex border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 overflow-x-auto"
+        >
+          <button
+            type="button"
+            onClick={() => setActiveTab('requests')}
+            className={`inline-flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
+              activeTab === 'requests'
+                ? 'border-emerald-700 dark:border-emerald-400 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-slate-900'
+                : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <ClipboardList className="w-4 h-4" />
+            Demandes reçues
+            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+              ({counts.all})
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('ledger')}
+            className={`inline-flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
+              activeTab === 'ledger'
+                ? 'border-emerald-700 dark:border-emerald-400 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-slate-900'
+                : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <Coins className="w-4 h-4" />
+            Déclarations & Commissions
+            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+              ({counts.terminee})
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('profile')}
+            className={`inline-flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
+              activeTab === 'profile'
+                ? 'border-emerald-700 dark:border-emerald-400 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-slate-900'
+                : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <UserCheck className="w-4 h-4" />
+            Profil & Avis clients
+            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+              ({reviews.length})
+            </span>
+          </button>
+        </nav>
+
+        {/* ONGLET 1 : DEMANDES REÇUES */}
+        {activeTab === 'requests' && (
+          <div className="p-4 sm:p-6 space-y-5">
+            {/* Recherche + filtres par statut */}
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { key: 'all', label: 'Toutes', count: counts.all },
+                    { key: 'en_attente', label: 'À traiter', count: counts.en_attente },
+                    { key: 'acceptee', label: 'Acceptées', count: counts.acceptee },
+                    { key: 'en_cours', label: 'En cours', count: counts.en_cours },
+                    { key: 'terminee', label: 'Terminées', count: counts.terminee },
+                    { key: 'closed_other', label: 'Refusées / Annulées', count: counts.closed_other },
+                  ] as Array<{ key: RequestFilterKey; label: string; count: number }>
+                ).map((tab) => {
+                  const active = statusFilter === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setStatusFilter(tab.key)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                        active
+                          ? 'bg-slate-900 dark:bg-emerald-600 border-slate-900 dark:border-emerald-600 text-white'
+                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      {tab.label}{' '}
+                      <span
+                        className={`tabular-nums ml-0.5 ${
+                          active ? 'text-slate-300 dark:text-emerald-100' : 'text-slate-400 dark:text-slate-500'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative w-full lg:w-72">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Rechercher client, quartier, #réf..."
+                  className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
+                />
+              </div>
+            </div>
+
+            {/* Liste des demandes */}
+            {filteredRequests.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-700 py-12 px-4 text-center space-y-2">
+                <ClipboardList className="w-7 h-7 text-slate-300 dark:text-slate-600 mx-auto" />
+                <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                  {allRequests.length === 0
+                    ? 'Aucune demande reçue pour le moment'
+                    : 'Aucune demande ne correspond à ce filtre'}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                  {allRequests.length === 0
+                    ? 'Dès qu’un client à Niamey sélectionne votre profil, la demande s’affiche ici en temps réel.'
+                    : 'Modifiez votre recherche ou revenez sur l’onglet Toutes pour consulter l’ensemble des demandes.'}
+                </p>
+                {(statusFilter !== 'all' || searchQuery.trim().length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter('all');
+                      setSearchQuery('');
+                    }}
+                    className="mt-2 inline-flex items-center px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    Réinitialiser les filtres
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredRequests.map((req) => {
+                  const statusMeta = STATUS_META[req.status];
+                  const urgencyMeta = URGENCY_LABELS[req.urgency];
+                  const hoursElapsed = getHoursElapsedSinceStart(req);
+                  const overdue = isRequestOverdue48h(req);
+                  const isBusy = busyRequestId === req.id;
+
+                  return (
+                    <article
+                      key={req.id}
+                      className={`rounded-xl border p-4 sm:p-5 transition-colors ${
+                        overdue
+                          ? 'border-rose-300 dark:border-rose-800 bg-rose-50/30 dark:bg-rose-950/30'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/80 hover:border-slate-300 dark:hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+                        {/* Bloc info demande */}
+                        <div className="space-y-2.5 flex-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                            <span className="font-mono text-xs font-semibold text-slate-500 dark:text-slate-400">
+                              #{req.id}
+                            </span>
+
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-[11px] font-semibold ${statusMeta.borderClass} ${statusMeta.textClass}`}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
+                              {statusMeta.label}
+                            </span>
+
+                            <span className={`text-xs ${urgencyMeta.className}`}>
+                              Urgence : {urgencyMeta.label}
+                            </span>
+
+                            {(req.status === 'acceptee' || req.status === 'en_cours') && (
+                              <span
+                                className={`inline-flex items-center gap-1 text-xs tabular-nums ${
+                                  overdue ? 'text-rose-700 dark:text-rose-400 font-semibold' : 'text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                <CalendarClock className="w-3.5 h-3.5" />
+                                {overdue
+                                  ? `Délai 48h dépassé (${hoursElapsed}h écoulées)`
+                                  : `Suivi ${hoursElapsed}h / 48h`}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+                            <span className="font-bold text-sm text-slate-900 dark:text-slate-100">
+                              {req.clientName}
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                              {req.niameyZone}
+                            </span>
+                            <span className="inline-flex items-center gap-1 tabular-nums">
+                              <Phone className="w-3.5 h-3.5 text-slate-400" />
+                              {formatNigerPhoneDisplay(req.clientPhone)}
+                            </span>
+                            <span className="text-slate-400 dark:text-slate-500 tabular-nums">
+                              Reçue le {formatDateTime(req.createdAt)}
+                            </span>
+                          </div>
+
+                          <p className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed bg-slate-50 dark:bg-slate-950/70 border border-slate-100 dark:border-slate-800 rounded-lg px-3.5 py-2.5">
+                            {req.description}
+                          </p>
+
+                          {req.status === 'terminee' && req.declaredAmount !== null && (
+                            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 pt-1 text-xs">
+                              <span className="text-slate-700 dark:text-slate-300">
+                                Montant déclaré :{' '}
+                                <strong className="text-slate-900 dark:text-slate-100 tabular-nums">
+                                  {req.declaredAmount.toLocaleString('fr-FR')} FCFA
+                                </strong>
+                              </span>
+                              <span className="text-slate-700 dark:text-slate-300">
+                                Commission ({req.commissionRate}%) :{' '}
+                                <strong className="text-amber-700 dark:text-amber-400 tabular-nums">
+                                  {(req.commissionAmount || 0).toLocaleString('fr-FR')} FCFA
+                                </strong>
+                              </span>
+                              <span className="text-slate-700 dark:text-slate-300">
+                                Net partenaire :{' '}
+                                <strong className="text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                  {(
+                                    req.declaredAmount - (req.commissionAmount || 0)
+                                  ).toLocaleString('fr-FR')}{' '}
+                                  FCFA
+                                </strong>
+                              </span>
+                              <span
+                                className={`font-semibold ${
+                                  req.commissionPaid
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-amber-700 dark:text-amber-400'
+                                }`}
+                              >
+                                {req.commissionPaid ? 'Commission réglée' : 'Commission à régler'}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Actions contextuelles */}
+                        <div className="flex flex-wrap lg:flex-col items-stretch lg:items-end gap-2 shrink-0 lg:w-52">
+                          {req.status === 'en_attente' && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleStatusTransition(req, 'acceptee')}
+                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-50"
+                              >
+                                <ThumbsUp className="w-3.5 h-3.5" />
+                                {isBusy ? 'Mise à jour...' : 'Accepter'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmRefuseReq(req)}
+                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-xs font-semibold disabled:opacity-50"
+                              >
+                                <ThumbsDown className="w-3.5 h-3.5" />
+                                Refuser
+                              </button>
+                            </>
+                          )}
+
+                          {req.status === 'acceptee' && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleStatusTransition(req, 'en_cours')}
+                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 dark:hover:bg-slate-600 text-white text-xs font-semibold disabled:opacity-50"
+                              >
+                                <Play className="w-3.5 h-3.5" />
+                                {isBusy ? 'Mise à jour...' : 'Démarrer l’intervention'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy || partnerData.status !== 'actif'}
+                                onClick={() => handleOpenClosureModal(req)}
+                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 text-xs font-semibold disabled:opacity-50"
+                              >
+                                <FileCheck2 className="w-3.5 h-3.5" />
+                                Déclarer le montant
+                              </button>
+                            </>
+                          )}
+
+                          {req.status === 'en_cours' && (
+                            <button
+                              type="button"
+                              disabled={isBusy || partnerData.status !== 'actif'}
+                              onClick={() => handleOpenClosureModal(req)}
+                              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-50"
+                            >
+                              <FileCheck2 className="w-3.5 h-3.5" />
+                              Déclarer le montant
+                            </button>
+                          )}
+
+                          {req.status !== 'refusee' && req.status !== 'annulee' && (
+                            <a
+                              href={getPartnerToClientWhatsAppUrl(req)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                              Contacter client
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ONGLET 2 : DÉCLARATIONS & COMMISSIONS */}
+        {activeTab === 'ledger' && (
+          <div className="p-4 sm:p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+              <div className="space-y-0.5 text-xs">
+                <p className="font-semibold text-slate-900 dark:text-slate-100">
+                  Suivi financier · {settlementCycleLabel}
+                </p>
+                <p className="text-slate-600 dark:text-slate-400 tabular-nums">
+                  Taux de commission appliqué : {defaultRate}% · Solde dû à MS-Bukata :{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">
+                    {counts.unpaidCommissionFcfa.toLocaleString('fr-FR')} FCFA
+                  </strong>
+                </p>
+              </div>
+              {counts.unpaidCommissionFcfa > 0 && (
+                <a
+                  href={getPartnerToAdminSettlementWhatsAppUrl(
+                    partnerData.businessName,
+                    counts.unpaidCommissionFcfa
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold shrink-0"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  Confirmer un règlement via WhatsApp
+                </a>
+              )}
+            </div>
+
+            {completedRequests.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-700 py-12 px-4 text-center space-y-2">
+                <Coins className="w-7 h-7 text-slate-300 dark:text-slate-600 mx-auto" />
+                <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                  Aucune intervention clôturée pour le moment
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                  Dès que vous déclarez le montant d’une prestation acceptée ou en cours, la ligne
+                  comptable et le calcul de commission apparaissent ici.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 text-slate-600 dark:text-slate-400 font-semibold">
+                      <th className="py-3 px-4">Référence</th>
+                      <th className="py-3 px-4">Date clôture</th>
+                      <th className="py-3 px-4">Client & Quartier</th>
+                      <th className="py-3 px-4 text-right">Montant déclaré</th>
+                      <th className="py-3 px-4 text-right">Taux</th>
+                      <th className="py-3 px-4 text-right">Commission</th>
+                      <th className="py-3 px-4 text-right">Net partenaire</th>
+                      <th className="py-3 px-4">Statut</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {completedRequests.map((req) => {
+                      const declared = req.declaredAmount || 0;
+                      const comm = req.commissionAmount || 0;
+                      const net = Math.max(0, declared - comm);
+                      return (
+                        <tr key={req.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50">
+                          <td className="py-3 px-4 font-mono font-semibold text-slate-700 dark:text-slate-300">
+                            #{req.id}
+                          </td>
+                          <td className="py-3 px-4 text-slate-600 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                            {formatShortDate(req.completedAt || req.updatedAt)}
+                          </td>
+                          <td className="py-3 px-4">
+                            <p className="font-semibold text-slate-900 dark:text-slate-100">{req.clientName}</p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">{req.niameyZone}</p>
+                          </td>
+                          <td className="py-3 px-4 text-right font-semibold text-slate-900 dark:text-slate-100 tabular-nums whitespace-nowrap">
+                            {declared.toLocaleString('fr-FR')} FCFA
+                          </td>
+                          <td className="py-3 px-4 text-right text-slate-600 dark:text-slate-400 tabular-nums">
+                            {req.commissionRate ?? defaultRate}%
+                          </td>
+                          <td className="py-3 px-4 text-right font-semibold text-amber-700 dark:text-amber-400 tabular-nums whitespace-nowrap">
+                            {comm.toLocaleString('fr-FR')} FCFA
+                          </td>
+                          <td className="py-3 px-4 text-right font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                            {net.toLocaleString('fr-FR')} FCFA
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            {req.commissionPaid ? (
+                              <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Réglée
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-semibold">
+                                <Clock className="w-3.5 h-3.5" />À régler
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 font-bold text-slate-900 dark:text-slate-100">
+                      <td colSpan={3} className="py-3 px-4">
+                        Totaux ({completedRequests.length} intervention
+                        {completedRequests.length > 1 ? 's' : ''})
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap">
+                        {counts.totalDeclaredFcfa.toLocaleString('fr-FR')} FCFA
+                      </td>
+                      <td className="py-3 px-4 text-right text-slate-400">—</td>
+                      <td className="py-3 px-4 text-right text-amber-700 dark:text-amber-400 tabular-nums whitespace-nowrap">
+                        {(counts.unpaidCommissionFcfa + counts.paidCommissionFcfa).toLocaleString(
+                          'fr-FR'
+                        )}{' '}
+                        FCFA
+                      </td>
+                      <td className="py-3 px-4 text-right text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                        {Math.max(
+                          0,
+                          counts.totalDeclaredFcfa -
+                            counts.unpaidCommissionFcfa -
+                            counts.paidCommissionFcfa
+                        ).toLocaleString('fr-FR')}{' '}
+                        FCFA
+                      </td>
+                      <td className="py-3 px-4 text-[11px] font-medium text-slate-600 dark:text-slate-400 tabular-nums">
+                        Dû : {counts.unpaidCommissionFcfa.toLocaleString('fr-FR')} FCFA
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ONGLET 3 : PROFIL PUBLIC & AVIS CLIENTS */}
+        {activeTab === 'profile' && (
+          <div className="p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Formulaire d'édition des champs autorisés par firestore.rules */}
+            <form
+              onSubmit={handleSaveProfile}
+              className="lg:col-span-7 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 bg-white dark:bg-slate-900"
+            >
+              <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  Informations visibles par les clients
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Mettez à jour votre présentation, vos tarifs indicatifs et vos quartiers
+                  d’intervention à Niamey.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Tarif indicatif affiché
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={120}
+                    value={priceLabelInput}
+                    onChange={(e) => setPriceLabelInput(e.target.value)}
+                    placeholder="Ex : 15 000 – 35 000 FCFA / intervention"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Tarif de base (FCFA)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={500}
+                    required
+                    value={basePriceInput}
+                    onChange={(e) => setBasePriceInput(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+              </div>
+
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Montant réel perçu auprès du client (FCFA) *
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Disponibilité & délais
                 </label>
                 <input
-                  type="number"
-                  min={500}
-                  step={100}
+                  type="text"
                   required
-                  value={declaredAmountInput}
-                  onChange={(e) => setDeclaredAmountInput(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 py-2 text-base font-mono tabular-nums font-bold border border-slate-300 rounded-lg"
+                  maxLength={200}
+                  value={availabilityInput}
+                  onChange={(e) => setAvailabilityInput(e.target.value)}
+                  placeholder="Ex : Lun–Sam 08h–19h · Intervention rapide"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 />
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
-                <div className="flex items-center gap-1.5 font-semibold text-slate-900">
-                  <ShieldCheck className="w-4 h-4 text-emerald-700" />
-                  <span>Calcul vérifié par firestore.rules :</span>
-                </div>
-                <div className="flex justify-between font-mono tabular-nums text-slate-600">
-                  <span>Montant déclaré :</span>
-                  <span className="font-semibold text-slate-900">
-                    {parsedAmount.toLocaleString('fr-FR')} FCFA
-                  </span>
-                </div>
-                <div className="flex justify-between font-mono tabular-nums text-slate-600">
-                  <span>Taux snapshot ({applicableRate}%) :</span>
-                  <span className="font-bold text-amber-800">
-                    {computedCommission.toLocaleString('fr-FR')} FCFA
-                  </span>
-                </div>
-                <div className="flex justify-between font-mono tabular-nums text-slate-600">
-                  <span>Net conservé par le partenaire :</span>
-                  <span className="font-bold text-emerald-700">
-                    {netForPartner.toLocaleString('fr-FR')} FCFA
-                  </span>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Présentation & spécialités ({bioInput.length}/600)
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={600}
+                  value={bioInput}
+                  onChange={(e) => setBioInput(e.target.value)}
+                  placeholder="Décrivez votre expérience, vos équipements et les prestations couvertes."
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div>
+                <p className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                  Quartiers d’intervention à Niamey ({selectedZones.length} sélectionné
+                  {selectedZones.length > 1 ? 's' : ''})
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-52 overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 bg-slate-50/50 dark:bg-slate-950/50">
+                  {availableZoneNames.map((zoneName) => {
+                    const checked = selectedZones.includes(zoneName);
+                    return (
+                      <button
+                        key={zoneName}
+                        type="button"
+                        onClick={() => handleToggleZone(zoneName)}
+                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-left text-xs transition-colors ${
+                          checked
+                            ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 font-medium'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span
+                          className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                            checked
+                              ? 'bg-emerald-700 border-emerald-700 text-white'
+                              : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950'
+                          }`}
+                        >
+                          {checked && <Check className="w-3 h-3" />}
+                        </span>
+                        <span className="truncate">{zoneName}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-red-50/60 border border-red-200 text-xs text-red-900 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={simulateTamperedSubmission}
-                  onChange={(e) => setSimulateTamperedSubmission(e.target.checked)}
-                  className="mt-0.5"
-                />
-                <span>
-                  <strong>Test de règles de sécurité :</strong> Tenter de forcer un taux de 2% ou commission 100 FCFA pour tester le rejet Firestore.
-                </span>
-              </label>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setClosingReq(null)}
-                  className="min-h-[40px] px-4 py-2 text-xs font-medium text-slate-600 cursor-pointer"
-                >
-                  Annuler
-                </button>
+              <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Téléphone enregistré :{' '}
+                  <span className="font-mono">{formatNigerPhoneDisplay(partnerData.phone)}</span>
+                </p>
                 <button
                   type="submit"
-                  className="min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+                  disabled={isSavingProfile}
+                  className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-50"
                 >
-                  Valider la clôture
+                  {isSavingProfile ? 'Enregistrement...' : 'Enregistrer les modifications'}
                 </button>
               </div>
             </form>
+
+            {/* Avis clients vérifiés */}
+            <div className="lg:col-span-5 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 bg-white dark:bg-slate-900">
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Avis clients vérifiés</h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Publiés uniquement après clôture d’une demande
+                  </p>
+                </div>
+                {partnerData.stats.averageRating !== null && (
+                  <div className="text-right tabular-nums">
+                    <p className="text-lg font-bold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1">
+                      <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
+                      {partnerData.stats.averageRating}/5
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {partnerData.stats.reviewCount} avis
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {reviews.length === 0 ? (
+                <div className="py-10 text-center space-y-1.5">
+                  <Star className="w-6 h-6 text-slate-300 dark:text-slate-600 mx-auto" />
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Aucun avis client pour le moment
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Les clients peuvent évaluer votre prestation dès que le montant final est
+                    déclaré.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3 max-h-[28rem] overflow-y-auto pr-1">
+                  {reviews.map((rev) => (
+                    <div
+                      key={rev.id}
+                      className="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {rev.clientName}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400 tabular-nums">
+                          <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                          {rev.rating}/5
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">{rev.comment}</p>
+                      <p className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                        Demande #{rev.requestId} · {formatShortDate(rev.createdAt)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Modale de confirmation de refus */}
+      {confirmRefuseReq && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="refuse-modal-title"
+        >
+          <div className="bg-white dark:bg-slate-900 rounded-xl max-w-md w-full p-6 border border-slate-200 dark:border-slate-800 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="refuse-modal-title" className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  Refuser la demande #{confirmRefuseReq.id}
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                  Client : <strong>{confirmRefuseReq.clientName}</strong> ({confirmRefuseReq.niameyZone})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmRefuseReq(null)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                aria-label="Fermer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
+              Cette action est définitive : la demande sera marquée comme refusée et vous ne
+              pourrez plus l’accepter ni déclarer un montant dessus.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={busyRequestId === confirmRefuseReq.id}
+                onClick={() => setConfirmRefuseReq(null)}
+                className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={busyRequestId === confirmRefuseReq.id}
+                onClick={() => void handleStatusTransition(confirmRefuseReq, 'refusee')}
+                className="px-4 py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {busyRequestId === confirmRefuseReq.id
+                  ? 'Refus en cours...'
+                  : 'Confirmer le refus'}
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Modale de changement de mot de passe */}
+      {/* Modale de clôture et déclaration du montant réel après intervention */}
+      {closingReq && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="closure-modal-title"
+        >
+          <form
+            onSubmit={handleConfirmClosure}
+            className="bg-white dark:bg-slate-900 rounded-xl max-w-md w-full p-6 border border-slate-200 dark:border-slate-800 shadow-xl space-y-5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="closure-modal-title" className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  Déclarer le montant de l’intervention
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                  Demande <span className="font-mono">#{closingReq.id}</span> ·{' '}
+                  {closingReq.clientName} ({closingReq.niameyZone})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClosingReq(null)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                aria-label="Fermer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label
+                htmlFor="declared-amount-fcfa"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Montant réel facturé au client (en FCFA, minimum 500)
+              </label>
+              <input
+                id="declared-amount-fcfa"
+                type="number"
+                min={500}
+                step={500}
+                required
+                value={declaredAmountInput}
+                onChange={(e) => setDeclaredAmountInput(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
+              />
+              {!isAmountValid && declaredAmountInput.trim().length > 0 && (
+                <p className="text-[11px] text-rose-700 dark:text-rose-400 mt-1">
+                  Saisissez un montant entier supérieur ou égal à 500 FCFA.
+                </p>
+              )}
+            </div>
+
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 space-y-2 text-xs">
+              <div className="flex justify-between text-slate-600 dark:text-slate-400">
+                <span>Montant client déclaré</span>
+                <span className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                  {safePreviewAmount.toLocaleString('fr-FR')} FCFA
+                </span>
+              </div>
+              <div className="flex justify-between text-slate-600 dark:text-slate-400">
+                <span>Taux de commission MS-Bukata</span>
+                <span className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">{closingRate}%</span>
+              </div>
+              <div className="flex justify-between text-amber-800 dark:text-amber-400 pt-1.5 border-t border-slate-200 dark:border-slate-800">
+                <span className="font-semibold">Commission due à MS-Bukata</span>
+                <span className="font-bold tabular-nums">
+                  {computedCommission.toLocaleString('fr-FR')} FCFA
+                </span>
+              </div>
+              <div className="flex justify-between text-emerald-800 dark:text-emerald-400">
+                <span className="font-semibold">Part nette conservée</span>
+                <span className="font-bold tabular-nums">
+                  {netForPartner.toLocaleString('fr-FR')} FCFA
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1">{settlementCycleLabel}</p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={isSubmittingClosure}
+                onClick={() => setClosingReq(null)}
+                className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmittingClosure || !isAmountValid}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                <FileCheck2 className="w-3.5 h-3.5" />
+                {isSubmittingClosure ? 'Validation...' : 'Valider et clôturer'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       <ChangePasswordModal
         isOpen={showPasswordModal}
         onClose={() => setShowPasswordModal(false)}

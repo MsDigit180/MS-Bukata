@@ -37,9 +37,9 @@ export const TermsPage: React.FC = () => {
             <p>
               MS-Bukata est une plateforme technologique mettant en relation des clients
               particuliers ou professionnels résidant à Niamey avec des prestataires
-              indépendants sélectionnés et vérifiés dans trois filières d'activité : les
-              services informatiques, l'encadrement scolaire (tutorat) et le dépannage
-              électrique.
+              indépendants sélectionnés et vérifiés dans nos services ou filières d'activité
+              (informatique, bâtiment et énergie, tutorat scolaire, maison, automobile,
+              logistique et événementiel).
             </p>
           </section>
 

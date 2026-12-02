@@ -10,9 +10,13 @@ import {
   Plus,
   RefreshCw,
   Scale,
+  Search,
+  Shield,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   UserCheck,
+  UserCog,
   UserPlus,
   UserX,
   Wallet,
@@ -28,8 +32,10 @@ import {
   YAxis,
 } from 'recharts';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import {
+  createAdminByAdmin,
   createPartnerByAdmin,
   createServiceCategory,
   createServiceVertical,
@@ -37,39 +43,51 @@ import {
   deletePartnerByAdmin,
   deleteServiceCategory,
   deleteServiceVertical,
+  getAllAdmins,
   getAllPartnersForAdmin,
   getAllUsers,
   getAuditLogs,
   getCommissionSettings,
   getDisputesForUser,
-  getLastInitError,
-  getReviewsForClient,
   getHoursElapsedSinceStart,
+  getLastInitError,
   getRequestsForUser,
+  getReviewsForClient,
   getServiceCategories,
   getServices,
+  getZones,
   initializeAllBaseCollections,
   inspectFirestoreCollectionsStatus,
-  issue48hWarningToPartner,
   isRequestOverdue48h,
+  issue48hWarningToPartner,
   markAllPartnerCommissionsPaidByAdmin,
   markCommissionPaidByAdmin,
+  promoteUserToAdmin,
   resolveDisputeByAdmin,
+  revokeAdminByAdmin,
+  subscribeAdmins,
   subscribeAuditLogs,
+  subscribePartners,
   subscribeServiceCategories,
   subscribeServices,
+  subscribeUsers,
+  subscribeZones,
+  updateAdminByAdmin,
   updateCommissionSettings,
+  updatePartnerByAdmin,
   updatePartnerStatusByAdmin,
   updateServiceCategory,
   updateServiceCategoryDoc,
 } from '../services/dataService';
 import {
+  AdminRecord,
   AuditLog,
   CommissionSettings,
   Dispute,
   DisputeStatus,
   FirestoreCollectionStatus,
   NIAMEY_ZONES,
+  NiameyZoneDoc,
   PartnerAggregatedStats,
   PartnerProfile,
   PartnerStatus,
@@ -93,10 +111,27 @@ import {
   groupServicesByCategory,
 } from '../utils/serviceCatalog';
 
-type AdminTab = 'dashboard' | 'partners' | 'clients' | 'services' | 'commissions' | 'disputes' | 'collections';
+type AdminTab =
+  | 'dashboard'
+  | 'partners'
+  | 'admins'
+  | 'clients'
+  | 'services'
+  | 'commissions'
+  | 'disputes'
+  | 'collections';
+
+const SUPER_ADMIN_EMAIL = 'mslawali85@gmail.com';
+
+const inputBaseClass =
+  'w-full min-h-[40px] px-3 py-1.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600';
+
+const textareaBaseClass =
+  'w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600';
 
 export const AdminSpace: React.FC = () => {
   const { currentUser } = useAuth();
+  const { isDark } = useTheme();
   const [showPasswordModal, setShowPasswordModal] = useState(false);
 
   const effectiveAdmin = currentUser as UserProfile;
@@ -105,8 +140,10 @@ export const AdminSpace: React.FC = () => {
   const [partners, setPartners] = useState<
     Array<PartnerProfile & { stats: PartnerAggregatedStats }>
   >([]);
+  const [admins, setAdmins] = useState<AdminRecord[]>(() => getAllAdmins());
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [zonesDocs, setZonesDocs] = useState<NiameyZoneDoc[]>(() => getZones());
   const [inspectingClient, setInspectingClient] = useState<UserProfile | null>(null);
   const [disputes, setDisputes] = useState<Dispute[]>([]);
   const [commSettings, setCommSettings] = useState<CommissionSettings>(() =>
@@ -117,6 +154,11 @@ export const AdminSpace: React.FC = () => {
     text: string;
   } | null>(null);
 
+  // Filtres Partenaires
+  const [partnerSearch, setPartnerSearch] = useState('');
+  const [partnerStatusFilter, setPartnerStatusFilter] = useState<'all' | PartnerStatus>('all');
+
+  // Création Partenaire
   const [showCreatePartnerModal, setShowCreatePartnerModal] = useState(false);
   const [newPartnerName, setNewPartnerName] = useState('');
   const [newBusinessName, setNewBusinessName] = useState('');
@@ -124,14 +166,50 @@ export const AdminSpace: React.FC = () => {
   const [newTempPassword, setNewTempPassword] = useState('');
   const [newCommissionRate, setNewCommissionRate] = useState('12');
   const [newPriceLabel, setNewPriceLabel] = useState('');
-  const [newBasePrice, setNewBasePrice] = useState('');
+  const [newBasePrice, setNewBasePrice] = useState('15000');
   const [newBio, setNewBio] = useState('');
-  const [newAvailability, setNewAvailability] = useState('');
+  const [newAvailability, setNewAvailability] = useState('Disponible 7j/7 à Niamey');
+  const [newIsExclusive, setNewIsExclusive] = useState(false);
   const [newSelectedZones, setNewSelectedZones] = useState<string[]>([
     NIAMEY_ZONES[0],
   ]);
   const [newPartnerVerticalId, setNewPartnerVerticalId] = useState<VerticalId>('it_services');
   const [newInitialStatus, setNewInitialStatus] = useState<PartnerStatus>('actif');
+
+  // Édition Partenaire
+  const [editingPartner, setEditingPartner] = useState<
+    (PartnerProfile & { stats: PartnerAggregatedStats }) | null
+  >(null);
+  const [editPartnerFullName, setEditPartnerFullName] = useState('');
+  const [editPartnerBusinessName, setEditPartnerBusinessName] = useState('');
+  const [editPartnerPhone, setEditPartnerPhone] = useState('');
+  const [editPartnerVerticalId, setEditPartnerVerticalId] = useState<VerticalId>('it_services');
+  const [editPartnerStatus, setEditPartnerStatus] = useState<PartnerStatus>('actif');
+  const [editPartnerIsExclusive, setEditPartnerIsExclusive] = useState(false);
+  const [editPartnerCommissionRate, setEditPartnerCommissionRate] = useState('');
+  const [editPartnerPriceLabel, setEditPartnerPriceLabel] = useState('');
+  const [editPartnerBasePrice, setEditPartnerBasePrice] = useState('0');
+  const [editPartnerAvailability, setEditPartnerAvailability] = useState('');
+  const [editPartnerBio, setEditPartnerBio] = useState('');
+  const [editPartnerZones, setEditPartnerZones] = useState<string[]>([]);
+  const [editPartnerWarningCount, setEditPartnerWarningCount] = useState(0);
+  const [savingPartnerEdit, setSavingPartnerEdit] = useState(false);
+
+  // Gestion Comptes Administrateurs
+  const [showCreateAdminModal, setShowCreateAdminModal] = useState(false);
+  const [newAdminName, setNewAdminName] = useState('');
+  const [newAdminPhone, setNewAdminPhone] = useState('');
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminPassword, setNewAdminPassword] = useState('');
+  const [savingAdminAction, setSavingAdminAction] = useState(false);
+
+  const [showPromoteAdminModal, setShowPromoteAdminModal] = useState(false);
+  const [promoteSearch, setPromoteSearch] = useState('');
+
+  const [editingAdminRecord, setEditingAdminRecord] = useState<AdminRecord | null>(null);
+  const [editAdminName, setEditAdminName] = useState('');
+  const [editAdminEmail, setEditAdminEmail] = useState('');
+  const [editAdminPhone, setEditAdminPhone] = useState('');
 
   const [collectionsStatus, setCollectionsStatus] = useState<FirestoreCollectionStatus[]>(() =>
     FIRESTORE_COLLECTIONS_CATALOG.map((c) => ({
@@ -179,6 +257,14 @@ export const AdminSpace: React.FC = () => {
   const [catOrderInput, setCatOrderInput] = useState('1');
   const [catIsActiveInput, setCatIsActiveInput] = useState(true);
 
+  const availableZones = useMemo(() => {
+    const active = zonesDocs
+      .filter((z) => z.isActive)
+      .sort((a, b) => a.order - b.order)
+      .map((z) => z.name);
+    return active.length > 0 ? active : [...NIAMEY_ZONES];
+  }, [zonesDocs]);
+
   const categoriesList = useMemo(
     () =>
       buildServiceCategoriesList(
@@ -210,6 +296,39 @@ export const AdminSpace: React.FC = () => {
       ),
     [services, serviceCategories]
   );
+
+  const filteredPartners = useMemo(() => {
+    const q = partnerSearch.trim().toLowerCase();
+    return partners.filter((p) => {
+      if (partnerStatusFilter !== 'all' && p.status !== partnerStatusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        p.businessName.toLowerCase().includes(q) ||
+        p.fullName.toLowerCase().includes(q) ||
+        p.phone.toLowerCase().includes(q) ||
+        p.verticalId.toLowerCase().includes(q) ||
+        p.zones.some((z) => z.toLowerCase().includes(q))
+      );
+    });
+  }, [partners, partnerSearch, partnerStatusFilter]);
+
+  const promotableUsers = useMemo(() => {
+    const adminUids = new Set(admins.map((a) => a.uid));
+    const q = promoteSearch.trim().toLowerCase();
+    return users
+      .filter((u) => !adminUids.has(u.uid) && u.role !== 'admin')
+      .filter((u) => {
+        if (!q) return true;
+        return (
+          u.fullName.toLowerCase().includes(q) ||
+          u.phone.toLowerCase().includes(q) ||
+          (u.recoveryEmail || '').toLowerCase().includes(q) ||
+          u.syntheticEmail.toLowerCase().includes(q)
+        );
+      });
+  }, [users, admins, promoteSearch]);
 
   const refreshCollectionsInspector = async () => {
     setCollectionsLoading(true);
@@ -410,6 +529,7 @@ export const AdminSpace: React.FC = () => {
 
   const loadAdminData = () => {
     setPartners(getAllPartnersForAdmin());
+    setAdmins(getAllAdmins());
     setRequests(getRequestsForUser(effectiveAdmin, { pageSize: 100 }));
     setUsers(getAllUsers());
     setDisputes(getDisputesForUser(effectiveAdmin));
@@ -431,6 +551,11 @@ export const AdminSpace: React.FC = () => {
     const unsubServices = subscribeServices((list) => setServices(list));
     const unsubCategories = subscribeServiceCategories((cats) => setServiceCategories(cats));
     const unsubAudit = subscribeAuditLogs((logs) => setAuditLogs(logs));
+    const unsubAdmins = subscribeAdmins((list) => setAdmins(list));
+    const unsubUsers = subscribeUsers((list) => setUsers(list));
+    const unsubPartners = subscribePartners((list) => setPartners(list));
+    const unsubZones = subscribeZones((list) => setZonesDocs(list));
+
     const handler = () => {
       loadAdminData();
       refreshCollectionsInspector();
@@ -444,6 +569,10 @@ export const AdminSpace: React.FC = () => {
       unsubServices();
       unsubCategories();
       unsubAudit();
+      unsubAdmins();
+      unsubUsers();
+      unsubPartners();
+      unsubZones();
       window.removeEventListener('bukata-db-updated', handler);
     };
   }, []);
@@ -478,6 +607,10 @@ export const AdminSpace: React.FC = () => {
     .filter((r) => r.status === 'terminee')
     .reduce((acc, r) => acc + (r.declaredAmount || 0), 0);
 
+  const unpaidCommissionRequests = requests.filter(
+    (r) => r.status === 'terminee' && !r.commissionPaid && (r.commissionAmount || 0) > 0
+  );
+
   const totalUnpaidCommissions = requests
     .filter((r) => r.status === 'terminee' && !r.commissionPaid)
     .reduce((acc, r) => acc + (r.commissionAmount || 0), 0);
@@ -487,6 +620,21 @@ export const AdminSpace: React.FC = () => {
     .reduce((acc, r) => acc + (r.commissionAmount || 0), 0);
 
   const overdue48hList = requests.filter((r) => isRequestOverdue48h(r));
+
+  const getServiceShortTitle = (verticalId: VerticalId): string => {
+    return (
+      services.find((s) => s.id === verticalId)?.shortTitle ||
+      DEFAULT_SERVICES.find((s) => s.id === verticalId)?.shortTitle ||
+      verticalId
+    );
+  };
+
+  const getDefaultCommissionForVertical = (verticalId: VerticalId): number => {
+    if (verticalId === 'it_services') return commSettings.it_services.defaultRate;
+    if (verticalId === 'tutoring') return commSettings.tutoring.defaultRate;
+    if (verticalId === 'electrical') return commSettings.electrical.defaultRate;
+    return 10;
+  };
 
   const handleCreatePartner = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -501,10 +649,10 @@ export const AdminSpace: React.FC = () => {
         verticalId: newPartnerVerticalId,
         indicativePriceLabel: newPriceLabel,
         basePriceFcfa: parseInt(newBasePrice || '15000', 10),
-        zones: newSelectedZones.length > 0 ? newSelectedZones : [NIAMEY_ZONES[0]],
+        zones: newSelectedZones.length > 0 ? newSelectedZones : [availableZones[0] || NIAMEY_ZONES[0]],
         bio: newBio,
-        availabilityNote: newAvailability,
-        isExclusive: false,
+        availabilityNote: newAvailability.trim() || 'Disponible à Niamey',
+        isExclusive: newIsExclusive,
         customCommissionRate: parseInt(newCommissionRate || '12', 10),
         initialStatus: newInitialStatus,
       });
@@ -512,7 +660,12 @@ export const AdminSpace: React.FC = () => {
       setShowCreatePartnerModal(false);
       setNewPartnerName('');
       setNewBusinessName('');
+      setNewPhone('');
+      setNewTempPassword('');
+      setNewPriceLabel('');
       setNewBio('');
+      setNewIsExclusive(false);
+      setNewSelectedZones([availableZones[0] || NIAMEY_ZONES[0]]);
       setBanner({
         type: 'success',
         text: `Partenaire "${created.businessName}" créé sur Firebase sans déconnecter l’admin.`,
@@ -523,6 +676,72 @@ export const AdminSpace: React.FC = () => {
         type: 'error',
         text: err instanceof Error ? err.message : 'Erreur',
       });
+    }
+  };
+
+  const openEditPartnerModal = (p: PartnerProfile & { stats: PartnerAggregatedStats }) => {
+    setEditingPartner(p);
+    setEditPartnerFullName(p.fullName || '');
+    setEditPartnerBusinessName(p.businessName || '');
+    setEditPartnerPhone(p.phone || '');
+    setEditPartnerVerticalId(p.verticalId);
+    setEditPartnerStatus(p.status);
+    setEditPartnerIsExclusive(Boolean(p.isExclusive));
+    setEditPartnerCommissionRate(
+      typeof p.customCommissionRate === 'number' ? String(p.customCommissionRate) : ''
+    );
+    setEditPartnerPriceLabel(p.indicativePriceLabel || '');
+    setEditPartnerBasePrice(String(p.basePriceFcfa ?? 0));
+    setEditPartnerAvailability(p.availabilityNote || 'Disponible à Niamey');
+    setEditPartnerBio(p.bio || '');
+    setEditPartnerZones(p.zones && p.zones.length > 0 ? [...p.zones] : [availableZones[0] || NIAMEY_ZONES[0]]);
+    setEditPartnerWarningCount(p.warningCount || 0);
+  };
+
+  const toggleEditPartnerZone = (zone: string) => {
+    setEditPartnerZones((prev) =>
+      prev.includes(zone) ? prev.filter((z) => z !== zone) : [...prev, zone]
+    );
+  };
+
+  const handleSavePartnerEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPartner) return;
+    setBanner(null);
+    setSavingPartnerEdit(true);
+    try {
+      const parsedCommission =
+        editPartnerCommissionRate.trim() !== ''
+          ? Number(editPartnerCommissionRate)
+          : undefined;
+      const updated = await updatePartnerByAdmin(effectiveAdmin, editingPartner.uid, {
+        fullName: editPartnerFullName,
+        businessName: editPartnerBusinessName,
+        phone: editPartnerPhone,
+        verticalId: editPartnerVerticalId,
+        status: editPartnerStatus,
+        isExclusive: editPartnerIsExclusive,
+        indicativePriceLabel: editPartnerPriceLabel,
+        basePriceFcfa: parseInt(editPartnerBasePrice || '0', 10) || 0,
+        zones: editPartnerZones,
+        bio: editPartnerBio,
+        availabilityNote: editPartnerAvailability,
+        customCommissionRate: parsedCommission,
+        warningCount: editPartnerWarningCount,
+      });
+      setEditingPartner(null);
+      setBanner({
+        type: 'success',
+        text: `Compte partenaire "${updated.businessName}" mis à jour dans Firestore.`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Erreur lors de la mise à jour du partenaire.',
+      });
+    } finally {
+      setSavingPartnerEdit(false);
     }
   };
 
@@ -546,6 +765,127 @@ export const AdminSpace: React.FC = () => {
       setBanner({
         type: 'error',
         text: err instanceof Error ? err.message : 'Erreur',
+      });
+    }
+  };
+
+  // Gestion Admins Handlers
+  const handleCreateAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBanner(null);
+    setSavingAdminAction(true);
+    try {
+      const created = await createAdminByAdmin({
+        actor: effectiveAdmin,
+        fullName: newAdminName,
+        phone: newAdminPhone,
+        contactEmail: newAdminEmail || undefined,
+        tempPassword: newAdminPassword,
+      });
+      setShowCreateAdminModal(false);
+      setNewAdminName('');
+      setNewAdminPhone('');
+      setNewAdminEmail('');
+      setNewAdminPassword('');
+      setBanner({
+        type: 'success',
+        text: `Administrateur "${created.fullName}" créé dans /admins et /users sans interrompre votre session.`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Impossible de créer l’administrateur.',
+      });
+    } finally {
+      setSavingAdminAction(false);
+    }
+  };
+
+  const handlePromoteUserToAdmin = async (user: UserProfile) => {
+    if (
+      !window.confirm(
+        `Confirmer l’attribution des droits administrateur à "${user.fullName}" (+${user.phone}) ?`
+      )
+    ) {
+      return;
+    }
+    setBanner(null);
+    setSavingAdminAction(true);
+    try {
+      const promoted = await promoteUserToAdmin(effectiveAdmin, user.uid);
+      setShowPromoteAdminModal(false);
+      setPromoteSearch('');
+      setBanner({
+        type: 'success',
+        text: `"${promoted.fullName}" dispose désormais des privilèges administrateur.`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Impossible de promouvoir ce compte.',
+      });
+    } finally {
+      setSavingAdminAction(false);
+    }
+  };
+
+  const openEditAdminModal = (adm: AdminRecord) => {
+    const linkedUser = users.find((u) => u.uid === adm.uid);
+    setEditingAdminRecord(adm);
+    setEditAdminName(adm.fullName);
+    setEditAdminEmail(adm.email);
+    setEditAdminPhone(linkedUser?.phone || '');
+  };
+
+  const handleSaveAdminEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAdminRecord) return;
+    setBanner(null);
+    setSavingAdminAction(true);
+    try {
+      const updated = await updateAdminByAdmin(effectiveAdmin, editingAdminRecord.uid, {
+        fullName: editAdminName,
+        email: editAdminEmail,
+        phone: editAdminPhone || undefined,
+      });
+      setEditingAdminRecord(null);
+      setBanner({
+        type: 'success',
+        text: `Compte administrateur "${updated.fullName}" mis à jour.`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Erreur lors de la modification.',
+      });
+    } finally {
+      setSavingAdminAction(false);
+    }
+  };
+
+  const handleRevokeAdmin = async (adm: AdminRecord) => {
+    if (
+      !window.confirm(
+        `Révoquer l’accès administrateur de "${adm.fullName}" ? Ce compte repassera en rôle client.`
+      )
+    ) {
+      return;
+    }
+    setBanner(null);
+    try {
+      await revokeAdminByAdmin(effectiveAdmin, adm.uid);
+      setBanner({
+        type: 'success',
+        text: `Droits administrateur révoqués pour "${adm.fullName}".`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Impossible de révoquer cet administrateur.',
       });
     }
   };
@@ -672,9 +1012,11 @@ export const AdminSpace: React.FC = () => {
 
   if (!effectiveAdmin || effectiveAdmin.role !== 'admin') {
     return (
-      <div className="max-w-md mx-auto py-16 px-4 text-center space-y-3 bg-white rounded-2xl border border-slate-200 mt-8">
-        <h2 className="text-base font-bold text-slate-900">Console d'administration réservée</h2>
-        <p className="text-xs text-slate-500">
+      <div className="max-w-md mx-auto py-16 px-4 text-center space-y-3 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 mt-8">
+        <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+          Console d&apos;administration réservée
+        </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
           Vous devez être connecté avec un compte administrateur validé dans Firestore pour accéder à cette interface.
         </p>
       </div>
@@ -684,18 +1026,22 @@ export const AdminSpace: React.FC = () => {
   return (
     <div className="space-y-8">
       {/* En-tête et onglets */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-slate-200">
+      <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-slate-200 dark:border-slate-800">
           <div className="flex flex-col sm:flex-row sm:items-center gap-4">
             <div>
-              <p className="text-xs font-semibold text-emerald-700">
+              <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                 Supervision Pilote Niamey · Base Cloud Firestore
               </p>
-              <h1 className="text-2xl font-bold text-slate-900 mt-1">
+              <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">
                 Administration MS-Bukata
               </h1>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Connecté en tant que Super Administrateur ({effectiveAdmin.phone ? formatNigerPhoneDisplay(effectiveAdmin.phone) : (effectiveAdmin.fullName || 'Administrateur')})
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Connecté en tant que Super Administrateur (
+                {effectiveAdmin.phone
+                  ? formatNigerPhoneDisplay(effectiveAdmin.phone)
+                  : effectiveAdmin.fullName || 'Administrateur'}
+                )
               </p>
             </div>
 
@@ -703,16 +1049,16 @@ export const AdminSpace: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowPasswordModal(true)}
-                className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors flex items-center gap-1.5 self-start cursor-pointer shadow-2xs"
+                className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl transition-colors flex items-center gap-1.5 self-start cursor-pointer shadow-2xs"
               >
-                <KeyRound className="w-3.5 h-3.5 text-slate-600" />
+                <KeyRound className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
                 <span>Changer mon mot de passe admin</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowCreateFiliereModal(true)}
-                className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl transition-colors flex items-center gap-1.5 self-start cursor-pointer shadow-2xs"
+                className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 rounded-xl transition-colors flex items-center gap-1.5 self-start cursor-pointer shadow-2xs"
               >
                 <Plus className="w-4 h-4" />
                 <span>Ajouter un service</span>
@@ -720,11 +1066,12 @@ export const AdminSpace: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl overflow-x-auto">
             {(
               [
                 ['dashboard', 'Vue d’ensemble'],
                 ['partners', `Partenaires (${partners.length})`],
+                ['admins', `Admins (${admins.length})`],
                 ['clients', `Clients (${users.filter((u) => u.role === 'client').length})`],
                 ['services', `Services (${requests.length})`],
                 ['commissions', 'Commissions'],
@@ -738,8 +1085,8 @@ export const AdminSpace: React.FC = () => {
                 onClick={() => setActiveTab(tabKey)}
                 className={`min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   activeTab === tabKey
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
                 {tabLabel}
@@ -749,30 +1096,30 @@ export const AdminSpace: React.FC = () => {
         </div>
 
         <div className="mt-6 grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-            <p className="text-xs text-slate-500">Volume déclaré</p>
-            <p className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-900">
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+            <p className="text-xs text-slate-500 dark:text-slate-400">Volume déclaré</p>
+            <p className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
               {totalDeclaredVolume.toLocaleString('fr-FR')} FCFA
             </p>
           </div>
 
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-            <p className="text-xs text-slate-500">Commissions à encaisser</p>
-            <p className="mt-1 text-xl font-bold font-mono tabular-nums text-amber-800">
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+            <p className="text-xs text-slate-500 dark:text-slate-400">Commissions à encaisser</p>
+            <p className="mt-1 text-xl font-bold font-mono tabular-nums text-amber-800 dark:text-amber-400">
               {totalUnpaidCommissions.toLocaleString('fr-FR')} FCFA
             </p>
           </div>
 
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-            <p className="text-xs text-slate-500">Commissions encaissées</p>
-            <p className="mt-1 text-xl font-bold font-mono tabular-nums text-emerald-700">
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+            <p className="text-xs text-slate-500 dark:text-slate-400">Commissions encaissées</p>
+            <p className="mt-1 text-xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
               {totalPaidCommissions.toLocaleString('fr-FR')} FCFA
             </p>
           </div>
 
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-            <p className="text-xs text-slate-500">Alertes &gt;48h</p>
-            <p className="mt-1 text-xl font-bold font-mono tabular-nums text-red-700">
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+            <p className="text-xs text-slate-500 dark:text-slate-400">Alertes &gt;48h</p>
+            <p className="mt-1 text-xl font-bold font-mono tabular-nums text-red-700 dark:text-red-400">
               {overdue48hList.length}
             </p>
           </div>
@@ -782,14 +1129,14 @@ export const AdminSpace: React.FC = () => {
       {['partners', 'services', 'settings', 'requests', 'reviews'].some((name) =>
         collectionsStatus.find((c) => c.name === name && !c.exists)
       ) && (
-        <div className="p-4 sm:p-5 rounded-2xl border border-emerald-300 bg-emerald-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="p-4 sm:p-5 rounded-2xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
-            <Database className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+            <Database className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
             <div className="text-xs space-y-1">
-              <p className="font-bold text-slate-900 text-sm">
+              <p className="font-bold text-slate-900 dark:text-slate-100 text-sm">
                 Collections Firestore à matérialiser dans {firebaseConfig.firestoreDatabaseId}
               </p>
-              <p className="text-slate-700">
+              <p className="text-slate-700 dark:text-slate-300">
                 Manquantes actuellement :{' '}
                 <span className="font-mono font-semibold">
                   {['partners', 'services', 'settings', 'requests', 'reviews']
@@ -807,7 +1154,9 @@ export const AdminSpace: React.FC = () => {
             className="min-h-[42px] px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl flex items-center gap-2 shrink-0 cursor-pointer disabled:opacity-50"
           >
             <Plus className="w-4 h-4" />
-            <span>{collectionsLoading ? 'Création en cours...' : 'Créer les 5 collections Firestore'}</span>
+            <span>
+              {collectionsLoading ? 'Création en cours...' : 'Créer les 5 collections Firestore'}
+            </span>
           </button>
         </div>
       )}
@@ -816,14 +1165,14 @@ export const AdminSpace: React.FC = () => {
         <div
           className={`p-4 rounded-xl border flex items-center gap-2.5 text-sm font-medium ${
             banner.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
-              : 'bg-red-50 border-red-200 text-red-900'
+              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-200'
+              : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-900 dark:text-red-200'
           }`}
         >
           {banner.type === 'success' ? (
-            <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+            <CheckCircle2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
           ) : (
-            <AlertTriangle className="w-5 h-5 text-red-600 shrink-0" />
+            <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0" />
           )}
           <span>{banner.text}</span>
         </div>
@@ -833,17 +1182,17 @@ export const AdminSpace: React.FC = () => {
       {activeTab === 'dashboard' && (
         <div className="space-y-8">
           {overdue48hList.length > 0 && (
-            <section className="bg-white rounded-2xl border border-amber-300 p-6 space-y-4">
+            <section className="bg-white dark:bg-slate-900 rounded-2xl border border-amber-300 dark:border-amber-800 p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <ShieldAlert className="w-5 h-5 text-amber-700" />
-                  <h2 className="text-base font-bold text-slate-900">
+                  <ShieldAlert className="w-5 h-5 text-amber-700 dark:text-amber-400" />
+                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                     Dépassement du délai de déclaration 48h ({overdue48hList.length})
                   </h2>
                 </div>
               </div>
 
-              <div className="divide-y divide-slate-200">
+              <div className="divide-y divide-slate-200 dark:divide-slate-800">
                 {overdue48hList.map((req) => {
                   const elapsed = getHoursElapsedSinceStart(req);
                   return (
@@ -852,12 +1201,12 @@ export const AdminSpace: React.FC = () => {
                       className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="text-xs space-y-1">
-                        <p className="font-semibold text-slate-900">
+                        <p className="font-semibold text-slate-900 dark:text-slate-100">
                           #{req.id} · {req.partnerBusinessName}
                         </p>
-                        <p className="text-slate-600">
+                        <p className="text-slate-600 dark:text-slate-400">
                           Client : {req.clientName} ·{' '}
-                          <strong className="font-mono tabular-nums text-red-700">
+                          <strong className="font-mono tabular-nums text-red-700 dark:text-red-400">
                             {elapsed}h écoulées
                           </strong>
                         </p>
@@ -872,7 +1221,7 @@ export const AdminSpace: React.FC = () => {
                           )}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center gap-1"
+                          className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-lg flex items-center gap-1"
                         >
                           <MessageCircle className="w-3.5 h-3.5" />
                           <span>WhatsApp</span>
@@ -893,39 +1242,98 @@ export const AdminSpace: React.FC = () => {
           )}
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white rounded-2xl border border-slate-200 p-6">
-              <h2 className="text-base font-bold text-slate-900">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6">
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                 Demandes par verticale
               </h2>
               <div className="h-64 mt-4">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={verticalStatsData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="name" tick={{ fontSize: 12 }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
-                    <Tooltip />
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      stroke={isDark ? '#334155' : '#e2e8f0'}
+                    />
+                    <XAxis
+                      dataKey="name"
+                      tick={{ fontSize: 12, fill: isDark ? '#94a3b8' : '#475569' }}
+                      stroke={isDark ? '#475569' : '#cbd5e1'}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tick={{ fontSize: 12, fill: isDark ? '#94a3b8' : '#475569' }}
+                      stroke={isDark ? '#475569' : '#cbd5e1'}
+                    />
+                    <Tooltip
+                      cursor={{ fill: isDark ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.05)' }}
+                      contentStyle={{
+                        backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                        borderColor: isDark ? '#334155' : '#e2e8f0',
+                        borderRadius: '0.75rem',
+                        color: isDark ? '#f8fafc' : '#0f172a',
+                        fontSize: '12px',
+                      }}
+                    />
                     <Legend wrapperStyle={{ fontSize: '12px' }} />
-                    <Bar dataKey="totalDemandes" name="Total" fill="#0f172a" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="terminees" name="Terminées" fill="#059669" radius={[6, 6, 0, 0]} />
+                    <Bar
+                      dataKey="totalDemandes"
+                      name="Total"
+                      fill={isDark ? '#38bdf8' : '#0f172a'}
+                      radius={[6, 6, 0, 0]}
+                    />
+                    <Bar
+                      dataKey="terminees"
+                      name="Terminées"
+                      fill={isDark ? '#10b981' : '#059669'}
+                      radius={[6, 6, 0, 0]}
+                    />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200 p-6">
-              <h2 className="text-base font-bold text-slate-900">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6">
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                 Commissions (FCFA)
               </h2>
               <div className="h-64 mt-4">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={verticalStatsData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="name" tick={{ fontSize: 12 }} />
-                    <YAxis tick={{ fontSize: 12 }} />
-                    <Tooltip />
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      stroke={isDark ? '#334155' : '#e2e8f0'}
+                    />
+                    <XAxis
+                      dataKey="name"
+                      tick={{ fontSize: 12, fill: isDark ? '#94a3b8' : '#475569' }}
+                      stroke={isDark ? '#475569' : '#cbd5e1'}
+                    />
+                    <YAxis
+                      tick={{ fontSize: 12, fill: isDark ? '#94a3b8' : '#475569' }}
+                      stroke={isDark ? '#475569' : '#cbd5e1'}
+                    />
+                    <Tooltip
+                      cursor={{ fill: isDark ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.05)' }}
+                      contentStyle={{
+                        backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                        borderColor: isDark ? '#334155' : '#e2e8f0',
+                        borderRadius: '0.75rem',
+                        color: isDark ? '#f8fafc' : '#0f172a',
+                        fontSize: '12px',
+                      }}
+                    />
                     <Legend wrapperStyle={{ fontSize: '12px' }} />
-                    <Bar dataKey="commissionsDues" name="Dues" fill="#d97706" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="commissionsReglees" name="Réglées" fill="#059669" radius={[6, 6, 0, 0]} />
+                    <Bar
+                      dataKey="commissionsDues"
+                      name="Dues"
+                      fill={isDark ? '#f59e0b' : '#d97706'}
+                      radius={[6, 6, 0, 0]}
+                    />
+                    <Bar
+                      dataKey="commissionsReglees"
+                      name="Réglées"
+                      fill={isDark ? '#10b981' : '#059669'}
+                      radius={[6, 6, 0, 0]}
+                    />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -934,57 +1342,161 @@ export const AdminSpace: React.FC = () => {
         </div>
       )}
 
-      {/* Onglet 2 : Partenaires */}
+      {/* Onglet 2 : Partenaires (Création, Recherche, Modification, Suspension) */}
       {activeTab === 'partners' && (
-        <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
             <div>
-              <h2 className="text-lg font-bold text-slate-900">
-                Partenaires professionnels ({partners.length})
+              <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                Gestion des comptes partenaires ({partners.length})
               </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Créez, modifiez les fiches métiers, ajustez les commissions personnalisées ou suspendez les prestataires.
+              </p>
             </div>
             <button
               type="button"
               onClick={() => setShowCreatePartnerModal(true)}
-              className="min-h-[42px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl flex items-center gap-2 cursor-pointer"
+              className="min-h-[42px] px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl flex items-center gap-2 cursor-pointer shrink-0"
             >
               <UserPlus className="w-4 h-4" />
               <span>Nouveau compte partenaire</span>
             </button>
           </div>
 
-          <div className="divide-y divide-slate-200">
-            {partners.length === 0 ? (
-              <p className="py-12 text-center text-xs text-slate-500">
-                Aucun compte partenaire enregistré dans la base Firestore.
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={partnerSearch}
+                onChange={(e) => setPartnerSearch(e.target.value)}
+                placeholder="Rechercher par entreprise, nom, téléphone ou zone..."
+                className="w-full min-h-[38px] pl-9 pr-3 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto">
+              {(
+                [
+                  ['all', `Tous (${partners.length})`],
+                  ['actif', `Actifs (${partners.filter((p) => p.status === 'actif').length})`],
+                  [
+                    'en_validation',
+                    `En validation (${partners.filter((p) => p.status === 'en_validation').length})`,
+                  ],
+                  [
+                    'suspendu',
+                    `Suspendus (${partners.filter((p) => p.status === 'suspendu').length})`,
+                  ],
+                ] as const
+              ).map(([st, label]) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setPartnerStatusFilter(st)}
+                  className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg border whitespace-nowrap shrink-0 cursor-pointer ${
+                    partnerStatusFilter === st
+                      ? 'bg-slate-900 dark:bg-emerald-600 text-white border-slate-900 dark:border-emerald-600'
+                      : 'bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-200 dark:divide-slate-800">
+            {filteredPartners.length === 0 ? (
+              <p className="py-12 text-center text-xs text-slate-500 dark:text-slate-400">
+                Aucun compte partenaire ne correspond à ce filtre.
               </p>
             ) : (
-              partners.map((p, idx) => {
+              filteredPartners.map((p, idx) => {
                 const docKey = String(p.uid || idx);
                 const statusLabel = (p.status || 'en_validation').toUpperCase();
+                const effectiveRate =
+                  typeof p.customCommissionRate === 'number'
+                    ? p.customCommissionRate
+                    : getDefaultCommissionForVertical(p.verticalId);
+
                 return (
                   <div
                     key={docKey}
                     className="py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                   >
-                    <div className="space-y-1 max-w-3xl">
+                    <div className="space-y-1.5 max-w-3xl">
                       <div className="flex items-center flex-wrap gap-2 text-xs">
-                        <span className="font-bold text-sm text-slate-900">
+                        <span className="font-bold text-sm text-slate-900 dark:text-slate-100">
                           {p.businessName || '(Fiche sans nom commercial)'}
                         </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-slate-500">{p.fullName || '—'}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums text-slate-500">+{p.phone || '—'}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className={`font-semibold ${p.status === 'actif' ? 'text-emerald-700' : p.status === 'suspendu' ? 'text-red-700' : 'text-amber-700'}`}>
+                        <span className="text-slate-400" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="text-slate-600 dark:text-slate-300">{p.fullName || '—'}</span>
+                        <span className="text-slate-400" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          +{p.phone || '—'}
+                        </span>
+                        <span className="text-slate-400" aria-hidden="true">
+                          ·
+                        </span>
+                        <span
+                          className={`font-semibold ${
+                            p.status === 'actif'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : p.status === 'suspendu'
+                              ? 'text-red-700 dark:text-red-400'
+                              : 'text-amber-700 dark:text-amber-400'
+                          }`}
+                        >
                           {statusLabel}
                         </span>
+                        {p.isExclusive && (
+                          <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-semibold">
+                            Exclusif
+                          </span>
+                        )}
+                        {p.warningCount > 0 && (
+                          <span className="px-2 py-0.5 rounded bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800 text-[10px] font-mono font-semibold">
+                            {p.warningCount}/3 avert.
+                          </span>
+                        )}
                       </div>
-                      <p className="text-xs text-slate-600">{p.bio || 'Aucune biographie renseignée.'}</p>
+
+                      <div className="flex items-center flex-wrap gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          {getServiceShortTitle(p.verticalId)}
+                        </span>
+                        <span>·</span>
+                        <span className="font-mono">
+                          Commission : {effectiveRate}%
+                          {typeof p.customCommissionRate === 'number' ? ' (perso.)' : ' (grille)'}
+                        </span>
+                        <span>·</span>
+                        <span>Tarif : {p.indicativePriceLabel || 'Sur devis'}</span>
+                        <span>·</span>
+                        <span>Zones : {(p.zones || []).join(', ') || 'Niamey'}</span>
+                      </div>
+
+                      <p className="text-xs text-slate-600 dark:text-slate-400">
+                        {p.bio || 'Aucune biographie renseignée.'}
+                      </p>
                     </div>
 
                     <div className="flex items-center flex-wrap gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openEditPartnerModal(p)}
+                        className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-lg flex items-center gap-1 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Modifier</span>
+                      </button>
+
                       {p.status !== 'actif' && (
                         <button
                           type="button"
@@ -999,7 +1511,7 @@ export const AdminSpace: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => handlePartnerStatusChange(String(p.uid), 'suspendu')}
-                          className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-red-700 bg-white border border-slate-200 hover:bg-red-50 rounded-lg flex items-center gap-1 cursor-pointer"
+                          className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-red-700 dark:text-red-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg flex items-center gap-1 cursor-pointer"
                         >
                           <UserX className="w-3.5 h-3.5" />
                           <span>Suspendre</span>
@@ -1008,12 +1520,16 @@ export const AdminSpace: React.FC = () => {
                       <button
                         type="button"
                         onClick={async () => {
-                          if (window.confirm(`Supprimer ce document partenaire (${p.businessName || docKey}) ?`)) {
+                          if (
+                            window.confirm(
+                              `Supprimer ce document partenaire (${p.businessName || docKey}) ?`
+                            )
+                          ) {
                             await deletePartnerByAdmin(effectiveAdmin, String(p.uid));
                             loadAdminData();
                           }
                         }}
-                        className="min-h-[38px] px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-red-700 bg-white border border-slate-200 hover:bg-red-50 rounded-lg flex items-center gap-1 cursor-pointer"
+                        className="min-h-[38px] px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg flex items-center gap-1 cursor-pointer"
                         title="Supprimer ce partenaire"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1027,16 +1543,147 @@ export const AdminSpace: React.FC = () => {
         </section>
       )}
 
+      {/* Onglet Administrateurs */}
+      {activeTab === 'admins' && (
+        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-slate-900 dark:bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <Shield className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                  Comptes administrateurs ({admins.length})
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Synchronisés entre <span className="font-mono">/admins/&#123;uid&#125;</span> et{' '}
+                  <span className="font-mono">/users/&#123;uid&#125;</span>. Le Super Admin principal est protégé contre toute révocation.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPromoteAdminModal(true)}
+                className="min-h-[40px] px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl flex items-center gap-1.5 cursor-pointer"
+              >
+                <UserCog className="w-4 h-4" />
+                <span>Promouvoir un compte existant</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCreateAdminModal(true)}
+                className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 rounded-xl flex items-center gap-1.5 cursor-pointer"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>Nouvel administrateur</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-200 dark:divide-slate-800">
+            {admins.length === 0 ? (
+              <p className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                Aucun document dans /admins pour le moment.
+              </p>
+            ) : (
+              admins.map((adm) => {
+                const linkedUser = users.find((u) => u.uid === adm.uid);
+                const isSelf = adm.uid === effectiveAdmin.uid;
+                const isSuperAdmin = adm.email.toLowerCase() === SUPER_ADMIN_EMAIL;
+                const cannotRevoke = isSelf || isSuperAdmin;
+
+                return (
+                  <div
+                    key={adm.uid}
+                    className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-sm text-slate-900 dark:text-slate-100">
+                          {adm.fullName}
+                        </span>
+                        {isSuperAdmin && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 text-[10px] font-semibold flex items-center gap-1">
+                            <ShieldCheck className="w-3 h-3" />
+                            <span>Super Admin principal</span>
+                          </span>
+                        )}
+                        {isSelf && (
+                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] font-semibold">
+                            Session actuelle
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center flex-wrap gap-2 text-slate-600 dark:text-slate-400">
+                        <span className="font-mono">{adm.email}</span>
+                        {linkedUser?.phone && (
+                          <>
+                            <span>·</span>
+                            <span className="font-mono tabular-nums">
+                              +{linkedUser.phone}
+                            </span>
+                          </>
+                        )}
+                        <span>·</span>
+                        <span>
+                          Créé le{' '}
+                          {adm.createdAt
+                            ? new Date(adm.createdAt).toLocaleDateString('fr-FR')
+                            : '—'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
+                        UID : {adm.uid}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openEditAdminModal(adm)}
+                        className="min-h-[36px] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-lg flex items-center gap-1 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Modifier</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={cannotRevoke}
+                        onClick={() => handleRevokeAdmin(adm)}
+                        title={
+                          isSuperAdmin
+                            ? 'Le Super Admin principal ne peut pas être révoqué'
+                            : isSelf
+                            ? 'Vous ne pouvez pas révoquer votre propre accès'
+                            : 'Révoquer les droits administrateur'
+                        }
+                        className="min-h-[36px] px-3 py-1.5 text-xs font-semibold text-red-700 dark:text-red-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <UserX className="w-3.5 h-3.5" />
+                        <span>Révoquer</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
+      )}
+
       {/* Onglet 3 : Commissions */}
       {activeTab === 'commissions' && (
         <div className="space-y-8">
-          <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-            <h2 className="text-lg font-bold text-slate-900">
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
               Commissions par partenaire
             </h2>
-            <div className="divide-y divide-slate-200">
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
               {partners.length === 0 ? (
-                <p className="py-8 text-center text-xs text-slate-500">
+                <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
                   Aucun partenaire enregistré pour le suivi des commissions.
                 </p>
               ) : (
@@ -1046,9 +1693,15 @@ export const AdminSpace: React.FC = () => {
                     className="py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                   >
                     <div className="space-y-1">
-                      <p className="font-bold text-sm text-slate-900">{p.businessName}</p>
-                      <p className="text-xs font-mono tabular-nums text-slate-600">
-                        Total dû : <strong className="text-amber-800">{p.stats.unpaidCommissionTotal.toLocaleString('fr-FR')} FCFA</strong> · Réglé : {p.stats.paidCommissionTotal.toLocaleString('fr-FR')} FCFA
+                      <p className="font-bold text-sm text-slate-900 dark:text-slate-100">
+                        {p.businessName}
+                      </p>
+                      <p className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                        Total dû :{' '}
+                        <strong className="text-amber-800 dark:text-amber-400">
+                          {p.stats.unpaidCommissionTotal.toLocaleString('fr-FR')} FCFA
+                        </strong>{' '}
+                        · Réglé : {p.stats.paidCommissionTotal.toLocaleString('fr-FR')} FCFA
                       </p>
                     </div>
 
@@ -1056,7 +1709,7 @@ export const AdminSpace: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleMarkAllPartnerPaid(p.uid, p.businessName)}
-                        className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg flex items-center gap-1.5 cursor-pointer"
+                        className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 rounded-lg flex items-center gap-1.5 cursor-pointer"
                       >
                         <Wallet className="w-3.5 h-3.5" />
                         <span>Marquer tout réglé</span>
@@ -1068,13 +1721,49 @@ export const AdminSpace: React.FC = () => {
             </div>
           </section>
 
-          <section className="bg-white rounded-2xl border border-slate-200 p-6">
-            <h2 className="text-base font-bold text-slate-900">
+          {unpaidCommissionRequests.length > 0 && (
+            <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                Commissions individuelles en attente ({unpaidCommissionRequests.length})
+              </h2>
+              <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                {unpaidCommissionRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="space-y-0.5">
+                      <p className="font-bold text-slate-900 dark:text-slate-100">
+                        #{req.id} · {req.partnerBusinessName} ({getServiceShortTitle(req.verticalId)})
+                      </p>
+                      <p className="text-slate-600 dark:text-slate-400 font-mono tabular-nums">
+                        Montant déclaré : {(req.declaredAmount || 0).toLocaleString('fr-FR')} FCFA ·
+                        Commission ({req.commissionRate || 0}%) :{' '}
+                        <strong className="text-amber-800 dark:text-amber-400">
+                          {(req.commissionAmount || 0).toLocaleString('fr-FR')} FCFA
+                        </strong>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleMarkSingleCommissionPaid(req.id)}
+                      className="min-h-[36px] px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg cursor-pointer shrink-0"
+                    >
+                      Marquer réglée
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6">
+            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
               Grille de commission (settings/commissions)
             </h2>
             <form onSubmit={handleSaveCommissionGrid} className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                <label className="block text-xs font-semibold text-slate-800">
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
                   Services informatiques
                 </label>
                 <div className="mt-2 flex items-center gap-2">
@@ -1082,14 +1771,14 @@ export const AdminSpace: React.FC = () => {
                     type="number"
                     value={itRateInput}
                     onChange={(e) => setItRateInput(e.target.value)}
-                    className="w-20 min-h-[40px] px-3 font-mono font-bold text-sm border border-slate-300 rounded-lg bg-white"
+                    className="w-20 min-h-[40px] px-3 font-mono font-bold text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   />
-                  <span className="text-xs font-mono">%</span>
+                  <span className="text-xs font-mono text-slate-700 dark:text-slate-300">%</span>
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                <label className="block text-xs font-semibold text-slate-800">
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
                   Encadrement scolaire
                 </label>
                 <div className="mt-2 flex items-center gap-2">
@@ -1097,14 +1786,14 @@ export const AdminSpace: React.FC = () => {
                     type="number"
                     value={tutRateInput}
                     onChange={(e) => setTutRateInput(e.target.value)}
-                    className="w-20 min-h-[40px] px-3 font-mono font-bold text-sm border border-slate-300 rounded-lg bg-white"
+                    className="w-20 min-h-[40px] px-3 font-mono font-bold text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   />
-                  <span className="text-xs font-mono">%</span>
+                  <span className="text-xs font-mono text-slate-700 dark:text-slate-300">%</span>
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                <label className="block text-xs font-semibold text-slate-800">
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
                   Dépannage électrique
                 </label>
                 <div className="mt-2 flex items-center gap-2">
@@ -1112,16 +1801,18 @@ export const AdminSpace: React.FC = () => {
                     type="number"
                     value={elecDefaultInput}
                     onChange={(e) => setElecDefaultInput(e.target.value)}
-                    className="w-20 min-h-[40px] px-3 font-mono font-bold text-sm border border-slate-300 rounded-lg bg-white"
+                    className="w-20 min-h-[40px] px-3 font-mono font-bold text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   />
-                  <span className="text-xs font-mono">% (10 à 12%)</span>
+                  <span className="text-xs font-mono text-slate-700 dark:text-slate-300">
+                    % (10 à 12%)
+                  </span>
                 </div>
               </div>
 
               <div className="md:col-span-3 flex justify-end">
                 <button
                   type="submit"
-                  className="min-h-[42px] px-4 py-2 bg-slate-900 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                  className="min-h-[42px] px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg cursor-pointer"
                 >
                   Enregistrer la grille
                 </button>
@@ -1133,17 +1824,17 @@ export const AdminSpace: React.FC = () => {
 
       {/* Onglet 4 : Litiges */}
       {activeTab === 'disputes' && (
-        <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
           <div className="flex items-center gap-2">
-            <Scale className="w-5 h-5 text-slate-800" />
-            <h2 className="text-lg font-bold text-slate-900">
+            <Scale className="w-5 h-5 text-slate-800 dark:text-slate-200" />
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
               Litiges ({disputes.length})
             </h2>
           </div>
 
-          <div className="divide-y divide-slate-200">
+          <div className="divide-y divide-slate-200 dark:divide-slate-800">
             {disputes.length === 0 ? (
-              <p className="py-8 text-center text-xs text-slate-500">
+              <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
                 Aucun litige signalé pour le moment.
               </p>
             ) : (
@@ -1153,10 +1844,10 @@ export const AdminSpace: React.FC = () => {
                   className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs"
                 >
                   <div>
-                    <p className="font-bold text-slate-900">
+                    <p className="font-bold text-slate-900 dark:text-slate-100">
                       #{d.id} · Demande #{d.requestId} ({d.status})
                     </p>
-                    <p className="text-slate-600 mt-1">{d.reason}</p>
+                    <p className="text-slate-600 dark:text-slate-400 mt-1">{d.reason}</p>
                   </div>
                   <button
                     type="button"
@@ -1165,7 +1856,7 @@ export const AdminSpace: React.FC = () => {
                       setResolutionStatus('resolu_client');
                       setResolutionNote(d.adminResolutionNote || '');
                     }}
-                    className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer shrink-0"
+                    className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 rounded-lg cursor-pointer shrink-0"
                   >
                     Statuer
                   </button>
@@ -1178,21 +1869,23 @@ export const AdminSpace: React.FC = () => {
 
       {/* Onglet Clients Connectés */}
       {activeTab === 'clients' && (
-        <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-lg font-bold text-slate-900">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                 Clients inscrits et connectés ({users.filter((u) => u.role === 'client').length})
               </h2>
-              <p className="text-xs text-slate-500 mt-1">
-                Liste de tous les clients ayant créé un compte ou s'étant connectés sur la plateforme.
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Liste de tous les clients ayant créé un compte ou s&apos;étant connectés sur la plateforme.
               </p>
             </div>
           </div>
 
-          <div className="divide-y divide-slate-200">
+          <div className="divide-y divide-slate-200 dark:divide-slate-800">
             {users.filter((u) => u.role === 'client').length === 0 ? (
-              <p className="py-6 text-xs text-slate-500 text-center">Aucun client enregistré pour le moment.</p>
+              <p className="py-6 text-xs text-slate-500 dark:text-slate-400 text-center">
+                Aucun client enregistré pour le moment.
+              </p>
             ) : (
               users
                 .filter((u) => u.role === 'client')
@@ -1208,34 +1901,44 @@ export const AdminSpace: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setInspectingClient(client)}
-                            className="font-bold text-slate-900 text-sm hover:underline text-left cursor-pointer"
+                            className="font-bold text-slate-900 dark:text-slate-100 text-sm hover:underline text-left cursor-pointer"
                           >
                             {client.fullName}
                           </button>
                           <span className="text-slate-400">·</span>
-                          <span className="font-mono tabular-nums text-slate-600">+{client.phone}</span>
+                          <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                            +{client.phone}
+                          </span>
                           {client.niameyZone && (
                             <>
                               <span className="text-slate-400">·</span>
-                              <span className="bg-slate-100 px-2 py-0.5 rounded-md text-slate-700">{client.niameyZone}</span>
+                              <span className="bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md text-slate-700 dark:text-slate-300">
+                                {client.niameyZone}
+                              </span>
                             </>
                           )}
                         </div>
-                        <p className="text-slate-500">
-                          Email : {client.syntheticEmail} {client.recoveryEmail ? `(${client.recoveryEmail})` : ''} · Inscription : {client.createdAt ? new Date(client.createdAt).toLocaleDateString('fr-FR') : 'Session active'}
+                        <p className="text-slate-500 dark:text-slate-400">
+                          Email : {client.syntheticEmail}{' '}
+                          {client.recoveryEmail ? `(${client.recoveryEmail})` : ''} · Inscription :{' '}
+                          {client.createdAt
+                            ? new Date(client.createdAt).toLocaleDateString('fr-FR')
+                            : 'Session active'}
                         </p>
                       </div>
                       <div className="shrink-0 flex items-center gap-3">
-                        <div className="bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg text-right">
-                          <p className="font-bold text-slate-900">{clientReqs.length} demande(s)</p>
-                          <p className="text-[10px] text-slate-500">effectuée(s)</p>
+                        <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 px-3 py-1.5 rounded-lg text-right">
+                          <p className="font-bold text-slate-900 dark:text-slate-100">
+                            {clientReqs.length} demande(s)
+                          </p>
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400">effectuée(s)</p>
                         </div>
                         <button
                           type="button"
                           onClick={() => setInspectingClient(client)}
-                          className="min-h-[38px] px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg cursor-pointer"
+                          className="min-h-[38px] px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-lg cursor-pointer"
                         >
-                          Voir profil & avis
+                          Voir profil &amp; avis
                         </button>
                       </div>
                     </div>
@@ -1248,13 +1951,13 @@ export const AdminSpace: React.FC = () => {
 
       {/* Onglet Services & Demandes */}
       {activeTab === 'services' && (
-        <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6">
+        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h2 className="text-lg font-bold text-slate-900">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                 Catalogue des prestations ({services.length}) &amp; Demandes ({requests.length})
               </h2>
-              <p className="text-xs text-slate-500 mt-1">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                 Classez vos prestations par catégorie, ajoutez de nouveaux métiers ou consultez les demandes soumises.
               </p>
             </div>
@@ -1275,7 +1978,7 @@ export const AdminSpace: React.FC = () => {
               <button
                 type="button"
                 onClick={openCreateCategoryModal}
-                className="min-h-[38px] px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-900 font-semibold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[38px] px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-slate-100 font-semibold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
               >
                 <FolderTree className="w-4 h-4" />
                 <span>Nouvelle catégorie</span>
@@ -1283,7 +1986,7 @@ export const AdminSpace: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowCreateFiliereModal(true)}
-                className="min-h-[38px] px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[38px] px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>Ajouter un service</span>
@@ -1292,13 +1995,13 @@ export const AdminSpace: React.FC = () => {
           </div>
 
           {/* Gestion des catégories Firestore (/serviceCategories) */}
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                   Catégories de services (/serviceCategories · {orderedCategoriesForAdmin.length})
                 </h3>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Définissez l’ordre d’affichage, le libellé et la disponibilité de chaque catégorie métier.
                 </p>
               </div>
@@ -1310,21 +2013,29 @@ export const AdminSpace: React.FC = () => {
                   <div
                     key={cat.id}
                     className={`p-3 rounded-lg border text-xs flex items-start justify-between gap-2 ${
-                      cat.isActive ? 'bg-white border-slate-200' : 'bg-slate-100 border-slate-200 opacity-75'
+                      cat.isActive
+                        ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700'
+                        : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 opacity-75'
                     }`}
                   >
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-mono text-[10px] font-bold text-slate-500">
+                        <span className="font-mono text-[10px] font-bold text-slate-500 dark:text-slate-400">
                           #{cat.order}
                         </span>
-                        <span className="font-bold text-slate-900 truncate">{cat.label}</span>
+                        <span className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                          {cat.label}
+                        </span>
                         {!cat.isActive && (
-                          <span className="text-[10px] font-semibold text-amber-700">Masquée</span>
+                          <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+                            Masquée
+                          </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-slate-500 line-clamp-1">{cat.description}</p>
-                      <p className="text-[10px] font-mono text-emerald-700 font-semibold">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
+                        {cat.description}
+                      </p>
+                      <p className="text-[10px] font-mono text-emerald-700 dark:text-emerald-400 font-semibold">
                         {count} prestation{count > 1 ? 's' : ''}
                       </p>
                     </div>
@@ -1332,7 +2043,7 @@ export const AdminSpace: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => openEditCategoryModal(cat)}
-                        className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md cursor-pointer"
+                        className="p-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md cursor-pointer"
                         title="Modifier cette catégorie"
                       >
                         <Pencil className="w-3.5 h-3.5" />
@@ -1341,7 +2052,7 @@ export const AdminSpace: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => handleDeleteCategory(cat)}
-                          className="p-1.5 text-red-600 hover:bg-red-50 rounded-md cursor-pointer"
+                          className="p-1.5 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-md cursor-pointer"
                           title="Supprimer cette catégorie vide"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1361,8 +2072,8 @@ export const AdminSpace: React.FC = () => {
               onClick={() => setServiceCategoryFilter('all')}
               className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-xl border whitespace-nowrap shrink-0 cursor-pointer ${
                 serviceCategoryFilter === 'all'
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-400'
+                  ? 'bg-slate-900 dark:bg-emerald-600 text-white border-slate-900 dark:border-emerald-600'
+                  : 'bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400'
               }`}
             >
               Toutes ({services.length})
@@ -1377,8 +2088,8 @@ export const AdminSpace: React.FC = () => {
                   onClick={() => setServiceCategoryFilter(cat.id)}
                   className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-xl border whitespace-nowrap shrink-0 cursor-pointer ${
                     serviceCategoryFilter === cat.id
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-400'
+                      ? 'bg-slate-900 dark:bg-emerald-600 text-white border-slate-900 dark:border-emerald-600'
+                      : 'bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400'
                   }`}
                 >
                   {cat.label} ({count})
@@ -1391,37 +2102,46 @@ export const AdminSpace: React.FC = () => {
             {filteredAdminServices.map((srv) => {
               const srvReqs = requests.filter((r) => r.verticalId === srv.id);
               return (
-                <div key={srv.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3 flex flex-col justify-between">
+                <div
+                  key={srv.id}
+                  className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-3 flex flex-col justify-between"
+                >
                   <div className="space-y-1.5">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <span className="text-[11px] font-semibold text-emerald-700 block">
+                        <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 block">
                           {srv.categoryLabel || 'Autres prestations'}
                         </span>
-                        <h3 className="font-bold text-slate-900 text-sm mt-0.5">{srv.title}</h3>
+                        <h3 className="font-bold text-slate-900 dark:text-slate-100 text-sm mt-0.5">
+                          {srv.title}
+                        </h3>
                       </div>
                       {services.length > 1 && (
                         <button
                           type="button"
                           onClick={() => handleDeleteFiliere(srv.id, srv.title)}
-                          className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer shrink-0"
+                          className="p-1.5 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg transition-colors cursor-pointer shrink-0"
                           title="Supprimer ce service"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       )}
                     </div>
-                    <p className="text-xs text-slate-600 line-clamp-2">{srv.description}</p>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2">
+                      {srv.description}
+                    </p>
                   </div>
 
-                  <div className="space-y-2 pt-2 border-t border-slate-200 text-xs">
+                  <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <label className="text-[11px] text-slate-500 shrink-0">Catégorie :</label>
+                      <label className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                        Catégorie :
+                      </label>
                       <select
                         value={srv.categoryId || 'autres'}
                         onChange={(e) => handleReclassifyService(srv.id, e.target.value)}
                         aria-label={`Catégorie de ${srv.title}`}
-                        className="min-h-[30px] max-w-[190px] px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 rounded-lg text-slate-700"
+                        className="min-h-[30px] max-w-[190px] px-2 py-1 text-[11px] font-medium bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200"
                       >
                         {categoriesList.map((cat) => (
                           <option key={cat.id} value={cat.id}>
@@ -1431,8 +2151,10 @@ export const AdminSpace: React.FC = () => {
                       </select>
                     </div>
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-slate-700">{srv.billingModelLabel}</span>
-                      <span className="font-mono tabular-nums text-slate-900 font-bold">
+                      <span className="font-semibold text-slate-700 dark:text-slate-300">
+                        {srv.billingModelLabel}
+                      </span>
+                      <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100 font-bold">
                         {srvReqs.length} demande{srvReqs.length > 1 ? 's' : ''}
                       </span>
                     </div>
@@ -1442,40 +2164,67 @@ export const AdminSpace: React.FC = () => {
             })}
           </div>
 
-          <div className="pt-4 border-t border-slate-200 space-y-3">
-            <h3 className="text-sm font-bold text-slate-900">Toutes les demandes de prestations enregistrées</h3>
-            <div className="divide-y divide-slate-200">
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              Toutes les demandes de prestations enregistrées
+            </h3>
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
               {requests.length === 0 ? (
-                <p className="py-6 text-xs text-slate-500 text-center">Aucune demande de prestation enregistrée.</p>
+                <p className="py-6 text-xs text-slate-500 dark:text-slate-400 text-center">
+                  Aucune demande de prestation enregistrée.
+                </p>
               ) : (
                 requests.map((req) => (
-                  <div key={req.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div
+                    key={req.id}
+                    className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  >
                     <div className="space-y-1 max-w-2xl">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-slate-900">#{req.id} · {req.verticalId}</span>
+                        <span className="font-bold text-slate-900 dark:text-slate-100">
+                          #{req.id} · {req.verticalId}
+                        </span>
                         <span className="text-slate-400">·</span>
-                        <span className={`px-2 py-0.5 rounded-full font-semibold ${
-                          req.status === 'terminee' ? 'bg-emerald-100 text-emerald-800' :
-                          req.status === 'en_cours' ? 'bg-blue-100 text-blue-800' :
-                          req.status === 'acceptee' ? 'bg-indigo-100 text-indigo-800' :
-                          req.status === 'annulee' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'
-                        }`}>
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-semibold ${
+                            req.status === 'terminee'
+                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                              : req.status === 'en_cours'
+                              ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300'
+                              : req.status === 'acceptee'
+                              ? 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300'
+                              : req.status === 'annulee'
+                              ? 'bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300'
+                              : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                          }`}
+                        >
                           {req.status.toUpperCase()}
                         </span>
                         <span className="text-slate-400">·</span>
-                        <span className="bg-slate-100 px-2 py-0.5 rounded text-slate-700">{req.niameyZone}</span>
+                        <span className="bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded text-slate-700 dark:text-slate-300">
+                          {req.niameyZone}
+                        </span>
                       </div>
-                      <p className="text-slate-700">
-                        <strong>Client :</strong> {req.clientName} (+{req.clientPhone}) → <strong>Partenaire :</strong> {req.partnerBusinessName}
+                      <p className="text-slate-700 dark:text-slate-300">
+                        <strong>Client :</strong> {req.clientName} (+{req.clientPhone}) →{' '}
+                        <strong>Partenaire :</strong> {req.partnerBusinessName}
                       </p>
-                      <p className="text-slate-500 italic">"{req.description}"</p>
+                      <p className="text-slate-500 dark:text-slate-400 italic">
+                        &quot;{req.description}&quot;
+                      </p>
                     </div>
                     <div className="shrink-0 text-right space-y-1">
-                      <p className="font-mono font-bold text-slate-900">
-                        {req.declaredAmount ? `${req.declaredAmount.toLocaleString('fr-FR')} FCFA` : 'Non chiffré'}
+                      <p className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                        {req.declaredAmount
+                          ? `${req.declaredAmount.toLocaleString('fr-FR')} FCFA`
+                          : 'Non chiffré'}
                       </p>
-                      <p className="text-[10px] text-slate-400">
-                        {new Date(req.createdAt).toLocaleDateString('fr-FR')} {new Date(req.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                      <p className="text-[10px] text-slate-400 dark:text-slate-500">
+                        {new Date(req.createdAt).toLocaleDateString('fr-FR')}{' '}
+                        {new Date(req.createdAt).toLocaleTimeString('fr-FR', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
                       </p>
                     </div>
                   </div>
@@ -1489,18 +2238,27 @@ export const AdminSpace: React.FC = () => {
       {/* Onglet Collections Firebase */}
       {activeTab === 'collections' && (
         <div className="space-y-6">
-          <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-slate-900 dark:bg-emerald-600 text-white flex items-center justify-center shrink-0">
                   <Database className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900">
-                    Collections Cloud Firestore ({collectionsStatus.filter((c) => c.exists).length}/{collectionsStatus.length || 12} actives)
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                    Collections Cloud Firestore (
+                    {collectionsStatus.filter((c) => c.exists).length}/
+                    {collectionsStatus.length || 12} actives)
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Base connectée : <span className="font-mono font-semibold text-slate-700">{firebaseConfig.projectId}</span> / <span className="font-mono font-semibold text-emerald-700">{firebaseConfig.firestoreDatabaseId}</span>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Base connectée :{' '}
+                    <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+                      {firebaseConfig.projectId}
+                    </span>{' '}
+                    /{' '}
+                    <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                      {firebaseConfig.firestoreDatabaseId}
+                    </span>
                   </p>
                 </div>
               </div>
@@ -1510,16 +2268,18 @@ export const AdminSpace: React.FC = () => {
                   type="button"
                   onClick={refreshCollectionsInspector}
                   disabled={collectionsLoading}
-                  className="min-h-[40px] px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="min-h-[40px] px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${collectionsLoading ? 'animate-spin' : ''}`} />
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${collectionsLoading ? 'animate-spin' : ''}`}
+                  />
                   <span>Actualiser</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleInitializeCollections}
                   disabled={collectionsLoading}
-                  className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 rounded-xl flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Database className="w-3.5 h-3.5" />
                   <span>Initialiser services &amp; settings</span>
@@ -1536,8 +2296,16 @@ export const AdminSpace: React.FC = () => {
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed">
-              Dans Cloud Firestore, une collection n’apparaît dans la console Firebase qu’après l’enregistrement de son premier document. Les collections de configuration et système (<span className="font-mono text-slate-800">admins, users, settings, serviceCategories, services, zones, notifications, auditLogs</span>) sont créées via le bouton ci-dessus ; les collections métier (<span className="font-mono text-slate-800">partners, requests, reviews, disputes</span>) apparaissent dès le premier enregistrement réel.
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Dans Cloud Firestore, une collection n’apparaît dans la console Firebase qu’après l’enregistrement de son premier document. Les collections de configuration et système (
+              <span className="font-mono text-slate-800 dark:text-slate-100">
+                admins, users, settings, serviceCategories, services, zones, notifications, auditLogs
+              </span>
+              ) sont créées via le bouton ci-dessus ; les collections métier (
+              <span className="font-mono text-slate-800 dark:text-slate-100">
+                partners, requests, reviews, disputes
+              </span>
+              ) apparaissent dès le premier enregistrement réel.
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1546,48 +2314,58 @@ export const AdminSpace: React.FC = () => {
                   key={col.name}
                   className={`p-4 rounded-xl border text-xs space-y-2 ${
                     col.exists
-                      ? 'bg-emerald-50/40 border-emerald-200'
-                      : 'bg-slate-50 border-slate-200'
+                      ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/70'
+                      : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-bold text-slate-900 text-sm">/{col.name}</span>
+                    <span className="font-mono font-bold text-slate-900 dark:text-slate-100 text-sm">
+                      /{col.name}
+                    </span>
                     <span
                       className={`px-2 py-0.5 rounded-md font-semibold text-[11px] ${
                         col.exists
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-amber-100 text-amber-800'
+                          ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300'
+                          : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
                       }`}
                     >
                       {col.exists ? `${col.docCount} doc(s)` : 'En attente'}
                     </span>
                   </div>
-                  <p className="font-semibold text-slate-800">{col.label}</p>
-                  <p className="text-slate-500 leading-relaxed">{col.description}</p>
+                  <p className="font-semibold text-slate-800 dark:text-slate-200">{col.label}</p>
+                  <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {col.description}
+                  </p>
                 </div>
               ))}
             </div>
           </section>
 
-          <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-            <h3 className="text-base font-bold text-slate-900">
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
               Journal d’audit administratif (/auditLogs · {auditLogs.length})
             </h3>
-            <div className="divide-y divide-slate-200 max-h-80 overflow-y-auto">
+            <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-80 overflow-y-auto">
               {auditLogs.length === 0 ? (
-                <p className="py-6 text-xs text-slate-500 text-center">
+                <p className="py-6 text-xs text-slate-500 dark:text-slate-400 text-center">
                   Aucune entrée dans le journal d’audit pour le moment.
                 </p>
               ) : (
                 auditLogs.map((log) => (
-                  <div key={log.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div
+                    key={log.id}
+                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  >
                     <div className="space-y-0.5">
-                      <p className="font-mono font-bold text-slate-900">
-                        {log.action} · <span className="text-emerald-700">/{log.targetCollection}/{log.targetId}</span>
+                      <p className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                        {log.action} ·{' '}
+                        <span className="text-emerald-700 dark:text-emerald-400">
+                          /{log.targetCollection}/{log.targetId}
+                        </span>
                       </p>
-                      <p className="text-slate-600">{log.details}</p>
+                      <p className="text-slate-600 dark:text-slate-400">{log.details}</p>
                     </div>
-                    <span className="text-[11px] text-slate-400 font-mono shrink-0">
+                    <span className="text-[11px] text-slate-400 dark:text-slate-500 font-mono shrink-0">
                       {new Date(log.createdAt).toLocaleString('fr-FR')}
                     </span>
                   </div>
@@ -1600,16 +2378,16 @@ export const AdminSpace: React.FC = () => {
 
       {/* Modal Création Partenaire */}
       {showCreatePartnerModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="w-full max-w-xl rounded-2xl bg-white p-6 border border-slate-200 shadow-xl max-h-[90vh] overflow-y-auto">
-            <h3 className="text-base font-bold text-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-xl rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl max-h-[90vh] overflow-y-auto">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
               Nouveau partenaire (Seconde instance Firebase App)
             </h3>
 
             <form onSubmit={handleCreatePartner} className="mt-4 space-y-3.5 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Entreprise / Nom commercial *
                   </label>
                   <input
@@ -1618,11 +2396,11 @@ export const AdminSpace: React.FC = () => {
                     placeholder="Ex: Élec Service Niamey"
                     value={newBusinessName}
                     onChange={(e) => setNewBusinessName(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                    className={inputBaseClass}
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Responsable *
                   </label>
                   <input
@@ -1631,14 +2409,14 @@ export const AdminSpace: React.FC = () => {
                     placeholder="Ex: Ibrahim Moussa"
                     value={newPartnerName}
                     onChange={(e) => setNewPartnerName(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                    className={inputBaseClass}
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Téléphone (+227) *
                   </label>
                   <input
@@ -1647,11 +2425,11 @@ export const AdminSpace: React.FC = () => {
                     placeholder="97 88 99 00"
                     value={newPhone}
                     onChange={(e) => setNewPhone(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-1.5 font-mono border border-slate-300 rounded-lg"
+                    className={`${inputBaseClass} font-mono`}
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Mot de passe *
                   </label>
                   <input
@@ -1660,20 +2438,20 @@ export const AdminSpace: React.FC = () => {
                     placeholder="Partenaire2026!"
                     value={newTempPassword}
                     onChange={(e) => setNewTempPassword(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-1.5 font-mono border border-slate-300 rounded-lg"
+                    className={`${inputBaseClass} font-mono`}
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Prestation / Filière *
                   </label>
                   <select
                     value={newPartnerVerticalId}
                     onChange={(e) => setNewPartnerVerticalId(e.target.value as VerticalId)}
-                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
+                    className={inputBaseClass}
                   >
                     {partnerModalServiceGroups.map(({ category, services: groupSvcs }) => (
                       <optgroup key={category.id} label={category.label}>
@@ -1687,7 +2465,7 @@ export const AdminSpace: React.FC = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Pourcentage (%) *
                   </label>
                   <input
@@ -1698,17 +2476,17 @@ export const AdminSpace: React.FC = () => {
                     placeholder="12"
                     value={newCommissionRate}
                     onChange={(e) => setNewCommissionRate(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg font-mono"
+                    className={`${inputBaseClass} font-mono`}
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Statut *
                   </label>
                   <select
                     value={newInitialStatus}
                     onChange={(e) => setNewInitialStatus(e.target.value as PartnerStatus)}
-                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
+                    className={inputBaseClass}
                   >
                     <option value="actif">Actif</option>
                     <option value="en_validation">En validation</option>
@@ -1716,22 +2494,84 @@ export const AdminSpace: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Tarif indicatif *
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Tarif indicatif *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ex: 15 000 – 35 000 FCFA / intervention"
+                    value={newPriceLabel}
+                    onChange={(e) => setNewPriceLabel(e.target.value)}
+                    className={inputBaseClass}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Tarif de base (FCFA)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={newBasePrice}
+                    onChange={(e) => setNewBasePrice(e.target.value)}
+                    className={`${inputBaseClass} font-mono`}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Disponibilité
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: Disponible 7j/7 à Niamey"
+                    value={newAvailability}
+                    onChange={(e) => setNewAvailability(e.target.value)}
+                    className={inputBaseClass}
+                  />
+                </div>
+                <label className="flex items-center gap-2 pt-4 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={newIsExclusive}
+                    onChange={(e) => setNewIsExclusive(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-emerald-600"
+                  />
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                    Partenaire exclusif MS-Bukata
+                  </span>
                 </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ex: 15 000 – 35 000 FCFA / intervention"
-                  value={newPriceLabel}
-                  onChange={(e) => setNewPriceLabel(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
-                />
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Zones d’intervention à Niamey *
+                </label>
+                <div className="grid grid-cols-2 gap-1.5 max-h-32 overflow-y-auto p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60">
+                  {availableZones.map((zone) => {
+                    const checked = newSelectedZones.includes(zone);
+                    return (
+                      <label key={zone} className="flex items-center gap-2 cursor-pointer text-[11px] text-slate-700 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleZoneSelection(zone)}
+                          className="rounded border-slate-300 dark:border-slate-700 text-emerald-600"
+                        />
+                        <span className="truncate">{zone}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Bio / Expérience *
                 </label>
                 <textarea
@@ -1740,21 +2580,21 @@ export const AdminSpace: React.FC = () => {
                   placeholder="Ex: 10 ans d'expérience en maintenance et dépannage à Niamey..."
                   value={newBio}
                   onChange={(e) => setNewBio(e.target.value)}
-                  className="w-full p-2.5 border border-slate-300 rounded-lg"
+                  className={textareaBaseClass}
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setShowCreatePartnerModal(false)}
-                  className="min-h-[40px] px-4 py-2 text-slate-600 cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[40px] px-4 py-2 bg-slate-900 text-white font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Créer le partenaire</span>
@@ -1765,29 +2605,495 @@ export const AdminSpace: React.FC = () => {
         </div>
       )}
 
+      {/* Modal Modification Partenaire */}
+      {editingPartner && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-xl rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div>
+                <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                  Édition compte partenaire
+                </p>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {editingPartner.businessName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingPartner(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePartnerEdit} className="mt-4 space-y-3.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Entreprise / Nom commercial *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editPartnerBusinessName}
+                    onChange={(e) => setEditPartnerBusinessName(e.target.value)}
+                    className={inputBaseClass}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Responsable *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editPartnerFullName}
+                    onChange={(e) => setEditPartnerFullName(e.target.value)}
+                    className={inputBaseClass}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Téléphone (+227) *
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={editPartnerPhone}
+                    onChange={(e) => setEditPartnerPhone(e.target.value)}
+                    className={`${inputBaseClass} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Prestation / Filière *
+                  </label>
+                  <select
+                    value={editPartnerVerticalId}
+                    onChange={(e) => setEditPartnerVerticalId(e.target.value as VerticalId)}
+                    className={inputBaseClass}
+                  >
+                    {partnerModalServiceGroups.map(({ category, services: groupSvcs }) => (
+                      <optgroup key={category.id} label={category.label}>
+                        {groupSvcs.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.shortTitle}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Statut *
+                  </label>
+                  <select
+                    value={editPartnerStatus}
+                    onChange={(e) => setEditPartnerStatus(e.target.value as PartnerStatus)}
+                    className={inputBaseClass}
+                  >
+                    <option value="actif">Actif</option>
+                    <option value="en_validation">En validation</option>
+                    <option value="suspendu">Suspendu</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Commission perso (%)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    placeholder="Par défaut (grille)"
+                    value={editPartnerCommissionRate}
+                    onChange={(e) => setEditPartnerCommissionRate(e.target.value)}
+                    className={`${inputBaseClass} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Tarif indicatif *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editPartnerPriceLabel}
+                    onChange={(e) => setEditPartnerPriceLabel(e.target.value)}
+                    className={inputBaseClass}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Tarif base (FCFA)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={editPartnerBasePrice}
+                    onChange={(e) => setEditPartnerBasePrice(e.target.value)}
+                    className={`${inputBaseClass} font-mono`}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Disponibilité
+                  </label>
+                  <input
+                    type="text"
+                    value={editPartnerAvailability}
+                    onChange={(e) => setEditPartnerAvailability(e.target.value)}
+                    className={inputBaseClass}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-4">
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={editPartnerIsExclusive}
+                      onChange={(e) => setEditPartnerIsExclusive(e.target.checked)}
+                      className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-emerald-600"
+                    />
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      Exclusif
+                    </span>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      Avert. : {editPartnerWarningCount}/3
+                    </span>
+                    {editPartnerWarningCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setEditPartnerWarningCount(0)}
+                        className="px-2 py-1 text-[10px] font-semibold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 rounded cursor-pointer"
+                      >
+                        Remettre à 0
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Zones d’intervention à Niamey *
+                </label>
+                <div className="grid grid-cols-2 gap-1.5 max-h-32 overflow-y-auto p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60">
+                  {availableZones.map((zone) => {
+                    const checked = editPartnerZones.includes(zone);
+                    return (
+                      <label key={zone} className="flex items-center gap-2 cursor-pointer text-[11px] text-slate-700 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleEditPartnerZone(zone)}
+                          className="rounded border-slate-300 dark:border-slate-700 text-emerald-600"
+                        />
+                        <span className="truncate">{zone}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Bio / Expérience
+                </label>
+                <textarea
+                  rows={2}
+                  value={editPartnerBio}
+                  onChange={(e) => setEditPartnerBio(e.target.value)}
+                  className={textareaBaseClass}
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setEditingPartner(null)}
+                  className="min-h-[40px] px-4 py-2 text-slate-600 dark:text-slate-400 cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPartnerEdit}
+                  className="min-h-[40px] px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-lg cursor-pointer disabled:opacity-50"
+                >
+                  {savingPartnerEdit ? 'Enregistrement...' : 'Enregistrer les modifications'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Création Administrateur */}
+      {showCreateAdminModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+              Nouvel administrateur MS-Bukata
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Crée un compte Firebase Auth (via instance secondaire) + un document dans /admins et /users.
+            </p>
+
+            <form onSubmit={handleCreateAdmin} className="mt-4 space-y-3.5 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Nom complet *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex: Aminata Mahamane"
+                  value={newAdminName}
+                  onChange={(e) => setNewAdminName(e.target.value)}
+                  className={inputBaseClass}
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Téléphone (+227) *
+                </label>
+                <input
+                  type="tel"
+                  required
+                  placeholder="96 12 34 56"
+                  value={newAdminPhone}
+                  onChange={(e) => setNewAdminPhone(e.target.value)}
+                  className={`${inputBaseClass} font-mono`}
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Adresse e-mail de contact (optionnel)
+                </label>
+                <input
+                  type="email"
+                  placeholder="admin@ms-bukata.ne"
+                  value={newAdminEmail}
+                  onChange={(e) => setNewAdminEmail(e.target.value)}
+                  className={inputBaseClass}
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Mot de passe temporaire (6+ caractères) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={6}
+                  placeholder="AdminBukata2026!"
+                  value={newAdminPassword}
+                  onChange={(e) => setNewAdminPassword(e.target.value)}
+                  className={`${inputBaseClass} font-mono`}
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateAdminModal(false)}
+                  className="min-h-[40px] px-4 py-2 text-slate-600 dark:text-slate-400 cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingAdminAction}
+                  className="min-h-[40px] px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>{savingAdminAction ? 'Création...' : 'Créer l’administrateur'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Promotion Utilisateur Existant vers Administrateur */}
+      {showPromoteAdminModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl max-h-[85vh] flex flex-col gap-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  Promouvoir un compte existant
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Attribuez le rôle administrateur à un utilisateur déjà inscrit (téléphone ou Google).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPromoteAdminModal(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={promoteSearch}
+                onChange={(e) => setPromoteSearch(e.target.value)}
+                placeholder="Rechercher par nom, téléphone ou e-mail..."
+                className="w-full min-h-[38px] pl-9 pr-3 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <div className="divide-y divide-slate-200 dark:divide-slate-800 overflow-y-auto flex-1 max-h-80">
+              {promotableUsers.length === 0 ? (
+                <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  Aucun compte non-administrateur correspondant trouvé.
+                </p>
+              ) : (
+                promotableUsers.map((u) => (
+                  <div
+                    key={u.uid}
+                    className="py-3 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                        {u.fullName}{' '}
+                        <span className="font-normal text-[11px] text-slate-500 dark:text-slate-400">
+                          ({u.role})
+                        </span>
+                      </p>
+                      <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        +{u.phone} · {u.recoveryEmail || u.syntheticEmail}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingAdminAction}
+                      onClick={() => handlePromoteUserToAdmin(u)}
+                      className="min-h-[34px] px-3 py-1.5 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-lg shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      Promouvoir
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Modification Administrateur */}
+      {editingAdminRecord && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+              Modifier l’administrateur
+            </h3>
+
+            <form onSubmit={handleSaveAdminEdit} className="mt-4 space-y-3.5 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Nom complet *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editAdminName}
+                  onChange={(e) => setEditAdminName(e.target.value)}
+                  className={inputBaseClass}
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Adresse e-mail *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={editAdminEmail}
+                  onChange={(e) => setEditAdminEmail(e.target.value)}
+                  className={inputBaseClass}
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Téléphone (+227)
+                </label>
+                <input
+                  type="tel"
+                  placeholder="96 12 34 56"
+                  value={editAdminPhone}
+                  onChange={(e) => setEditAdminPhone(e.target.value)}
+                  className={`${inputBaseClass} font-mono`}
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setEditingAdminRecord(null)}
+                  className="min-h-[40px] px-4 py-2 text-slate-600 dark:text-slate-400 cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingAdminAction}
+                  className="min-h-[40px] px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-lg cursor-pointer disabled:opacity-50"
+                >
+                  {savingAdminAction ? 'Enregistrement...' : 'Enregistrer'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Modal Résolution Litige */}
       {resolvingDispute && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 border border-slate-200 shadow-xl">
-            <h3 className="text-base font-bold text-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
               Arbitrage du litige #{resolvingDispute.id}
             </h3>
             <form onSubmit={handleResolveDispute} className="mt-4 space-y-4 text-xs">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Décision *
                 </label>
                 <select
                   value={resolutionStatus}
                   onChange={(e) => setResolutionStatus(e.target.value as DisputeStatus)}
-                  className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  className={inputBaseClass}
                 >
                   <option value="resolu_client">Résolu pour le Client</option>
                   <option value="resolu_partenaire">Résolu pour le Partenaire</option>
                 </select>
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Note d’arbitrage *
                 </label>
                 <textarea
@@ -1795,20 +3101,20 @@ export const AdminSpace: React.FC = () => {
                   required
                   value={resolutionNote}
                   onChange={(e) => setResolutionNote(e.target.value)}
-                  className="w-full p-3 border border-slate-300 rounded-lg"
+                  className={textareaBaseClass}
                 />
               </div>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setResolvingDispute(null)}
-                  className="min-h-[40px] px-4 py-2 text-slate-600 cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 text-slate-600 dark:text-slate-400 cursor-pointer"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[40px] px-4 py-2 bg-slate-900 text-white font-semibold rounded-lg cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-lg cursor-pointer"
                 >
                   Enregistrer
                 </button>
@@ -1820,17 +3126,21 @@ export const AdminSpace: React.FC = () => {
 
       {/* Modal Inspection Client & Avis */}
       {inspectingClient && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="w-full max-w-2xl rounded-2xl bg-white p-6 border border-slate-200 shadow-xl max-h-[90vh] overflow-y-auto space-y-6">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl max-h-[90vh] overflow-y-auto space-y-6">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
               <div>
-                <p className="text-xs font-semibold text-emerald-700">Dossier Client Complet</p>
-                <h3 className="text-lg font-bold text-slate-900 mt-0.5">{inspectingClient.fullName}</h3>
+                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  Dossier Client Complet
+                </p>
+                <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+                  {inspectingClient.fullName}
+                </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setInspectingClient(null)}
-                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold flex items-center justify-center cursor-pointer"
               >
                 ✕
               </button>
@@ -1838,37 +3148,54 @@ export const AdminSpace: React.FC = () => {
 
             {/* Informations personnelles */}
             <div className="space-y-3">
-              <h4 className="text-sm font-bold text-slate-900">Informations du compte</h4>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-slate-50 p-4 rounded-xl border border-slate-200">
+              <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Informations du compte
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-slate-50 dark:bg-slate-800/50 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
                 <div>
-                  <p className="text-slate-500">UID / Identifiant</p>
-                  <p className="font-mono font-bold text-slate-900 mt-0.5">{inspectingClient.uid}</p>
+                  <p className="text-slate-500 dark:text-slate-400">UID / Identifiant</p>
+                  <p className="font-mono font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+                    {inspectingClient.uid}
+                  </p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Téléphone portable</p>
-                  <p className="font-mono font-bold text-slate-900 mt-0.5">+{inspectingClient.phone}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Téléphone portable</p>
+                  <p className="font-mono font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+                    +{inspectingClient.phone}
+                  </p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Email synthétique</p>
-                  <p className="font-mono text-slate-900 mt-0.5">{inspectingClient.syntheticEmail}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Email synthétique</p>
+                  <p className="font-mono text-slate-900 dark:text-slate-200 mt-0.5">
+                    {inspectingClient.syntheticEmail}
+                  </p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Email de récupération</p>
-                  <p className="font-mono text-slate-900 mt-0.5">{inspectingClient.recoveryEmail || 'Non renseigné'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Email de récupération</p>
+                  <p className="font-mono text-slate-900 dark:text-slate-200 mt-0.5">
+                    {inspectingClient.recoveryEmail || 'Non renseigné'}
+                  </p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Zone Niamey</p>
-                  <p className="font-bold text-slate-900 mt-0.5">{inspectingClient.niameyZone || 'Non spécifiée'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Zone Niamey</p>
+                  <p className="font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+                    {inspectingClient.niameyZone || 'Non spécifiée'}
+                  </p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Date d'inscription</p>
-                  <p className="font-medium text-slate-900 mt-0.5">{inspectingClient.createdAt ? new Date(inspectingClient.createdAt).toLocaleString('fr-FR') : 'Session active'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Date d&apos;inscription</p>
+                  <p className="font-medium text-slate-900 dark:text-slate-200 mt-0.5">
+                    {inspectingClient.createdAt
+                      ? new Date(inspectingClient.createdAt).toLocaleString('fr-FR')
+                      : 'Session active'}
+                  </p>
                 </div>
                 {inspectingClient.gpsLocation && (
                   <div className="sm:col-span-2">
-                    <p className="text-slate-500">Position GPS capturée</p>
-                    <p className="font-mono font-semibold text-emerald-700 mt-0.5">
-                      Lat: {inspectingClient.gpsLocation.lat.toFixed(5)}, Lng: {inspectingClient.gpsLocation.lng.toFixed(5)}
+                    <p className="text-slate-500 dark:text-slate-400">Position GPS capturée</p>
+                    <p className="font-mono font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5">
+                      Lat: {inspectingClient.gpsLocation.lat.toFixed(5)}, Lng:{' '}
+                      {inspectingClient.gpsLocation.lng.toFixed(5)}
                     </p>
                   </div>
                 )}
@@ -1877,50 +3204,84 @@ export const AdminSpace: React.FC = () => {
 
             {/* Demandes de prestations du client */}
             <div className="space-y-3">
-              <h4 className="text-sm font-bold text-slate-900">Demandes de prestations ({requests.filter(r => r.clientId === inspectingClient.uid).length})</h4>
-              <div className="space-y-2 max-h-48 overflow-y-auto divide-y divide-slate-100">
-                {requests.filter(r => r.clientId === inspectingClient.uid).length === 0 ? (
-                  <p className="text-xs text-slate-500 italic py-2">Aucune demande enregistrée pour ce client.</p>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Demandes de prestations (
+                {requests.filter((r) => r.clientId === inspectingClient.uid).length})
+              </h4>
+              <div className="space-y-2 max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                {requests.filter((r) => r.clientId === inspectingClient.uid).length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 italic py-2">
+                    Aucune demande enregistrée pour ce client.
+                  </p>
                 ) : (
-                  requests.filter(r => r.clientId === inspectingClient.uid).map(req => (
-                    <div key={req.id} className="pt-2 text-xs flex items-center justify-between gap-2">
-                      <div>
-                        <p className="font-bold text-slate-900">#{req.id} · {req.verticalId} ({req.status})</p>
-                        <p className="text-slate-500">Partenaire : {req.partnerBusinessName} · {req.niameyZone}</p>
+                  requests
+                    .filter((r) => r.clientId === inspectingClient.uid)
+                    .map((req) => (
+                      <div
+                        key={req.id}
+                        className="pt-2 text-xs flex items-center justify-between gap-2"
+                      >
+                        <div>
+                          <p className="font-bold text-slate-900 dark:text-slate-100">
+                            #{req.id} · {req.verticalId} ({req.status})
+                          </p>
+                          <p className="text-slate-500 dark:text-slate-400">
+                            Partenaire : {req.partnerBusinessName} · {req.niameyZone}
+                          </p>
+                        </div>
+                        <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                          {req.declaredAmount
+                            ? `${req.declaredAmount.toLocaleString('fr-FR')} FCFA`
+                            : 'En attente'}
+                        </span>
                       </div>
-                      <span className="font-mono font-bold text-slate-900">{req.declaredAmount ? `${req.declaredAmount.toLocaleString('fr-FR')} FCFA` : 'En attente'}</span>
-                    </div>
-                  ))
+                    ))
                 )}
               </div>
             </div>
 
             {/* Avis / Ratings laissés par le client */}
             <div className="space-y-3">
-              <h4 className="text-sm font-bold text-slate-900">Avis et notes laissés par le client</h4>
-              <div className="space-y-2 max-h-48 overflow-y-auto divide-y divide-slate-100">
+              <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Avis et notes laissés par le client
+              </h4>
+              <div className="space-y-2 max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
                 {getReviewsForClient(inspectingClient.uid).length === 0 ? (
-                  <p className="text-xs text-slate-500 italic py-2">Ce client n'a pas encore laissé d'avis sur la plateforme.</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 italic py-2">
+                    Ce client n&apos;a pas encore laissé d&apos;avis sur la plateforme.
+                  </p>
                 ) : (
-                  getReviewsForClient(inspectingClient.uid).map(rev => (
-                    <div key={rev.id} className="pt-3 text-xs space-y-1 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  getReviewsForClient(inspectingClient.uid).map((rev) => (
+                    <div
+                      key={rev.id}
+                      className="pt-3 text-xs space-y-1 bg-slate-50 dark:bg-slate-800/50 p-3 rounded-xl border border-slate-200 dark:border-slate-700"
+                    >
                       <div className="flex items-center justify-between">
-                        <span className="font-bold text-amber-700">{'★'.repeat(rev.rating)}{'☆'.repeat(5 - rev.rating)} ({rev.rating}/5)</span>
-                        <span className="text-[10px] text-slate-400">{new Date(rev.createdAt).toLocaleDateString('fr-FR')}</span>
+                        <span className="font-bold text-amber-700 dark:text-amber-400">
+                          {'★'.repeat(rev.rating)}
+                          {'☆'.repeat(5 - rev.rating)} ({rev.rating}/5)
+                        </span>
+                        <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                          {new Date(rev.createdAt).toLocaleDateString('fr-FR')}
+                        </span>
                       </div>
-                      <p className="text-slate-700 italic">"{rev.comment}"</p>
-                      <p className="text-[11px] text-slate-500">Service : {rev.verticalId} · ID Demande : #{rev.requestId}</p>
+                      <p className="text-slate-700 dark:text-slate-300 italic">
+                        &quot;{rev.comment}&quot;
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Service : {rev.verticalId} · ID Demande : #{rev.requestId}
+                      </p>
                     </div>
                   ))
                 )}
               </div>
             </div>
 
-            <div className="flex justify-end pt-3 border-t border-slate-200">
+            <div className="flex justify-end pt-3 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setInspectingClient(null)}
-                className="min-h-[40px] px-5 py-2 bg-slate-900 text-white font-semibold rounded-xl text-xs cursor-pointer"
+                className="min-h-[40px] px-5 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-semibold rounded-xl text-xs cursor-pointer"
               >
                 Fermer
               </button>
@@ -1931,20 +3292,20 @@ export const AdminSpace: React.FC = () => {
 
       {/* Modale de création de prestation classée par catégorie */}
       {showCreateFiliereModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 border border-slate-200 shadow-xl max-h-[90vh] overflow-y-auto">
-            <h3 className="text-base font-bold text-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl max-h-[90vh] overflow-y-auto">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
               Ajouter un service / une prestation
             </h3>
             <form onSubmit={handleCreateFiliere} className="mt-4 space-y-3.5 text-xs">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Catégorie de classement *
                 </label>
                 <select
                   value={newFiliereCategoryId}
                   onChange={(e) => setNewFiliereCategoryId(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  className={inputBaseClass}
                 >
                   {categoriesList.map((cat) => (
                     <option key={cat.id} value={cat.id}>
@@ -1957,7 +3318,7 @@ export const AdminSpace: React.FC = () => {
 
               {newFiliereCategoryId === '__custom__' && (
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Nom de la nouvelle catégorie *
                   </label>
                   <input
@@ -1966,14 +3327,14 @@ export const AdminSpace: React.FC = () => {
                     placeholder="Ex: Santé, Sécurité & Garde"
                     value={newCustomCategoryLabel}
                     onChange={(e) => setNewCustomCategoryLabel(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                    className={inputBaseClass}
                   />
                 </div>
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Nom de la prestation *
                   </label>
                   <input
@@ -1982,11 +3343,11 @@ export const AdminSpace: React.FC = () => {
                     placeholder="Ex: Plomberie & Sanitaire"
                     value={newFiliereTitle}
                     onChange={(e) => setNewFiliereTitle(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                    className={inputBaseClass}
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Nom court
                   </label>
                   <input
@@ -1994,14 +3355,14 @@ export const AdminSpace: React.FC = () => {
                     placeholder="Ex: Plomberie"
                     value={newFiliereShortTitle}
                     onChange={(e) => setNewFiliereShortTitle(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                    className={inputBaseClass}
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Modèle de facturation *
                   </label>
                   <input
@@ -2010,17 +3371,17 @@ export const AdminSpace: React.FC = () => {
                     placeholder="Ex: Sur devis ou forfait"
                     value={newFiliereBilling}
                     onChange={(e) => setNewFiliereBilling(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                    className={inputBaseClass}
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Cycle de règlement *
                   </label>
                   <select
                     value={newFiliereCycle}
                     onChange={(e) => setNewFiliereCycle(e.target.value as SettlementCycle)}
-                    className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
+                    className={inputBaseClass}
                   >
                     <option value="hebdomadaire">Hebdomadaire</option>
                     <option value="mensuel">Mensuel</option>
@@ -2030,7 +3391,7 @@ export const AdminSpace: React.FC = () => {
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Règle de commission *
                 </label>
                 <input
@@ -2039,12 +3400,12 @@ export const AdminSpace: React.FC = () => {
                   placeholder="Ex: 10 % du montant déclaré"
                   value={newFiliereCommissionRule}
                   onChange={(e) => setNewFiliereCommissionRule(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                  className={inputBaseClass}
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Description détaillée *
                 </label>
                 <textarea
@@ -2053,34 +3414,34 @@ export const AdminSpace: React.FC = () => {
                   placeholder="Ex: Réparation de fuites, installation de chauffe-eau, débouchage..."
                   value={newFiliereDesc}
                   onChange={(e) => setNewFiliereDesc(e.target.value)}
-                  className="w-full p-2.5 border border-slate-300 rounded-lg"
+                  className={textareaBaseClass}
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Exemples d'interventions (séparés par des virgules)
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Exemples d&apos;interventions (séparés par des virgules)
                 </label>
                 <input
                   type="text"
                   placeholder="Ex: Recherche de fuite, Pose de chauffe-eau, Débouchage canalisation"
                   value={newFiliereExamples}
                   onChange={(e) => setNewFiliereExamples(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                  className={inputBaseClass}
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setShowCreateFiliereModal(false)}
-                  className="min-h-[40px] px-4 py-2 text-slate-600 cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 text-slate-600 dark:text-slate-400 cursor-pointer"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[40px] px-4 py-2 bg-slate-900 text-white font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Créer le service</span>
@@ -2093,14 +3454,16 @@ export const AdminSpace: React.FC = () => {
 
       {/* Modale Création / Modification Catégorie (/serviceCategories) */}
       {showCategoryModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 border border-slate-200 shadow-xl">
-            <h3 className="text-base font-bold text-slate-900">
-              {editingCategory ? `Modifier "${editingCategory.label}"` : 'Nouvelle catégorie de services'}
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+              {editingCategory
+                ? `Modifier "${editingCategory.label}"`
+                : 'Nouvelle catégorie de services'}
             </h3>
             <form onSubmit={handleSaveCategory} className="mt-4 space-y-3.5 text-xs">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Libellé de la catégorie *
                 </label>
                 <input
@@ -2110,12 +3473,12 @@ export const AdminSpace: React.FC = () => {
                   placeholder="Ex: Santé, Sécurité & Garde"
                   value={catLabelInput}
                   onChange={(e) => setCatLabelInput(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-lg"
+                  className={inputBaseClass}
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Description courte *
                 </label>
                 <textarea
@@ -2125,13 +3488,13 @@ export const AdminSpace: React.FC = () => {
                   placeholder="Ex: Gardiennage, premiers secours et accompagnement à domicile."
                   value={catDescriptionInput}
                   onChange={(e) => setCatDescriptionInput(e.target.value)}
-                  className="w-full p-2.5 border border-slate-300 rounded-lg"
+                  className={textareaBaseClass}
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3 items-center">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Ordre d’affichage *
                   </label>
                   <input
@@ -2141,7 +3504,7 @@ export const AdminSpace: React.FC = () => {
                     required
                     value={catOrderInput}
                     onChange={(e) => setCatOrderInput(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-1.5 font-mono border border-slate-300 rounded-lg"
+                    className={`${inputBaseClass} font-mono`}
                   />
                 </div>
                 <label className="flex items-center gap-2 pt-5 cursor-pointer select-none">
@@ -2149,23 +3512,25 @@ export const AdminSpace: React.FC = () => {
                     type="checkbox"
                     checked={catIsActiveInput}
                     onChange={(e) => setCatIsActiveInput(e.target.checked)}
-                    className="w-4 h-4 rounded border-slate-300 text-slate-900"
+                    className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-emerald-600"
                   />
-                  <span className="font-semibold text-slate-700">Catégorie active</span>
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                    Catégorie active
+                  </span>
                 </label>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setShowCategoryModal(false)}
-                  className="min-h-[40px] px-4 py-2 text-slate-600 cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 text-slate-600 dark:text-slate-400 cursor-pointer"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[40px] px-4 py-2 bg-slate-900 text-white font-semibold rounded-lg cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-lg cursor-pointer"
                 >
                   {editingCategory ? 'Enregistrer' : 'Créer la catégorie'}
                 </button>

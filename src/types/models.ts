@@ -250,3 +250,16 @@ export interface FirestoreCollectionStatus {
   docCount: number;
   exists: boolean;
 }
+
+export interface FcmTokenRecord {
+  id: string;
+  userId: string;
+  role: UserRole;
+  token: string;
+  platform: 'web';
+  userAgent?: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
