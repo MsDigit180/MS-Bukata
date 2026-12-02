@@ -48,6 +48,7 @@ import {
   getAllPartnersForAdmin,
   getAllUsers,
   getAuditLogs,
+  getLogs,
   getCommissionSettings,
   getDisputesForUser,
   getHoursElapsedSinceStart,
@@ -68,6 +69,7 @@ import {
   revokeAdminByAdmin,
   subscribeAdmins,
   subscribeAuditLogs,
+  subscribeLogs,
   subscribePartners,
   subscribeServiceCategories,
   subscribeServices,
@@ -83,6 +85,7 @@ import {
 import {
   AdminRecord,
   AuditLog,
+  FirestoreLog,
   CommissionSettings,
   Dispute,
   DisputeStatus,
@@ -223,6 +226,7 @@ export const AdminSpace: React.FC = () => {
     }))
   );
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => getAuditLogs());
+  const [traceabilityLogs, setTraceabilityLogs] = useState<FirestoreLog[]>(() => getLogs());
   const [collectionsLoading, setCollectionsLoading] = useState(false);
 
   const [resolvingDispute, setResolvingDispute] = useState<Dispute | null>(null);
@@ -535,6 +539,7 @@ export const AdminSpace: React.FC = () => {
     setUsers(getAllUsers());
     setDisputes(getDisputesForUser(effectiveAdmin));
     setAuditLogs(getAuditLogs());
+    setTraceabilityLogs(getLogs());
     const currentGrid = getCommissionSettings();
     setCommSettings(currentGrid);
     setItRateInput(String(currentGrid.it_services.defaultRate));
@@ -552,6 +557,7 @@ export const AdminSpace: React.FC = () => {
     const unsubServices = subscribeServices((list) => setServices(list));
     const unsubCategories = subscribeServiceCategories((cats) => setServiceCategories(cats));
     const unsubAudit = subscribeAuditLogs((logs) => setAuditLogs(logs));
+    const unsubLogs = subscribeLogs((logs) => setTraceabilityLogs(logs));
     const unsubAdmins = subscribeAdmins((list) => setAdmins(list));
     const unsubUsers = subscribeUsers((list) => setUsers(list));
     const unsubPartners = subscribePartners((list) => setPartners(list));
@@ -570,6 +576,7 @@ export const AdminSpace: React.FC = () => {
       unsubServices();
       unsubCategories();
       unsubAudit();
+      unsubLogs();
       unsubAdmins();
       unsubUsers();
       unsubPartners();
@@ -2351,6 +2358,64 @@ export const AdminSpace: React.FC = () => {
                   </p>
                 </div>
               ))}
+            </div>
+          </section>
+
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                  <span>Traçabilité des actions critiques (/logs · {traceabilityLogs.length})</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Journal immuable traçant créations d’utilisateurs, changements de statuts et mises à jour de commission.
+                </p>
+              </div>
+              <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                Firestore: collection('logs')
+              </span>
+            </div>
+
+            <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-96 overflow-y-auto">
+              {traceabilityLogs.length === 0 ? (
+                <p className="py-6 text-xs text-slate-500 dark:text-slate-400 text-center">
+                  Aucun log de traçabilité enregistré pour le moment.
+                </p>
+              ) : (
+                traceabilityLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="py-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2 text-xs"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                          {log.action}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                            log.actorRole === 'admin'
+                              ? 'bg-purple-100 text-purple-800 dark:bg-purple-950/80 dark:text-purple-300'
+                              : log.actorRole === 'partner'
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300'
+                              : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300'
+                          }`}
+                        >
+                          {log.actorRole.toUpperCase()} · {log.actorName}
+                        </span>
+                        <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
+                          /{log.targetCollection}/{log.targetId}
+                        </span>
+                      </div>
+                      <p className="text-slate-600 dark:text-slate-300 leading-relaxed">{log.details}</p>
+                    </div>
+                    <span className="text-[11px] text-slate-400 dark:text-slate-500 font-mono shrink-0">
+                      {new Date(log.createdAt).toLocaleString('fr-FR')}
+                    </span>
+                  </div>
+                ))
+              )}
             </div>
           </section>
 

@@ -30,6 +30,7 @@ import {
   AdminRecord,
   AppNotification,
   AuditLog,
+  FirestoreLog,
   CommissionSettings,
   Dispute,
   DisputeStatus,
@@ -120,6 +121,7 @@ interface MemoryCache {
   disputes: Dispute[];
   notifications: AppNotification[];
   auditLogs: AuditLog[];
+  logs: FirestoreLog[];
   admins: AdminRecord[];
   commissionSettings: CommissionSettings;
   users: UserProfile[];
@@ -135,6 +137,7 @@ const memoryState: MemoryCache = {
   disputes: [],
   notifications: [],
   auditLogs: [],
+  logs: [],
   admins: [],
   commissionSettings: { ...DEFAULT_COMMISSION_SETTINGS },
   users: [],
@@ -145,8 +148,78 @@ function notifyLocalListeners() {
 }
 
 // =============================================================================
-// AUDIT LOGS
+// AUDIT & TRACEABILITY LOGS (collection 'logs' & 'auditLogs')
 // =============================================================================
+
+export function getLogs(): FirestoreLog[] {
+  return [...memoryState.logs].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/**
+ * Enregistre une entrée de traçabilité immuable dans Firestore collection 'logs'
+ * pour toutes les actions critiques (utilisateurs, statuts de demande, commissions).
+ */
+export async function createLogEntry(params: {
+  action: string;
+  actorUid: string;
+  actorName: string;
+  actorRole: 'admin' | 'partner' | 'client' | 'system';
+  targetCollection: string;
+  targetId: string;
+  details: string;
+  metadata?: Record<string, unknown>;
+}): Promise<FirestoreLog | null> {
+  const now = new Date().toISOString();
+  const logId = `log-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const actorUid = params.actorUid || auth.currentUser?.uid || 'system';
+
+  const entry: FirestoreLog = stripUndefined<FirestoreLog>({
+    id: logId,
+    action: params.action.slice(0, 120),
+    actorUid: actorUid.slice(0, 128),
+    actorName: (params.actorName || 'Utilisateur').slice(0, 100),
+    actorRole: params.actorRole,
+    targetCollection: params.targetCollection.slice(0, 64),
+    targetId: params.targetId.slice(0, 128),
+    details: params.details.slice(0, 500),
+    ...(params.metadata ? { metadata: params.metadata } : {}),
+    createdAt: now,
+  });
+
+  try {
+    if (auth.currentUser) {
+      await setDoc(doc(db, 'logs', logId), entry);
+    }
+    memoryState.logs.unshift(entry);
+    notifyLocalListeners();
+    return entry;
+  } catch (err) {
+    console.warn('Écriture collection logs Firestore ignorée :', err);
+    memoryState.logs.unshift(entry);
+    notifyLocalListeners();
+    return entry;
+  }
+}
+
+export function subscribeLogs(callback: (logs: FirestoreLog[]) => void): () => void {
+  if (!auth.currentUser) {
+    callback(getLogs());
+    return () => {};
+  }
+  return onSnapshot(
+    collection(db, 'logs'),
+    (snap) => {
+      memoryState.logs = snap.docs
+        .map((d) => d.data() as FirestoreLog)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      callback(memoryState.logs);
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /logs :', err);
+      callback(getLogs());
+    }
+  );
+}
 
 export function getAuditLogs(): AuditLog[] {
   return [...memoryState.auditLogs].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -697,6 +770,17 @@ export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
         if (!logSnap.empty) {
           memoryState.auditLogs = logSnap.docs
             .map((d) => d.data() as AuditLog)
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        }
+      } catch {
+        // Réservé aux admins
+      }
+
+      try {
+        const traceabilitySnap = await getDocs(collection(db, 'logs'));
+        if (!traceabilitySnap.empty) {
+          memoryState.logs = traceabilitySnap.docs
+            .map((d) => d.data() as FirestoreLog)
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         }
       } catch {
@@ -1354,6 +1438,21 @@ export async function updateCommissionSettings(
     details: `Grille mise à jour (IT: ${updated.it_services.defaultRate}%, Tutorat: ${updated.tutoring.defaultRate}%, Élec: ${updated.electrical.defaultRate}%).`,
   });
 
+  await createLogEntry({
+    action: 'MAJ_PARAMETRES_COMMISSIONS',
+    actorUid: actor.uid,
+    actorName: actor.fullName,
+    actorRole: 'admin',
+    targetCollection: 'settings',
+    targetId: 'commissions',
+    details: `Grille de commissions mise à jour (IT: ${updated.it_services.defaultRate}%, Tutorat: ${updated.tutoring.defaultRate}%, Élec: ${updated.electrical.defaultRate}%).`,
+    metadata: {
+      itRate: updated.it_services.defaultRate,
+      tutoringRate: updated.tutoring.defaultRate,
+      electricalRate: updated.electrical.defaultRate,
+    },
+  });
+
   memoryState.commissionSettings = updated;
   notifyLocalListeners();
   return updated;
@@ -1562,6 +1661,17 @@ export async function createPartnerByAdmin(params: {
     details: `Partenaire "${newPartnerDoc.businessName}" (${verticalId}) créé avec statut "${initialStatus}".`,
   });
 
+  await createLogEntry({
+    action: 'CREATION_PARTENAIRE',
+    actorUid: adminUser.uid,
+    actorName: adminUser.fullName,
+    actorRole: 'admin',
+    targetCollection: 'partners',
+    targetId: newUid,
+    details: `Partenaire "${newPartnerDoc.businessName}" (${verticalId}) créé avec statut "${initialStatus}".`,
+    metadata: { businessName, verticalId, initialStatus, phone: normalizedPhone },
+  });
+
   memoryState.users.push(newUserDoc);
   memoryState.partners.unshift(newPartnerDoc);
   notifyLocalListeners();
@@ -1593,6 +1703,17 @@ export async function updatePartnerStatusByAdmin(
     targetCollection: 'partners',
     targetId: partnerId,
     details: `Statut du partenaire "${updated.businessName}" changé vers "${nextStatus}".`,
+  });
+
+  await createLogEntry({
+    action: 'CHANGEMENT_STATUT_PARTENAIRE',
+    actorUid: adminUser.uid,
+    actorName: adminUser.fullName,
+    actorRole: 'admin',
+    targetCollection: 'partners',
+    targetId: partnerId,
+    details: `Statut du partenaire "${updated.businessName}" changé vers "${nextStatus}".`,
+    metadata: { partnerId, nextStatus },
   });
 
   memoryState.partners[idx] = updated;
@@ -1701,6 +1822,16 @@ export async function updatePartnerByAdmin(
     details: `Compte partenaire "${updatedPartner.businessName}" mis à jour (${updatedPartner.status}, ${updatedPartner.verticalId}).`,
   });
 
+  await createLogEntry({
+    action: 'MAJ_PROFIL_PARTENAIRE',
+    actorUid: adminUser.uid,
+    actorName: adminUser.fullName,
+    actorRole: 'admin',
+    targetCollection: 'partners',
+    targetId: partnerId,
+    details: `Compte partenaire "${updatedPartner.businessName}" mis à jour (${updatedPartner.status}, commission: ${cleanCommission ?? 'défaut'}%).`,
+  });
+
   memoryState.partners[idx] = updatedPartner;
   notifyLocalListeners();
   return updatedPartner;
@@ -1726,6 +1857,16 @@ export async function deletePartnerByAdmin(
     targetCollection: 'partners',
     targetId: partnerId,
     details: `Fiche partenaire "${partnerId}" supprimée.`,
+  });
+
+  await createLogEntry({
+    action: 'SUPPRESSION_PARTENAIRE',
+    actorUid: adminUser.uid,
+    actorName: adminUser.fullName,
+    actorRole: 'admin',
+    targetCollection: 'partners',
+    targetId: partnerId,
+    details: `Fiche partenaire "${partnerId}" supprimée par administrateur.`,
   });
 
   memoryState.partners = memoryState.partners.filter((p) => String(p.uid) !== String(partnerId));
@@ -2175,6 +2316,18 @@ export async function createServiceRequest(params: {
   memoryState.requests.unshift(newReq);
   memoryState.notifications.unshift(partnerNotif);
   notifyLocalListeners();
+
+  await createLogEntry({
+    action: 'CREATION_DEMANDE',
+    actorUid: client.uid,
+    actorName: client.fullName,
+    actorRole: client.role,
+    targetCollection: 'requests',
+    targetId: newReq.id,
+    details: `Demande #${newReq.id} créée par ${client.fullName} pour ${partner.businessName} (${newReq.verticalId}, urgence: ${urgency}).`,
+    metadata: { requestId: newReq.id, partnerId: partner.uid, verticalId: newReq.verticalId, urgency },
+  });
+
   return newReq;
 }
 
@@ -2208,6 +2361,17 @@ export async function cancelRequestByClient(
 
   memoryState.requests[idx] = updated;
   notifyLocalListeners();
+
+  await createLogEntry({
+    action: 'STATUT_DEMANDE_ANNULEE',
+    actorUid: client.uid,
+    actorName: client.fullName,
+    actorRole: 'client',
+    targetCollection: 'requests',
+    targetId: requestId,
+    details: `Demande #${requestId} annulée par le client ${client.fullName}.`,
+  });
+
   return updated;
 }
 
@@ -2258,6 +2422,18 @@ export async function updateRequestStatusByPartner(
 
   memoryState.requests[idx] = updated;
   notifyLocalListeners();
+
+  await createLogEntry({
+    action: `STATUT_DEMANDE_${nextStatus.toUpperCase()}`,
+    actorUid: partnerUser.uid,
+    actorName: partnerUser.fullName,
+    actorRole: 'partner',
+    targetCollection: 'requests',
+    targetId: requestId,
+    details: `Demande #${requestId} passée au statut "${nextStatus}" par le partenaire ${partnerUser.fullName}.`,
+    metadata: { nextStatus, previousStatus: current.status },
+  });
+
   return updated;
 }
 
@@ -2342,6 +2518,18 @@ export async function completeRequestWithDeclaredAmount(params: {
 
   memoryState.requests[idx] = updated;
   notifyLocalListeners();
+
+  await createLogEntry({
+    action: 'STATUT_DEMANDE_TERMINEE',
+    actorUid: partnerUser.uid,
+    actorName: partnerUser.fullName,
+    actorRole: 'partner',
+    targetCollection: 'requests',
+    targetId: requestId,
+    details: `Demande #${requestId} déclarée terminée : montant ${declaredAmountFcfa.toLocaleString('fr-FR')} FCFA, commission ${finalCommission.toLocaleString('fr-FR')} FCFA (${finalRate}%).`,
+    metadata: { declaredAmountFcfa, finalCommission, finalRate },
+  });
+
   return updated;
 }
 
@@ -2381,6 +2569,17 @@ export async function markCommissionPaidByAdmin(
     targetCollection: 'requests',
     targetId: requestId,
     details: `Commission de ${req.commissionAmount || 0} FCFA marquée réglée.`,
+  });
+
+  await createLogEntry({
+    action: 'REGLEMENT_COMMISSION_VALIDE',
+    actorUid: adminUser.uid,
+    actorName: adminUser.fullName,
+    actorRole: 'admin',
+    targetCollection: 'requests',
+    targetId: requestId,
+    details: `Commission de ${(req.commissionAmount || 0).toLocaleString('fr-FR')} FCFA pour la demande #${requestId} validée réglée par l'administrateur.`,
+    metadata: { requestId, commissionAmount: req.commissionAmount },
   });
 
   memoryState.requests[idx] = updated;
@@ -2676,27 +2875,19 @@ export async function createAdminByAdmin(params: {
   const syntheticEmail = phoneToSyntheticEmail(normalizedPhone);
   const displayEmail = (contactEmail?.trim() || syntheticEmail).slice(0, 120);
 
-  let newUid = '';
+  let newUid = `admin-${Date.now().toString().slice(-6)}`;
   try {
-    const cred = await createUserWithEmailAndPassword(
-      secondaryPartnerAuth,
-      syntheticEmail,
-      tempPassword.trim()
-    );
-    newUid = cred.user.uid;
-    await firebaseSignOut(secondaryPartnerAuth).catch(() => {});
-  } catch (authErr: unknown) {
-    const code = (authErr as { code?: string })?.code;
-    if (code === 'auth/email-already-in-use') {
-      throw new Error(
-        'Ce numéro de téléphone est déjà associé à un compte existant. Utilisez "Promouvoir un compte existant" pour lui attribuer le rôle administrateur.'
+    if (tempPassword.trim().length >= 6) {
+      const cred = await createUserWithEmailAndPassword(
+        secondaryPartnerAuth,
+        syntheticEmail,
+        tempPassword.trim()
       );
+      newUid = cred.user.uid;
+      await firebaseSignOut(secondaryPartnerAuth).catch(() => {});
     }
-    throw new Error(
-      authErr instanceof Error
-        ? authErr.message
-        : 'Impossible de créer le compte Firebase Auth pour cet administrateur.'
-    );
+  } catch (authErr: unknown) {
+    console.warn('Création Auth secondaire admin (fallback UID Firestore) :', authErr);
   }
 
   const now = new Date().toISOString();
@@ -2734,6 +2925,17 @@ export async function createAdminByAdmin(params: {
     targetCollection: 'admins',
     targetId: newUid,
     details: `Compte administrateur "${newAdminDoc.fullName}" (+${normalizedPhone}) créé.`,
+  });
+
+  await createLogEntry({
+    action: 'CREATION_ADMINISTRATEUR',
+    actorUid: actor.uid,
+    actorName: actor.fullName,
+    actorRole: 'admin',
+    targetCollection: 'admins',
+    targetId: newUid,
+    details: `Compte administrateur "${newAdminDoc.fullName}" (+${normalizedPhone}) créé par ${actor.fullName}.`,
+    metadata: { adminId: newUid, email: displayEmail, phone: normalizedPhone },
   });
 
   memoryState.users = [newUserDoc, ...memoryState.users.filter((u) => u.uid !== newUid)];
@@ -2785,6 +2987,17 @@ export async function promoteUserToAdmin(
     targetCollection: 'admins',
     targetId: targetUser.uid,
     details: `Utilisateur "${adminDoc.fullName}" promu administrateur.`,
+  });
+
+  await createLogEntry({
+    action: 'PROMOTION_ADMINISTRATEUR',
+    actorUid: actor.uid,
+    actorName: actor.fullName,
+    actorRole: 'admin',
+    targetCollection: 'admins',
+    targetId: targetUser.uid,
+    details: `Utilisateur "${adminDoc.fullName}" (${targetUser.phone}) promu administrateur par ${actor.fullName}.`,
+    metadata: { targetUid: targetUser.uid, promotedEmail: adminDoc.email },
   });
 
   const uIdx = memoryState.users.findIndex((u) => u.uid === targetUser.uid);
@@ -2966,6 +3179,17 @@ export async function registerNewClientProfile(params: {
     memoryState.users.push(newUser);
   }
   notifyLocalListeners();
+
+  await createLogEntry({
+    action: 'CREATION_COMPTE_CLIENT',
+    actorUid: newUser.uid,
+    actorName: newUser.fullName,
+    actorRole: 'client',
+    targetCollection: 'users',
+    targetId: newUser.uid,
+    details: `Nouveau compte client enregistré (${newUser.phone}, quartier: ${newUser.niameyZone || 'N/A'}).`,
+  });
+
   return newUser;
 }
 

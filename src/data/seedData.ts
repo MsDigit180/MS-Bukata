@@ -557,4 +557,10 @@ export const FIRESTORE_COLLECTIONS_CATALOG = [
     description: 'Jetons Firebase Cloud Messaging enregistrés pour les alertes push temps réel.',
     category: 'security' as const,
   },
+  {
+    name: 'logs',
+    label: 'Traçabilité des actions (logs)',
+    description: 'Traçabilité complète des actions critiques (création utilisateurs, statuts, commissions).',
+    category: 'security' as const,
+  },
 ];

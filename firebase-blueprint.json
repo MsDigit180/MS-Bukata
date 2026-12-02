@@ -241,6 +241,23 @@
         "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["id", "userId", "role", "token", "platform", "enabled", "createdAt", "updatedAt"]
+    },
+    "Log": {
+      "title": "Log",
+      "description": "Traceability log for critical platform actions (user creation, request status changes, commission updates) performed by administrators and partners.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "action": { "type": "string", "maxLength": 120 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 100 },
+        "actorRole": { "type": "string", "enum": ["admin", "partner", "client", "system"] },
+        "targetCollection": { "type": "string", "maxLength": 64 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "action", "actorUid", "actorName", "actorRole", "targetCollection", "targetId", "details", "createdAt"]
     }
   },
   "firestore": {
@@ -295,6 +312,10 @@
     "/fcmTokens/{tokenId}": {
       "schema": { "$ref": "#/entities/FcmToken" },
       "description": "FCM push notification tokens registered by users and partners."
+    },
+    "/logs/{logId}": {
+      "schema": { "$ref": "#/entities/Log" },
+      "description": "Immutable audit and traceability logs collection for critical system, admin, and partner actions."
     }
   }
 }

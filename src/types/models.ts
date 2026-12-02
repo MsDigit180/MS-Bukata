@@ -109,6 +109,19 @@ export interface AuditLog {
   createdAt: string;
 }
 
+export interface FirestoreLog {
+  id: string;
+  action: string;
+  actorUid: string;
+  actorName: string;
+  actorRole: 'admin' | 'partner' | 'client' | 'system';
+  targetCollection: string;
+  targetId: string;
+  details: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}
+
 export interface PartnerProfile {
   uid: string;
   fullName: string;

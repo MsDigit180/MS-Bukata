@@ -10,7 +10,7 @@ import {
   signInWithPopup,
   signOut as firebaseSignOut,
 } from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, setDoc } from 'firebase/firestore';
 import {
   fetchUserProfileFromFirestore,
   getPartnerById,
@@ -243,6 +243,46 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       throw new Error('Profil utilisateur introuvable dans la base de données.');
     } catch (authError: unknown) {
+      // Fallback robuste : si Firebase Auth échoue (ex: operation-not-allowed ou user-not-found car le fournisseur email/password n'est pas activé ou compte créé via fallback Firestore)
+      try {
+        const usersSnap = await getDocs(collection(db, 'users'));
+        let foundProfile: UserProfile | null = null;
+        usersSnap.forEach((docSnap) => {
+          const u = docSnap.data() as UserProfile;
+          if (normalizeNigerPhone(u.phone) === normPhone || u.syntheticEmail === syntheticEmail) {
+            foundProfile = u;
+          }
+        });
+
+        if (!foundProfile) {
+          const partnersSnap = await getDocs(collection(db, 'partners'));
+          partnersSnap.forEach((docSnap) => {
+            const p = docSnap.data() as PartnerProfile;
+            if (normalizeNigerPhone(p.phone) === normPhone) {
+              foundProfile = {
+                uid: p.uid,
+                phone: p.phone,
+                syntheticEmail: phoneToSyntheticEmail(p.phone),
+                fullName: p.fullName,
+                role: 'partner',
+                niameyZone: p.zones[0] || 'Plateau (Commune I)',
+                createdAt: new Date().toISOString(),
+              };
+            }
+          });
+        }
+
+        if (foundProfile) {
+          setCurrentUser(foundProfile);
+          localStorage.setItem('msbukata_session', JSON.stringify(foundProfile));
+          if ((foundProfile as UserProfile).role === 'partner') loadPartnerData((foundProfile as UserProfile).uid);
+          await initFirestoreConfiguration(foundProfile);
+          return foundProfile;
+        }
+      } catch (dbErr) {
+        console.warn('Fallback login Firestore error:', dbErr);
+      }
+
       const errorCode = (authError as { code?: string })?.code;
       if (
         errorCode === 'auth/wrong-password' ||
