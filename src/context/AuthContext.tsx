@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
   GoogleAuthProvider,
   User as FirebaseUser,
@@ -57,6 +57,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     (PartnerProfile & { stats: PartnerAggregatedStats }) | null
   >(null);
   const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
+  const isRegisteringRef = useRef<boolean>(false);
 
   // Recharge les données de l'espace partenaire si l'utilisateur possède ce rôle
   const loadPartnerData = (uid: string) => {
@@ -93,6 +94,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setFirebaseUser(fbUser);
 
       if (fbUser) {
+        if (isRegisteringRef.current) {
+          setIsAuthReady(true);
+          return;
+        }
         try {
           // Recharger le document utilisateur depuis Firestore users/{uid}
           const userDocRef = doc(db, 'users', fbUser.uid);
@@ -302,9 +307,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ) {
         throw new Error('Identifiant ou mot de passe incorrect.');
       } else if (errorCode === 'auth/operation-not-allowed') {
-        throw new Error(
-          "La connexion par mot de passe requiert l'activation du fournisseur 'Adresse e-mail/Mot de passe' dans la console Firebase (Authentication > Sign-in method). Vous pouvez également vous connecter avec Google."
-        );
+        throw new Error('AUTH_EMAIL_PASSWORD_DISABLED');
       } else if (errorCode === 'auth/too-many-requests') {
         throw new Error('Trop de tentatives. Veuillez patienter un instant.');
       }
@@ -324,51 +327,62 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     niameyZone: string;
     gpsLocation?: { lat: number; lng: number };
   }): Promise<UserProfile> => {
-    if (params.password.trim().length < 4) {
-      throw new Error('Le mot de passe doit comporter au moins 4 caractères.');
+    if (params.password.trim().length < 6) {
+      throw new Error('Le mot de passe doit comporter au moins 6 caractères.');
     }
 
     const normPhone = normalizeNigerPhone(params.phone);
     const syntheticEmail = phoneToSyntheticEmail(normPhone);
 
-    let uid = '';
+    isRegisteringRef.current = true;
     try {
-      const cred = await createUserWithEmailAndPassword(
-        auth,
-        syntheticEmail,
-        params.password.trim()
-      );
-      uid = cred.user.uid;
-    } catch (authErr: unknown) {
-      const code = (authErr as { code?: string })?.code;
-      if (code === 'auth/email-already-in-use') {
-        return await loginWithPhone(params.phone, params.password);
-      }
-      if (code === 'auth/operation-not-allowed') {
+      let uid = '';
+      try {
+        const cred = await createUserWithEmailAndPassword(
+          auth,
+          syntheticEmail,
+          params.password.trim()
+        );
+        uid = cred.user.uid;
+      } catch (authErr: unknown) {
+        const code = (authErr as { code?: string })?.code;
+        if (code === 'auth/email-already-in-use') {
+          isRegisteringRef.current = false;
+          return await loginWithPhone(params.phone, params.password);
+        }
+        if (code === 'auth/operation-not-allowed') {
+          throw new Error('AUTH_EMAIL_PASSWORD_DISABLED');
+        }
+        if (code === 'auth/weak-password') {
+          throw new Error('Le mot de passe doit comporter au moins 6 caractères.');
+        }
+        if (code === 'auth/invalid-email') {
+          throw new Error('Numéro de téléphone invalide. Saisissez un numéro à 8 chiffres (ex: 96 11 22 33).');
+        }
         throw new Error(
-          "La création de compte par mot de passe requiert l'activation du fournisseur 'Adresse e-mail/Mot de passe' dans la console Firebase (Authentication > Sign-in method)."
+          authErr instanceof Error
+            ? authErr.message
+            : 'Erreur lors de la création de votre compte sécurisé.'
         );
       }
-      throw new Error(
-        authErr instanceof Error
-          ? authErr.message
-          : 'Erreur lors de la création de votre compte sécurisé.'
-      );
+
+      const created = await registerNewClientProfile({
+        uid,
+        phone: normPhone,
+        fullName: params.fullName || 'Client MS-Bukata',
+        recoveryEmail: params.recoveryEmail,
+        niameyZone: params.niameyZone,
+        gpsLocation: params.gpsLocation,
+        password: params.password,
+      });
+
+      localStorage.setItem('msbukata_session', JSON.stringify(created));
+      setCurrentUser(created);
+      await initFirestoreConfiguration(created);
+      return created;
+    } finally {
+      isRegisteringRef.current = false;
     }
-
-    const created = await registerNewClientProfile({
-      uid,
-      phone: normPhone,
-      fullName: params.fullName || 'Client MS-Bukata',
-      recoveryEmail: params.recoveryEmail,
-      niameyZone: params.niameyZone,
-      gpsLocation: params.gpsLocation,
-      password: params.password,
-    });
-
-    localStorage.setItem('msbukata_session', JSON.stringify(created));
-    setCurrentUser(created);
-    return created;
   };
 
   const changePassword = async (oldPassword: string, newPassword: string): Promise<void> => {

@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   Crosshair,
+  ExternalLink,
   Home,
   Lock,
   Mail,
@@ -44,6 +45,7 @@ export const LoginPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
+  const [emailProviderDisabled, setEmailProviderDisabled] = useState(false);
   const [domainCopied, setDomainCopied] = useState(false);
 
   const [showResetModal, setShowResetModal] = useState(false);
@@ -104,6 +106,7 @@ export const LoginPage: React.FC = () => {
     e.preventDefault();
     setErrorMessage(null);
     setUnauthorizedDomain(null);
+    setEmailProviderDisabled(false);
     setLoading(true);
 
     try {
@@ -122,13 +125,20 @@ export const LoginPage: React.FC = () => {
         routeByUserRole(user);
       }
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : mode === 'login'
-          ? 'Identifiants incorrects.'
-          : 'Erreur lors de la création de votre compte.'
-      );
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'AUTH_EMAIL_PASSWORD_DISABLED') {
+        setEmailProviderDisabled(true);
+        setErrorMessage(
+          "Le fournisseur « Adresse e-mail / Mot de passe » n'est pas encore activé dans Firebase Console."
+        );
+      } else {
+        setErrorMessage(
+          msg ||
+            (mode === 'login'
+              ? 'Identifiants incorrects.'
+              : 'Erreur lors de la création de votre compte.')
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -137,6 +147,7 @@ export const LoginPage: React.FC = () => {
   const handleGoogleSignIn = async () => {
     setErrorMessage(null);
     setUnauthorizedDomain(null);
+    setEmailProviderDisabled(false);
     setLoading(true);
     try {
       const user = await loginWithGoogle();
@@ -273,6 +284,7 @@ export const LoginPage: React.FC = () => {
                   setMode('login');
                   setErrorMessage(null);
                   setUnauthorizedDomain(null);
+                  setEmailProviderDisabled(false);
                 }}
                 className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-bold transition-all cursor-pointer ${
                   mode === 'login'
@@ -288,6 +300,7 @@ export const LoginPage: React.FC = () => {
                   setMode('register');
                   setErrorMessage(null);
                   setUnauthorizedDomain(null);
+                  setEmailProviderDisabled(false);
                 }}
                 className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-bold transition-all cursor-pointer ${
                   mode === 'register'
@@ -299,13 +312,51 @@ export const LoginPage: React.FC = () => {
               </button>
             </div>
 
-            {/* Notification d'erreur + aide domaine autorisé */}
+            {/* Notification d'erreur + aide configuration Firebase */}
             {errorMessage && (
               <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-800 space-y-2.5">
                 <div className="flex items-start gap-2 font-semibold">
                   <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                   <span>{errorMessage}</span>
                 </div>
+                {emailProviderDisabled && (
+                  <div className="bg-white/95 border border-rose-200 rounded-xl p-3 space-y-2.5 text-[11px] text-[#1E293B] leading-relaxed">
+                    <p className="font-bold">
+                      Activer la connexion par téléphone / mot de passe (30 secondes) :
+                    </p>
+                    <ol className="list-decimal pl-4 space-y-1 text-[#64748B]">
+                      <li>
+                        Ouvrez{' '}
+                        <a
+                          href="https://console.firebase.google.com/project/swift-chord-3smzh/authentication/providers"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[#0C74C9] font-semibold underline inline-flex items-center gap-0.5"
+                        >
+                          <span>Firebase Console (Authentication → Sign-in method)</span>
+                          <ExternalLink className="w-3 h-3 inline" />
+                        </a>
+                        .
+                      </li>
+                      <li>
+                        Cliquez sur <strong>Ajouter un fournisseur</strong> →{' '}
+                        <strong>Adresse e-mail / Mot de passe</strong>.
+                      </li>
+                      <li>
+                        Activez le bouton <strong>Activer</strong> puis cliquez sur{' '}
+                        <strong>Enregistrer</strong>.
+                      </li>
+                    </ol>
+                    <button
+                      type="button"
+                      onClick={handleGoogleSignIn}
+                      disabled={loading}
+                      className="w-full min-h-[38px] px-3 rounded-lg bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      Créer / se connecter immédiatement avec Google
+                    </button>
+                  </div>
+                )}
                 {unauthorizedDomain && (
                   <div className="bg-white/95 border border-rose-200 rounded-xl p-3 space-y-2 text-[11px] text-[#1E293B] leading-relaxed">
                     <p className="font-bold">Comment autoriser ce domaine en 30 secondes :</p>
@@ -489,9 +540,10 @@ export const LoginPage: React.FC = () => {
                   <input
                     type="password"
                     required
+                    minLength={mode === 'register' ? 6 : undefined}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
+                    placeholder={mode === 'register' ? 'Minimum 6 caractères' : '••••••••'}
                     className="w-full min-h-[42px] pl-10 pr-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
                   />
                 </div>
