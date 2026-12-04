@@ -83,14 +83,7 @@ export function App() {
                       </Layout>
                     }
                   />
-                  <Route
-                    path="/connexion"
-                    element={
-                      <Layout>
-                        <LoginPage />
-                      </Layout>
-                    }
-                  />
+                  <Route path="/connexion" element={<LoginPage />} />
                   <Route
                     path="/offline"
                     element={

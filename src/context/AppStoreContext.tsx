@@ -165,7 +165,7 @@ const INITIAL_NOTIFICATIONS: AppLocalNotification[] = [
 ];
 
 export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { currentUser } = useAuth();
+  const { currentUser, firebaseUser } = useAuth();
 
   const [activeTab, setActiveTab] = useState<AppTab>('accueil');
   const [bookingsSubTab, setBookingsSubTab] = useState<BookingsSubTab>('panier');
@@ -396,6 +396,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     note: string;
     contactPhone: string;
   }): Promise<LocalBooking> => {
+    if (!currentUser || !firebaseUser) {
+      showToast('Veuillez vous connecter pour effectuer une réservation.');
+      throw new Error('Connexion requise pour effectuer une réservation.');
+    }
+
     const items: LocalBookingItem[] = cart
       .map((c) => {
         const svc = servicesCatalog.find((s) => s.id === c.serviceId);
@@ -409,6 +414,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       })
       .filter((x): x is LocalBookingItem => x !== null);
 
+    if (items.length === 0) {
+      throw new Error('Votre panier est vide.');
+    }
+
     const bookingId = `BK-${Date.now().toString().slice(-6)}`;
     const now = new Date().toISOString();
     const newBooking: LocalBooking = {
@@ -418,7 +427,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       location: params.location || NIAMEY_ZONES[0],
       urgency: params.urgency,
       note: params.note.trim(),
-      contactPhone: params.contactPhone.trim() || currentUser?.phone || '+227 96 00 00 00',
+      contactPhone: params.contactPhone.trim() || currentUser.phone || '+227 96 00 00 00',
       items,
       subtotalFcfa: cartSubtotalFcfa,
       discountFcfa: cartDiscountFcfa,
@@ -426,27 +435,25 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       couponCode: appliedCoupon?.code,
     };
 
-    // Si connecté en tant que client avec des partenaires actifs en Firestore, tenter aussi une synchro Firestore
-    if (currentUser && currentUser.role === 'client' && items.length > 0) {
-      const firstSvc = servicesCatalog.find((s) => s.id === items[0].serviceId);
-      const partners = getVisiblePartnersForClient(firstSvc?.verticalId);
-      if (partners.length > 0) {
-        const summaryText = items
-          .map((i) => `${i.title} (x${i.quantity})`)
-          .join(', ');
-        const desc = `${summaryText}${params.note ? ` — ${params.note}` : ''}`.slice(0, 1100);
-        try {
-          await createServiceRequest({
-            client: currentUser,
-            partnerId: partners[0].uid,
-            verticalId: partners[0].verticalId,
-            description: desc.length >= 10 ? desc : `Demande de service : ${summaryText}`,
-            urgency: params.urgency,
-            niameyZone: params.location || NIAMEY_ZONES[0],
-          });
-        } catch {
-          // L'enregistrement local reste garanti hors-ligne ou sans partenaire Firestore
-        }
+    // Synchroniser la demande avec Firestore si un partenaire actif correspond
+    const firstSvc = servicesCatalog.find((s) => s.id === items[0].serviceId);
+    const partners = getVisiblePartnersForClient(firstSvc?.verticalId);
+    if (partners.length > 0) {
+      const summaryText = items
+        .map((i) => `${i.title} (x${i.quantity})`)
+        .join(', ');
+      const desc = `${summaryText}${params.note ? ` — ${params.note}` : ''}`.slice(0, 1100);
+      try {
+        await createServiceRequest({
+          client: currentUser,
+          partnerId: partners[0].uid,
+          verticalId: partners[0].verticalId,
+          description: desc.length >= 10 ? desc : `Demande de service : ${summaryText}`,
+          urgency: params.urgency,
+          niameyZone: params.location || NIAMEY_ZONES[0],
+        });
+      } catch {
+        // L'enregistrement local reste garanti hors-ligne ou sans partenaire Firestore
       }
     }
 
@@ -468,6 +475,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const cancelBooking = (id: string) => {
+    if (!currentUser || !firebaseUser) {
+      showToast('Veuillez vous connecter pour gérer vos réservations.');
+      return;
+    }
     setBookings((prev) =>
       prev.map((b) => (b.id === id && b.status === 'en_attente' ? { ...b, status: 'annulee' } : b))
     );
@@ -475,6 +486,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const rateBooking = (id: string, rating: number, comment: string) => {
+    if (!currentUser || !firebaseUser) {
+      showToast('Veuillez vous connecter pour évaluer une réservation.');
+      return;
+    }
     setBookings((prev) =>
       prev.map((b) =>
         b.id === id ? { ...b, rating, reviewComment: comment.trim(), status: 'terminee' } : b

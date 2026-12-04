@@ -1,4 +1,5 @@
 import React from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Bell,
   Check,
@@ -13,12 +14,16 @@ import {
   X,
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStoreContext';
+import { useAuth } from '../../context/AuthContext';
 import { formatCfa } from '../../data/mobileCatalog';
 import { getVisiblePartnersForClient } from '../../services/dataService';
 import { NIAMEY_ZONES } from '../../types/models';
 import { ServiceVisual } from '../ServiceVisual';
 
 export const MobileOverlays: React.FC = () => {
+  const navigate = useNavigate();
+  const { currentUser, firebaseUser } = useAuth();
+  const isAuthenticated = Boolean(currentUser && firebaseUser);
   const {
     isLocationPickerOpen,
     setIsLocationPickerOpen,
@@ -42,6 +47,7 @@ export const MobileOverlays: React.FC = () => {
     setActiveTab,
     setBookingsSubTab,
     toastMessage,
+    showToast,
   } = useAppStore();
 
   const matchingPartners = selectedServiceDetail
@@ -325,6 +331,11 @@ export const MobileOverlays: React.FC = () => {
                 onClick={() => {
                   addToCart(selectedServiceDetail.id);
                   setSelectedServiceDetail(null);
+                  if (!isAuthenticated) {
+                    showToast('Connectez-vous pour finaliser votre réservation');
+                    navigate('/connexion', { state: { from: '/reservations' } });
+                    return;
+                  }
                   setActiveTab('reservations');
                   setBookingsSubTab('panier');
                 }}

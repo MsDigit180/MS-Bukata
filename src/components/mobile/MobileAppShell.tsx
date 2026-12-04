@@ -13,18 +13,22 @@ import { MoreSheet } from './MoreSheet';
 import { OffersScreen } from './OffersScreen';
 
 export const MobileAppShell: React.FC = () => {
-  const { activeTab, setActiveTab } = useAppStore();
+  const { activeTab, setActiveTab, setBookingsSubTab, cartTotalCount } = useAppStore();
   const location = useLocation();
 
   useEffect(() => {
     if (location.pathname === '/reservations') {
       setActiveTab('reservations');
+      if (cartTotalCount > 0) {
+        setBookingsSubTab('panier');
+      }
     } else if (location.pathname === '/offres') {
       setActiveTab('offres');
     } else if (location.pathname === '/accueil') {
       setActiveTab('accueil');
     }
-  }, [location.pathname, setActiveTab]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname, location.key]);
 
   return (
     <div className="min-h-screen w-full bg-white flex flex-col overflow-x-hidden">

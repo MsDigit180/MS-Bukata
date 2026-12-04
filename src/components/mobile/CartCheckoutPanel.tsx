@@ -1,5 +1,9 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
+  AlertCircle,
+  Lock,
+  LogIn,
   Minus,
   Plus,
   ShoppingBag,
@@ -7,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStoreContext';
+import { useAuth } from '../../context/AuthContext';
 import { formatCfa } from '../../data/mobileCatalog';
 import { NIAMEY_ZONES, UrgencyLevel } from '../../types/models';
 import { ServiceVisual } from '../ServiceVisual';
@@ -22,8 +27,13 @@ export const CartCheckoutPanel: React.FC<CartCheckoutPanelProps> = ({
   onExploreServices,
   onBookingCompleted,
 }) => {
+  const navigate = useNavigate();
+  const { currentUser, firebaseUser } = useAuth();
+  const isAuthenticated = Boolean(currentUser && firebaseUser);
+
   const {
     setActiveTab,
+    setIsCartDrawerOpen,
     cart,
     servicesCatalog,
     addToCart,
@@ -51,12 +61,29 @@ export const CartCheckoutPanel: React.FC<CartCheckoutPanelProps> = ({
   const [contactPhone, setContactPhone] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
   useEffect(() => {
     if (selectedLocation && selectedLocation !== 'Choisir une localisation') {
       setZone(selectedLocation);
     }
   }, [selectedLocation]);
+
+  useEffect(() => {
+    if (
+      isAuthenticated &&
+      currentUser?.phone &&
+      currentUser.phone !== '22790000000' &&
+      !contactPhone
+    ) {
+      setContactPhone(currentUser.phone);
+    }
+  }, [isAuthenticated, currentUser, contactPhone]);
+
+  const handleGoToLogin = () => {
+    setIsCartDrawerOpen(false);
+    navigate('/connexion', { state: { from: '/reservations' } });
+  };
 
   const handleApplyCoupon = (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,6 +95,11 @@ export const CartCheckoutPanel: React.FC<CartCheckoutPanelProps> = ({
 
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCheckoutError(null);
+    if (!isAuthenticated) {
+      handleGoToLogin();
+      return;
+    }
     if (cart.length === 0) return;
     setSubmitting(true);
     try {
@@ -75,10 +107,16 @@ export const CartCheckoutPanel: React.FC<CartCheckoutPanelProps> = ({
         location: zone,
         urgency,
         note,
-        contactPhone: contactPhone || '+227 96 00 00 00',
+        contactPhone: contactPhone || currentUser?.phone || '+227 96 00 00 00',
       });
       setNote('');
       onBookingCompleted?.();
+    } catch (err) {
+      setCheckoutError(
+        err instanceof Error
+          ? err.message
+          : 'Impossible de finaliser la réservation pour le moment.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -228,89 +266,12 @@ export const CartCheckoutPanel: React.FC<CartCheckoutPanelProps> = ({
         </form>
       </div>
 
-      {/* Colonne droite : Formulaire de validation */}
-      <form
-        onSubmit={handleCheckout}
+      {/* Colonne droite : Résumé & Validation (connecté uniquement) */}
+      <div
         className={`${
           isTwoCol ? 'lg:col-span-5 lg:sticky lg:top-24' : ''
         } bg-white rounded-2xl border border-slate-200 p-4 space-y-3.5`}
       >
-        <h3 className="font-display text-sm font-bold text-[#1E293B]">
-          Détails de l’intervention
-        </h3>
-
-        <div>
-          <label className="block text-xs font-semibold text-[#1E293B] mb-1">
-            Quartier / Commune à Niamey
-          </label>
-          <select
-            value={zone}
-            onChange={(e) => setZone(e.target.value)}
-            className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 bg-[#F2F6FA] text-xs font-medium text-[#1E293B]"
-          >
-            {NIAMEY_ZONES.map((z) => (
-              <option key={z} value={z}>
-                {z}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label className="block text-xs font-semibold text-[#1E293B] mb-1">
-            Délai souhaité
-          </label>
-          <div className="grid grid-cols-3 gap-1.5 bg-[#F2F6FA] p-1 rounded-xl">
-            {(
-              [
-                ['normale', 'Normale'],
-                ['urgente', 'Urgente'],
-                ['critique', 'Immédiate'],
-              ] as const
-            ).map(([val, lbl]) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => setUrgency(val)}
-                className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                  urgency === val
-                    ? 'bg-white text-[#0C74C9] shadow-2xs'
-                    : 'text-[#64748B]'
-                }`}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div>
-          <label className="block text-xs font-semibold text-[#1E293B] mb-1">
-            Téléphone de contact (+227)
-          </label>
-          <input
-            type="tel"
-            required
-            value={contactPhone}
-            onChange={(e) => setContactPhone(e.target.value)}
-            placeholder="Ex: 96 11 22 33"
-            className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 bg-[#F2F6FA] text-xs text-[#1E293B] font-mono"
-          />
-        </div>
-
-        <div>
-          <label className="block text-xs font-semibold text-[#1E293B] mb-1">
-            Précisions (optionnel)
-          </label>
-          <textarea
-            rows={2}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Disponibilités, repères de quartier..."
-            className="w-full p-3 rounded-xl border border-slate-200 bg-[#F2F6FA] text-xs text-[#1E293B]"
-          />
-        </div>
-
         <div className="bg-[#F2F6FA] rounded-xl p-3 space-y-1.5 text-xs">
           <div className="flex justify-between text-[#64748B]">
             <span>Sous-total</span>
@@ -330,14 +291,123 @@ export const CartCheckoutPanel: React.FC<CartCheckoutPanelProps> = ({
           </div>
         </div>
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="w-full min-h-[48px] rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white font-bold text-sm shadow-sm transition-colors cursor-pointer disabled:opacity-60"
-        >
-          {submitting ? 'Envoi en cours...' : 'Valider la réservation'}
-        </button>
-      </form>
+        {!isAuthenticated ? (
+          <div className="bg-[#EBF4FF] border border-[#0C74C9]/20 rounded-2xl p-4 space-y-3 text-center">
+            <div className="w-11 h-11 rounded-full bg-white text-[#0C74C9] flex items-center justify-center mx-auto shadow-2xs">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="font-display text-sm font-bold text-[#1E293B]">
+                Connexion requise pour réserver
+              </h3>
+              <p className="text-xs text-[#64748B] leading-relaxed">
+                Connectez-vous ou créez un compte client gratuit pour confirmer votre intervention. Votre panier reste enregistré.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleGoToLogin}
+              className="w-full min-h-[46px] px-4 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white font-bold text-sm shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>Se connecter pour réserver</span>
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleCheckout} className="space-y-3.5">
+            <h3 className="font-display text-sm font-bold text-[#1E293B]">
+              Détails de l’intervention
+            </h3>
+
+            {checkoutError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{checkoutError}</span>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-[#1E293B] mb-1">
+                Quartier / Commune à Niamey
+              </label>
+              <select
+                value={zone}
+                onChange={(e) => setZone(e.target.value)}
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 bg-[#F2F6FA] text-xs font-medium text-[#1E293B]"
+              >
+                {NIAMEY_ZONES.map((z) => (
+                  <option key={z} value={z}>
+                    {z}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#1E293B] mb-1">
+                Délai souhaité
+              </label>
+              <div className="grid grid-cols-3 gap-1.5 bg-[#F2F6FA] p-1 rounded-xl">
+                {(
+                  [
+                    ['normale', 'Normale'],
+                    ['urgente', 'Urgente'],
+                    ['critique', 'Immédiate'],
+                  ] as const
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setUrgency(val)}
+                    className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      urgency === val
+                        ? 'bg-white text-[#0C74C9] shadow-2xs'
+                        : 'text-[#64748B]'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#1E293B] mb-1">
+                Téléphone de contact (+227)
+              </label>
+              <input
+                type="tel"
+                required
+                value={contactPhone}
+                onChange={(e) => setContactPhone(e.target.value)}
+                placeholder="Ex: 96 11 22 33"
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 bg-[#F2F6FA] text-xs text-[#1E293B] font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#1E293B] mb-1">
+                Précisions (optionnel)
+              </label>
+              <textarea
+                rows={2}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Disponibilités, repères de quartier..."
+                className="w-full p-3 rounded-xl border border-slate-200 bg-[#F2F6FA] text-xs text-[#1E293B]"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full min-h-[48px] rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white font-bold text-sm shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {submitting ? 'Envoi en cours...' : 'Valider la réservation'}
+            </button>
+          </form>
+        )}
+      </div>
     </div>
   );
 };

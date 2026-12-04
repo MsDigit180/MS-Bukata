@@ -1,9 +1,15 @@
 import React, { useEffect } from 'react';
-import { CalendarCheck2, ShoppingCart, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { CalendarCheck2, Lock, ShoppingCart, X } from 'lucide-react';
 import { useAppStore } from '../../context/AppStoreContext';
+import { useAuth } from '../../context/AuthContext';
 import { CartCheckoutPanel } from './CartCheckoutPanel';
 
 export const CartDrawer: React.FC = () => {
+  const navigate = useNavigate();
+  const { currentUser, firebaseUser } = useAuth();
+  const isAuthenticated = Boolean(currentUser && firebaseUser);
+
   const {
     isCartDrawerOpen,
     setIsCartDrawerOpen,
@@ -81,22 +87,43 @@ export const CartDrawer: React.FC = () => {
         </div>
 
         <div className="border-t border-slate-100 bg-[#F2F6FA] px-5 py-3 flex items-center justify-between shrink-0">
-          <span className="text-xs text-[#64748B] tabular-nums">
-            {bookings.length} réservation{bookings.length > 1 ? 's' : ''} enregistrée
-            {bookings.length > 1 ? 's' : ''}
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              setIsCartDrawerOpen(false);
-              setActiveTab('reservations');
-              setBookingsSubTab('historique');
-            }}
-            className="text-xs font-bold text-[#0C74C9] hover:underline flex items-center gap-1.5 cursor-pointer"
-          >
-            <CalendarCheck2 className="w-4 h-4" />
-            <span>Voir mes réservations</span>
-          </button>
+          {isAuthenticated ? (
+            <>
+              <span className="text-xs text-[#64748B] tabular-nums">
+                {bookings.length} réservation{bookings.length > 1 ? 's' : ''} enregistrée
+                {bookings.length > 1 ? 's' : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCartDrawerOpen(false);
+                  setActiveTab('reservations');
+                  setBookingsSubTab('historique');
+                }}
+                className="text-xs font-bold text-[#0C74C9] hover:underline flex items-center gap-1.5 cursor-pointer"
+              >
+                <CalendarCheck2 className="w-4 h-4" />
+                <span>Voir mes réservations</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="text-xs text-[#64748B] flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 text-[#0C74C9]" />
+                <span>Compte requis pour valider</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCartDrawerOpen(false);
+                  navigate('/connexion', { state: { from: '/reservations' } });
+                }}
+                className="text-xs font-bold text-[#0C74C9] hover:underline cursor-pointer"
+              >
+                Se connecter
+              </button>
+            </>
+          )}
         </div>
       </aside>
     </div>

@@ -1,14 +1,18 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Calendar,
   CheckCircle2,
   Clock,
+  Lock,
+  LogIn,
   MapPin,
   MessageCircle,
   Star,
   XCircle,
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStoreContext';
+import { useAuth } from '../../context/AuthContext';
 import { formatCfa } from '../../data/mobileCatalog';
 import { buildWhatsAppUrl } from '../../utils/whatsapp';
 import { CartCheckoutPanel } from './CartCheckoutPanel';
@@ -22,6 +26,10 @@ const BOOKING_STATUS_INFO = {
 };
 
 export const BookingsScreen: React.FC = () => {
+  const navigate = useNavigate();
+  const { currentUser, firebaseUser } = useAuth();
+  const isAuthenticated = Boolean(currentUser && firebaseUser);
+
   const {
     bookingsSubTab,
     setBookingsSubTab,
@@ -71,7 +79,7 @@ export const BookingsScreen: React.FC = () => {
                 : 'text-[#64748B] hover:text-[#1E293B]'
             }`}
           >
-            Mes réservations ({bookings.length})
+            Mes réservations ({isAuthenticated ? bookings.length : 0})
           </button>
         </div>
 
@@ -80,6 +88,29 @@ export const BookingsScreen: React.FC = () => {
 
         {/* ONGLET MES RÉSERVATIONS */}
         {bookingsSubTab === 'historique' && (
+          !isAuthenticated ? (
+            <div className="bg-[#F2F6FA] rounded-2xl p-8 sm:p-12 text-center space-y-4 mt-2 max-w-lg mx-auto">
+              <div className="w-14 h-14 rounded-full bg-[#E5F2FC] text-[#0C74C9] flex items-center justify-center mx-auto">
+                <Lock className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm sm:text-base font-bold text-[#1E293B]">
+                  Connectez-vous pour accéder à vos réservations
+                </p>
+                <p className="text-xs sm:text-sm text-[#64748B]">
+                  Vos réservations en cours, votre historique et le suivi en direct sont accessibles uniquement aux comptes connectés.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/connexion', { state: { from: '/reservations' } })}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-colors"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Se connecter</span>
+              </button>
+            </div>
+          ) : (
           <div className="space-y-4">
             <div className="flex items-center gap-1.5 sm:justify-center">
               {(
@@ -289,6 +320,7 @@ export const BookingsScreen: React.FC = () => {
               </div>
             )}
           </div>
+          )
         )}
       </div>
     </div>

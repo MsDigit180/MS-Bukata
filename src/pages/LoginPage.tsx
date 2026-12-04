@@ -1,15 +1,20 @@
 import React, { useState } from 'react';
-import { useLocation, useNavigate, Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
   Check,
   Copy,
+  Crosshair,
+  Home,
   Lock,
+  Mail,
   MapPin,
+  Percent,
   Phone,
   ShieldCheck,
   User,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { UserProfile } from '../types/models';
@@ -49,6 +54,10 @@ export const LoginPage: React.FC = () => {
   const [generatedTempPass, setGeneratedTempPass] = useState<string>('');
 
   const routeByUserRole = (user: UserProfile) => {
+    if (state.from === '/reservations') {
+      navigate('/reservations', { replace: true });
+      return;
+    }
     if (user.role === 'client') {
       const destination = state.from || '/client';
       navigate(destination, {
@@ -85,7 +94,7 @@ export const LoginPage: React.FC = () => {
       },
       () => {
         setGpsLoading(false);
-        setGpsError("Impossible de récupérer la position GPS. Vérifiez vos permissions.");
+        setGpsError('Impossible de récupérer la position GPS. Vérifiez vos permissions.');
       },
       { timeout: 10000, enableHighAccuracy: true }
     );
@@ -162,332 +171,431 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-[80vh] flex flex-col justify-center max-w-md mx-auto px-4 py-8">
-      <div className="mb-4">
-        <Link
-          to="/"
-          className="text-xs text-slate-500 hover:text-slate-900 inline-flex items-center gap-1.5 font-medium transition-colors"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Retour à l'accueil
-        </Link>
-      </div>
-
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 sm:p-8 space-y-6">
-        <div className="text-center space-y-1.5">
-          <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center mx-auto mb-2 font-display font-bold">
-            MS
-          </div>
-          <h1 className="font-display text-xl font-bold text-slate-900">
-            {mode === 'login' ? 'Connexion à MS-Bukata' : 'Créer un compte client'}
-          </h1>
-          <p className="text-xs text-slate-500">
-            {mode === 'login'
-              ? 'Accédez à votre espace avec votre numéro nigérien'
-              : 'Rejoignez la plateforme pour commander des services vérifiés'}
-          </p>
+    <div className="min-h-screen w-full bg-white sm:bg-[#F2F6FA] flex flex-col overflow-x-hidden">
+      {/* Header bleu unifié MS-Bukata */}
+      <header className="sticky top-0 z-30 bg-[#0C74C9] text-white shrink-0 shadow-sm">
+        {/* Mobile & Tablette (< 1024px) */}
+        <div className="lg:hidden max-w-7xl mx-auto h-14 px-4 sm:px-6 flex items-center justify-between">
+          <Link
+            to="/"
+            aria-label="Retour à l'accueil"
+            className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center rounded-full hover:bg-white/15 text-white transition-colors"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </Link>
+          <span className="font-display text-base font-bold tracking-tight text-white">
+            {mode === 'login' ? 'Connexion' : 'Créer un compte'}
+          </span>
+          <div className="w-10" aria-hidden="true" />
         </div>
 
-        {/* Intention message banner if visitor was trying to order */}
-        {state.verticalId && (
-          <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>
-              Connectez-vous pour finaliser votre demande de prestation. Vous serez
-              automatiquement redirigé vers le formulaire prérempli.
-            </span>
-          </div>
-        )}
-
-        {/* Tabs: Login / Register */}
-        <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-semibold">
-          <button
-            type="button"
-            onClick={() => {
-              setMode('login');
-              setErrorMessage(null);
-              setUnauthorizedDomain(null);
-            }}
-            className={`flex-1 py-2 rounded-lg transition-colors cursor-pointer ${
-              mode === 'login'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+        {/* Ordinateur (>= 1024px) */}
+        <div className="hidden lg:flex max-w-7xl mx-auto px-6 xl:px-8 h-[72px] items-center justify-between gap-6">
+          <Link
+            to="/"
+            className="flex items-center gap-2.5 text-white hover:opacity-95 transition-opacity whitespace-nowrap shrink-0"
           >
-            Se connecter
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode('register');
-              setErrorMessage(null);
-              setUnauthorizedDomain(null);
-            }}
-            className={`flex-1 py-2 rounded-lg transition-colors cursor-pointer ${
-              mode === 'register'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Créer un compte
-          </button>
-        </div>
-
-        {/* Generic Error Notification */}
-        {errorMessage && (
-          <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 space-y-2.5">
-            <div className="flex items-start gap-2 font-semibold">
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
+            <div className="w-9 h-9 rounded-xl bg-white text-[#0C74C9] flex items-center justify-center font-display font-bold text-sm shadow-xs">
+              MS
             </div>
-            {unauthorizedDomain && (
-              <div className="bg-white/90 border border-rose-200 rounded-lg p-2.5 space-y-2 text-[11px] text-slate-700 leading-relaxed">
-                <p className="font-semibold text-slate-900">
-                  Comment autoriser ce domaine en 30 secondes :
-                </p>
-                <ol className="list-decimal pl-4 space-y-1">
-                  <li>
-                    Ouvrez la console Firebase (projet <span className="font-mono font-semibold">swift-chord-3smzh</span>) → <strong>Authentication</strong> → <strong>Settings</strong> → <strong>Authorized domains</strong>.
-                  </li>
-                  <li>
-                    Cliquez sur <strong>Add domain</strong> et collez le nom de domaine ci-dessous :
-                  </li>
-                </ol>
-                <div className="flex items-center justify-between gap-2 bg-slate-100 px-2.5 py-1.5 rounded-md">
-                  <code className="font-mono font-bold text-slate-900 truncate">
-                    {unauthorizedDomain}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={handleCopyDomain}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 shrink-0 cursor-pointer"
-                  >
-                    {domainCopied ? (
-                      <>
-                        <Check className="w-3 h-3 text-emerald-600" />
-                        <span>Copié</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" />
-                        <span>Copier</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+            <div>
+              <div className="font-display text-base font-bold leading-tight">MS-Bukata</div>
+              <div className="text-[11px] text-white/80 leading-tight">Services à Niamey</div>
+            </div>
+          </Link>
+
+          <nav aria-label="Navigation" className="flex items-center gap-2 shrink-0">
+            <Link
+              to="/accueil"
+              className="min-h-[40px] px-3.5 rounded-xl text-sm font-medium text-white/90 hover:text-white hover:bg-white/10 flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <Home className="w-4 h-4" />
+              <span>Accueil</span>
+            </Link>
+            <Link
+              to="/offres"
+              className="min-h-[40px] px-3.5 rounded-xl text-sm font-medium text-white/90 hover:text-white hover:bg-white/10 flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <Percent className="w-4 h-4" />
+              <span>Offres</span>
+            </Link>
+          </nav>
+        </div>
+      </header>
+
+      {/* Contenu principal centré */}
+      <main className="flex-1 flex flex-col items-center justify-start sm:justify-center px-4 sm:px-6 py-6 sm:py-10">
+        <div className="w-full max-w-md space-y-4">
+          <div className="hidden sm:block">
+            <Link
+              to="/"
+              className="text-xs font-semibold text-[#64748B] hover:text-[#0C74C9] inline-flex items-center gap-1.5 transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Retour à l’accueil</span>
+            </Link>
+          </div>
+
+          <div className="bg-white sm:rounded-3xl sm:border sm:border-slate-100 sm:shadow-[0_10px_35px_rgba(15,23,42,0.06)] p-1 sm:p-7 space-y-5">
+            {/* En-tête de carte */}
+            <div className="text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-[#EBF4FF] text-[#0C74C9] flex items-center justify-center mx-auto font-display font-bold text-base shadow-2xs relative">
+                <span>MS</span>
+                <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-[#FF9800] ring-2 ring-white" />
+              </div>
+              <h1 className="font-display text-xl font-bold text-[#1E293B]">
+                {mode === 'login' ? 'Connexion à MS-Bukata' : 'Créer un compte client'}
+              </h1>
+              <p className="text-xs sm:text-[13px] text-[#64748B]">
+                {mode === 'login'
+                  ? 'Accédez à votre espace client, partenaire ou administrateur'
+                  : 'Rejoignez la plateforme pour commander des services vérifiés à Niamey'}
+              </p>
+            </div>
+
+            {/* Intention message banner if visitor was trying to order */}
+            {(state.verticalId || state.from === '/reservations') && (
+              <div className="p-3 bg-[#EBF4FF] rounded-2xl text-xs text-[#0C74C9] flex items-center gap-2.5 font-medium">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>
+                  {state.from === '/reservations'
+                    ? 'Connectez-vous pour finaliser votre réservation. Votre panier est conservé et vous serez automatiquement redirigé.'
+                    : 'Connectez-vous pour finaliser votre demande de prestation. Vous serez automatiquement redirigé vers votre réservation.'}
+                </span>
               </div>
             )}
-          </div>
-        )}
 
-        {/* Form */}
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {mode === 'register' && (
-            <>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Nom et prénom
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                  <input
-                    type="text"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Ex: Aminatou Mahamadou"
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-slate-900"
-                  />
+            {/* Tabs : Se connecter / Créer un compte (identique au segmented switch de Réservations) */}
+            <div className="grid grid-cols-2 gap-1 bg-[#F2F6FA] p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setErrorMessage(null);
+                  setUnauthorizedDomain(null);
+                }}
+                className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                  mode === 'login'
+                    ? 'bg-white text-[#0C74C9] shadow-xs'
+                    : 'text-[#64748B] hover:text-[#1E293B]'
+                }`}
+              >
+                Se connecter
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('register');
+                  setErrorMessage(null);
+                  setUnauthorizedDomain(null);
+                }}
+                className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                  mode === 'register'
+                    ? 'bg-white text-[#0C74C9] shadow-xs'
+                    : 'text-[#64748B] hover:text-[#1E293B]'
+                }`}
+              >
+                Créer un compte
+              </button>
+            </div>
+
+            {/* Notification d'erreur + aide domaine autorisé */}
+            {errorMessage && (
+              <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-800 space-y-2.5">
+                <div className="flex items-start gap-2 font-semibold">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{errorMessage}</span>
                 </div>
+                {unauthorizedDomain && (
+                  <div className="bg-white/95 border border-rose-200 rounded-xl p-3 space-y-2 text-[11px] text-[#1E293B] leading-relaxed">
+                    <p className="font-bold">Comment autoriser ce domaine en 30 secondes :</p>
+                    <ol className="list-decimal pl-4 space-y-1 text-[#64748B]">
+                      <li>
+                        Ouvrez Firebase Console (projet{' '}
+                        <span className="font-mono font-semibold text-[#1E293B]">
+                          swift-chord-3smzh
+                        </span>
+                        ) → <strong>Authentication</strong> → <strong>Settings</strong> →{' '}
+                        <strong>Authorized domains</strong>.
+                      </li>
+                      <li>
+                        Cliquez sur <strong>Add domain</strong> et collez le nom de domaine ci-dessous :
+                      </li>
+                    </ol>
+                    <div className="flex items-center justify-between gap-2 bg-[#F2F6FA] px-2.5 py-1.5 rounded-lg">
+                      <code className="font-mono font-bold text-[#0C74C9] truncate">
+                        {unauthorizedDomain}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={handleCopyDomain}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-slate-200 text-[11px] font-semibold text-[#1E293B] hover:bg-slate-50 shrink-0 cursor-pointer"
+                      >
+                        {domainCopied ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-600" />
+                            <span>Copié</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            <span>Copier</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
+            )}
+
+            {/* Formulaire */}
+            <form onSubmit={handleSubmit} className="space-y-3.5">
+              {mode === 'register' && (
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#1E293B] mb-1">
+                      Nom et prénom
+                    </label>
+                    <div className="relative">
+                      <User className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
+                      <input
+                        type="text"
+                        required
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="Ex: Aminatou Mahamadou"
+                        className="w-full min-h-[42px] pl-10 pr-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#1E293B] mb-1">
+                      Votre quartier à Niamey
+                    </label>
+                    <div className="relative">
+                      <MapPin className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
+                      <input
+                        type="text"
+                        required
+                        value={niameyZone}
+                        onChange={(e) => setNiameyZone(e.target.value)}
+                        placeholder="Ex: Plateau, Yantala, Kouara Kano..."
+                        className="w-full min-h-[42px] pl-10 pr-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-semibold text-[#1E293B]">
+                        Position GPS (optionnel)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleGetLocation}
+                        disabled={gpsLoading}
+                        className="text-[11px] font-semibold text-[#0C74C9] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <Crosshair className="w-3 h-3" />
+                        <span>{gpsLoading ? 'Localisation...' : 'Détecter ma position'}</span>
+                      </button>
+                    </div>
+                    {gpsLocation ? (
+                      <div className="p-2.5 bg-[#EBF4FF] rounded-xl text-[11px] text-[#0C74C9] flex items-center justify-between font-medium">
+                        <span className="tabular-nums">
+                          Lat: {gpsLocation.lat.toFixed(5)}, Lng: {gpsLocation.lng.toFixed(5)}
+                        </span>
+                        <span className="font-bold inline-flex items-center gap-1">
+                          <Check className="w-3.5 h-3.5" />
+                          GPS capturé
+                        </span>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-[#64748B]">
+                        Enregistrez vos coordonnées pour faciliter l’arrivée du prestataire.
+                      </p>
+                    )}
+                    {gpsError && <p className="text-[11px] text-rose-600 mt-1">{gpsError}</p>}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#1E293B] mb-1">
+                      E-mail de récupération (optionnel)
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
+                      <input
+                        type="email"
+                        value={recoveryEmail}
+                        onChange={(e) => setRecoveryEmail(e.target.value)}
+                        placeholder="contact@exemple.com"
+                        className="w-full min-h-[42px] pl-10 pr-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Votre quartier à Niamey (saisie libre)
+                <label className="block text-xs font-semibold text-[#1E293B] mb-1">
+                  {mode === 'login' ? 'Téléphone (+227) ou E-mail' : 'Numéro de téléphone nigérien'}
                 </label>
                 <div className="relative">
-                  <MapPin className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                  <Phone className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
                   <input
                     type="text"
                     required
-                    value={niameyZone}
-                    onChange={(e) => setNiameyZone(e.target.value)}
-                    placeholder="Ex: Plateau, Yantala, Kouara Kano..."
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-slate-900"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder={
+                      mode === 'login'
+                        ? '96 11 22 33 ou MsLawali85@gmail.com'
+                        : '96 11 22 33 ou +227...'
+                    }
+                    className="w-full min-h-[42px] pl-10 pr-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl font-mono focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
                   />
                 </div>
+                <p className="text-[10px] text-[#64748B] mt-1">
+                  {mode === 'login'
+                    ? 'Numéro nigérien +227 ou adresse e-mail du compte'
+                    : 'Identifiant unique sur le réseau +227'}
+                </p>
               </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Position GPS (Optionnel)
+                  <label className="block text-xs font-semibold text-[#1E293B]">
+                    Mot de passe
                   </label>
-                  <button
-                    type="button"
-                    onClick={handleGetLocation}
-                    disabled={gpsLoading}
-                    className="text-[11px] font-medium text-emerald-700 hover:text-emerald-800 underline cursor-pointer disabled:opacity-50"
-                  >
-                    {gpsLoading ? 'Localisation...' : '📍 Détecter ma position GPS'}
-                  </button>
+                  {mode === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowResetModal(true);
+                        setResetInput(phone);
+                        setResetSuccess(false);
+                        setResetError(null);
+                      }}
+                      className="text-[11px] font-semibold text-[#0C74C9] hover:underline cursor-pointer"
+                    >
+                      Mot de passe oublié ?
+                    </button>
+                  )}
                 </div>
-                {gpsLocation ? (
-                  <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-900 flex items-center justify-between">
-                    <span>Lat: {gpsLocation.lat.toFixed(5)}, Lng: {gpsLocation.lng.toFixed(5)}</span>
-                    <span className="font-semibold text-emerald-700">✓ GPS capturé</span>
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-slate-500">
-                    Cliquez sur détecter pour enregistrer vos coordonnées GPS précises.
-                  </p>
-                )}
-                {gpsError && (
-                  <p className="text-[11px] text-rose-600 mt-1">{gpsError}</p>
-                )}
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
+                  <input
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full min-h-[42px] pl-10 pr-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Email de récupération (optionnel)
-                </label>
-                <input
-                  type="email"
-                  value={recoveryEmail}
-                  onChange={(e) => setRecoveryEmail(e.target.value)}
-                  placeholder="contact@exemple.com"
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-slate-900"
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full min-h-[46px] px-4 py-2.5 bg-[#0C74C9] hover:bg-[#0072CE] active:scale-[0.99] text-white text-sm font-bold rounded-xl transition-all cursor-pointer shadow-xs disabled:opacity-50"
+              >
+                {loading
+                  ? 'Traitement en cours...'
+                  : mode === 'login'
+                  ? 'Se connecter'
+                  : 'Créer mon compte client'}
+              </button>
+            </form>
+
+            {/* Séparateur */}
+            <div className="relative py-1">
+              <div className="absolute inset-0 flex items-center">
+                <div className="w-full border-t border-slate-200" />
+              </div>
+              <div className="relative flex justify-center text-[11px] uppercase">
+                <span className="bg-white px-3 text-[#64748B] font-semibold">Ou</span>
+              </div>
+            </div>
+
+            {/* Bouton Google */}
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={loading}
+              className="w-full min-h-[46px] px-4 py-2.5 bg-[#F2F6FA] hover:bg-[#E5F0FA] border border-slate-200/80 text-[#1E293B] text-xs sm:text-sm font-bold rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-2.5 disabled:opacity-50"
+            >
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
                 />
-              </div>
-            </>
-          )}
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              {mode === 'login' ? 'Téléphone (+227) ou E-mail' : 'Numéro de téléphone nigérien'}
-            </label>
-            <div className="relative">
-              <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-              <input
-                type="text"
-                required
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder={
-                  mode === 'login' ? '96 11 22 33 ou MsLawali85@gmail.com' : '96 11 22 33 ou +227...'
-                }
-                className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-xl font-mono focus:outline-none focus:ring-1 focus:ring-slate-900"
-              />
-            </div>
-            <p className="text-[10px] text-slate-400 mt-1">
-              {mode === 'login'
-                ? 'Numéro nigérien +227 ou adresse e-mail du compte'
-                : 'Identifiant unique sur le réseau +227'}
-            </p>
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="block text-xs font-semibold text-slate-700">
-                Mot de passe
-              </label>
-              {mode === 'login' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowResetModal(true);
-                    setResetInput(phone);
-                    setResetSuccess(false);
-                    setResetError(null);
-                  }}
-                  className="text-[11px] font-medium text-emerald-700 hover:text-emerald-800 underline cursor-pointer"
-                >
-                  Mot de passe oublié ?
-                </button>
-              )}
-            </div>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-slate-900"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer shadow-xs disabled:opacity-50"
-          >
-            {loading ? 'Traitement en cours...' : mode === 'login' ? 'Connexion' : 'Créer mon compte client'}
-          </button>
-        </form>
-
-        <div className="relative my-2">
-          <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-slate-200"></div>
-          </div>
-          <div className="relative flex justify-center text-xs uppercase">
-            <span className="bg-white px-2 text-slate-400 font-medium">Ou</span>
+                <path
+                  fill="#34A853"
+                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                />
+              </svg>
+              <span>Continuer avec Google</span>
+            </button>
           </div>
         </div>
-
-        <button
-          type="button"
-          onClick={handleGoogleSignIn}
-          disabled={loading}
-          className="w-full min-h-[44px] px-4 py-2 border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-2 shadow-2xs disabled:opacity-50"
-        >
-          <svg className="w-4 h-4" viewBox="0 0 24 24">
-            <path
-              fill="#4285F4"
-              d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-            />
-            <path
-              fill="#34A853"
-              d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-            />
-            <path
-              fill="#FBBC05"
-              d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-            />
-            <path
-              fill="#EA4335"
-              d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-            />
-          </svg>
-          <span>Continuer avec Google</span>
-        </button>
-      </div>
+      </main>
 
       {/* Modal Mot de passe oublié */}
       {showResetModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 border border-slate-200 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">Réinitialisation de mot de passe</h3>
+        <div
+          className="fixed inset-0 z-50 flex flex-col justify-end sm:items-center sm:justify-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Réinitialisation de mot de passe"
+        >
+          <div
+            onClick={() => setShowResetModal(false)}
+            className="absolute inset-0 bg-slate-900/50 backdrop-blur-[2px]"
+          />
+          <div className="relative z-10 w-full sm:max-w-md rounded-t-[28px] sm:rounded-3xl bg-white p-5 sm:p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <h3 className="font-display text-base font-bold text-[#1E293B]">
+                Réinitialisation de mot de passe
+              </h3>
               <button
                 type="button"
                 onClick={() => setShowResetModal(false)}
-                className="text-slate-400 hover:text-slate-700 text-xs font-semibold cursor-pointer"
+                aria-label="Fermer"
+                className="w-9 h-9 rounded-full bg-[#F2F6FA] hover:bg-slate-200 text-[#64748B] flex items-center justify-center cursor-pointer"
               >
-                Fermer
+                <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Entrez votre email ou numéro de téléphone. Un e-mail sera envoyé contenant un <strong>mot de passe temporaire</strong> que vous changerez dès la connexion.
+            <p className="text-xs text-[#64748B] leading-relaxed">
+              Entrez votre e-mail ou numéro de téléphone. Un lien de réinitialisation sera envoyé pour
+              définir un nouveau mot de passe.
             </p>
 
             {resetSuccess ? (
-              <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-2 text-xs text-emerald-900">
-                <p className="font-bold">✓ E-mail de réinitialisation envoyé avec succès !</p>
-                <p>Votre mot de passe temporaire aléatoire et sécurisé est : <strong className="font-mono bg-emerald-100 px-1.5 py-0.5 rounded text-emerald-950 font-bold">{generatedTempPass}</strong></p>
-                <p className="text-[11px] text-emerald-700">Utilisez ce mot de passe temporaire pour vous connecter, puis modifiez-le dans votre espace.</p>
+              <div className="p-4 bg-[#EBF4FF] border border-[#0C74C9]/20 rounded-2xl space-y-2 text-xs text-[#1E293B]">
+                <p className="font-bold text-[#0C74C9]">
+                  E-mail de réinitialisation envoyé avec succès !
+                </p>
+                <p>
+                  Votre code de référence temporaire est :{' '}
+                  <strong className="font-mono bg-white px-2 py-0.5 rounded-md text-[#0C74C9] font-bold">
+                    {generatedTempPass}
+                  </strong>
+                </p>
+                <p className="text-[11px] text-[#64748B]">
+                  Consultez votre boîte de réception pour réinitialiser votre mot de passe.
+                </p>
               </div>
             ) : (
               <form
@@ -500,7 +608,9 @@ export const LoginPage: React.FC = () => {
                     setGeneratedTempPass(temp);
                     setResetSuccess(true);
                   } catch (err) {
-                    setResetError(err instanceof Error ? err.message : 'Erreur lors de la réinitialisation.');
+                    setResetError(
+                      err instanceof Error ? err.message : 'Erreur lors de la réinitialisation.'
+                    );
                   } finally {
                     setResetLoading(false);
                   }
@@ -513,8 +623,8 @@ export const LoginPage: React.FC = () => {
                   </div>
                 )}
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Téléphone ou Email
+                  <label className="block text-xs font-semibold text-[#1E293B] mb-1">
+                    Téléphone ou E-mail
                   </label>
                   <input
                     type="text"
@@ -522,21 +632,21 @@ export const LoginPage: React.FC = () => {
                     value={resetInput}
                     onChange={(e) => setResetInput(e.target.value)}
                     placeholder="96 11 22 33 ou contact@..."
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-slate-900"
+                    className="w-full min-h-[42px] px-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9]"
                   />
                 </div>
-                <div className="flex items-center justify-end gap-2 pt-2">
+                <div className="flex items-center justify-end gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => setShowResetModal(false)}
-                    className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                    className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#64748B] hover:text-[#1E293B] cursor-pointer"
                   >
                     Annuler
                   </button>
                   <button
                     type="submit"
                     disabled={resetLoading}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl cursor-pointer disabled:opacity-50"
+                    className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#0C74C9] hover:bg-[#0072CE] rounded-xl cursor-pointer disabled:opacity-50"
                   >
                     {resetLoading ? 'Envoi...' : 'Envoyer le lien'}
                   </button>
