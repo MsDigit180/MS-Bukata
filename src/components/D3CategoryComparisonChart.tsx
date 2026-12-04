@@ -67,16 +67,17 @@ export const D3CategoryComparisonChart: React.FC<D3CategoryComparisonChartProps>
       .style('font-size', '10px');
 
     // Bars
-    g.selectAll('.bar')
+    const bars = g
+      .selectAll('.bar')
       .data(data)
       .enter()
       .append('rect')
-      .attr('class', 'bar transition-all duration-300')
+      .attr('class', 'bar transition-all duration-500')
       .attr('x', (d) => x(d.label) || 0)
       .attr('y', innerHeight)
       .attr('width', x.bandwidth())
       .attr('height', 0)
-      .attr('fill', '#0f172a')
+      .attr('fill', '#0C74C9')
       .attr('rx', 6)
       .on('mouseenter', (event, d) => {
         const valFormatted =
@@ -93,12 +94,15 @@ export const D3CategoryComparisonChart: React.FC<D3CategoryComparisonChartProps>
           val: valFormatted,
         });
       })
-      .on('mouseleave', () => setTooltip(null))
-      .transition()
-      .duration(800)
-      .attr('y', (d) => y(d[metric]))
-      .attr('height', (d) => innerHeight - y(d[metric]));
+      .on('mouseleave', () => setTooltip(null));
 
+    const rafId = window.requestAnimationFrame(() => {
+      bars
+        .attr('y', (d) => y(d[metric]))
+        .attr('height', (d) => Math.max(0, innerHeight - y(d[metric])));
+    });
+
+    return () => window.cancelAnimationFrame(rafId);
   }, [data, metric]);
 
   return (
