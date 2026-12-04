@@ -6,11 +6,10 @@ import {
   onAuthStateChanged,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
-  signInAnonymously,
   signInWithPopup,
   signOut as firebaseSignOut,
 } from 'firebase/auth';
-import { collection, doc, getDoc, getDocs, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import {
   fetchUserProfileFromFirestore,
   getPartnerById,
@@ -173,7 +172,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const loginWithGoogle = async (): Promise<UserProfile | null> => {
     const provider = new GoogleAuthProvider();
-    const cred = await signInWithPopup(auth, provider);
+    let cred;
+    try {
+      cred = await signInWithPopup(auth, provider);
+    } catch (authErr: unknown) {
+      const code = (authErr as { code?: string })?.code;
+      const currentHost =
+        typeof window !== 'undefined' ? window.location.hostname : 'ce domaine';
+      if (code === 'auth/unauthorized-domain') {
+        throw new Error(
+          `AUTH_UNAUTHORIZED_DOMAIN:${currentHost}`
+        );
+      }
+      if (code === 'auth/popup-blocked') {
+        throw new Error(
+          'La fenêtre de connexion Google a été bloquée par votre navigateur. Autorisez les pop-ups pour ce site puis réessayez.'
+        );
+      }
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        throw new Error('Connexion Google annulée.');
+      }
+      if (code === 'auth/operation-not-allowed') {
+        throw new Error(
+          'La connexion Google doit être activée dans Firebase Console (Authentication > Sign-in method > Google).'
+        );
+      }
+      throw new Error(
+        authErr instanceof Error
+          ? authErr.message
+          : 'Erreur lors de la connexion avec Google.'
+      );
+    }
+
     const userDocRef = doc(db, 'users', cred.user.uid);
     const snap = await getDoc(userDocRef);
 
@@ -220,79 +250,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return newProfile;
   };
 
-  const loginWithPhone = async (phone: string, password: string): Promise<UserProfile> => {
-    if (!phone || phone.trim().length === 0) {
-      throw new Error('Veuillez renseigner votre numéro de téléphone.');
+  const loginWithPhone = async (phoneOrEmail: string, password: string): Promise<UserProfile> => {
+    const cleanInput = phoneOrEmail.trim();
+    if (!cleanInput) {
+      throw new Error('Veuillez renseigner votre numéro de téléphone ou votre e-mail.');
     }
     if (!password || password.trim().length === 0) {
       throw new Error('Veuillez renseigner un mot de passe.');
     }
 
-    const cleanPhone = phone.trim();
-    const normPhone = normalizeNigerPhone(cleanPhone);
-    const syntheticEmail = phoneToSyntheticEmail(normPhone);
+    const isEmailInput = cleanInput.includes('@');
+    const authEmail = isEmailInput
+      ? cleanInput.toLowerCase()
+      : phoneToSyntheticEmail(normalizeNigerPhone(cleanInput));
 
     try {
-      const cred = await signInWithEmailAndPassword(auth, syntheticEmail, password.trim());
+      const cred = await signInWithEmailAndPassword(auth, authEmail, password.trim());
       let profile = await fetchUserProfileFromFirestore(cred.user.uid);
-      if (profile) {
-        setCurrentUser(profile);
-        localStorage.setItem('msbukata_session', JSON.stringify(profile));
-        if (profile.role === 'partner') loadPartnerData(profile.uid);
-        return profile;
+      const isBootstrappedAdmin =
+        (cred.user.email || '').toLowerCase() === 'mslawali85@gmail.com';
+
+      if (!profile) {
+        profile = {
+          uid: cred.user.uid,
+          phone: cred.user.phoneNumber ? normalizeNigerPhone(cred.user.phoneNumber) : '22790000000',
+          syntheticEmail: cred.user.email || authEmail,
+          ...(cred.user.email ? { recoveryEmail: cred.user.email } : {}),
+          fullName: isBootstrappedAdmin ? 'Administrateur MS-Bukata' : (cred.user.displayName || 'Utilisateur MS-Bukata'),
+          role: isBootstrappedAdmin ? 'admin' : 'client',
+          niameyZone: 'Plateau (Commune I)',
+          createdAt: new Date().toISOString(),
+        };
+        await setDoc(doc(db, 'users', cred.user.uid), profile);
+      } else if (isBootstrappedAdmin && profile.role !== 'admin') {
+        profile = { ...profile, role: 'admin' };
+        await setDoc(doc(db, 'users', cred.user.uid), profile);
       }
-      throw new Error('Profil utilisateur introuvable dans la base de données.');
+
+      setCurrentUser(profile);
+      localStorage.setItem('msbukata_session', JSON.stringify(profile));
+      await initFirestoreConfiguration(profile);
+      if (profile.role === 'partner') loadPartnerData(profile.uid);
+      return profile;
     } catch (authError: unknown) {
-      // Fallback robuste : si Firebase Auth échoue (ex: operation-not-allowed ou user-not-found car le fournisseur email/password n'est pas activé ou compte créé via fallback Firestore)
-      try {
-        const usersSnap = await getDocs(collection(db, 'users'));
-        let foundProfile: UserProfile | null = null;
-        usersSnap.forEach((docSnap) => {
-          const u = docSnap.data() as UserProfile;
-          if (normalizeNigerPhone(u.phone) === normPhone || u.syntheticEmail === syntheticEmail) {
-            foundProfile = u;
-          }
-        });
-
-        if (!foundProfile) {
-          const partnersSnap = await getDocs(collection(db, 'partners'));
-          partnersSnap.forEach((docSnap) => {
-            const p = docSnap.data() as PartnerProfile;
-            if (normalizeNigerPhone(p.phone) === normPhone) {
-              foundProfile = {
-                uid: p.uid,
-                phone: p.phone,
-                syntheticEmail: phoneToSyntheticEmail(p.phone),
-                fullName: p.fullName,
-                role: 'partner',
-                niameyZone: p.zones[0] || 'Plateau (Commune I)',
-                createdAt: new Date().toISOString(),
-              };
-            }
-          });
-        }
-
-        if (foundProfile) {
-          setCurrentUser(foundProfile);
-          localStorage.setItem('msbukata_session', JSON.stringify(foundProfile));
-          if ((foundProfile as UserProfile).role === 'partner') loadPartnerData((foundProfile as UserProfile).uid);
-          await initFirestoreConfiguration(foundProfile);
-          return foundProfile;
-        }
-      } catch (dbErr) {
-        console.warn('Fallback login Firestore error:', dbErr);
-      }
-
       const errorCode = (authError as { code?: string })?.code;
       if (
         errorCode === 'auth/wrong-password' ||
         errorCode === 'auth/invalid-credential' ||
-        errorCode === 'auth/user-not-found'
+        errorCode === 'auth/user-not-found' ||
+        errorCode === 'auth/invalid-email'
       ) {
-        throw new Error('Numéro de téléphone ou mot de passe incorrect.');
+        throw new Error('Identifiant ou mot de passe incorrect.');
       } else if (errorCode === 'auth/operation-not-allowed') {
         throw new Error(
-          "L'authentification par mot de passe requiert l'activation du fournisseur 'Adresse e-mail/Mot de passe' dans votre console Firebase (Authentication > Sign-in method). Vous pouvez également vous connecter avec Google."
+          "La connexion par mot de passe requiert l'activation du fournisseur 'Adresse e-mail/Mot de passe' dans la console Firebase (Authentication > Sign-in method). Vous pouvez également vous connecter avec Google."
         );
       } else if (errorCode === 'auth/too-many-requests') {
         throw new Error('Trop de tentatives. Veuillez patienter un instant.');
@@ -300,7 +311,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       throw new Error(
         authError instanceof Error
           ? authError.message
-          : 'Numéro de téléphone ou mot de passe incorrect.'
+          : 'Identifiant ou mot de passe incorrect.'
       );
     }
   };
