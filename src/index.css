@@ -7,23 +7,23 @@
   --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-app-bg: #f8fafc;
-  --color-card-bg: #ffffff;
-  --color-muted-bg: #f1f5f9;
-  --color-border-subtle: #e2e8f0;
-  --color-ink: #0f172a;
-  --color-ink-muted: #64748b;
-  --color-accent: #047857;
+  --color-brand-blue: #0C74C9;
+  --color-brand-blue-hover: #0072CE;
+  --color-brand-orange: #FF9800;
+  --color-brand-amber: #F59E0B;
+  --color-surface-tile: #F2F6FA;
+  --color-ink: #1E293B;
+  --color-ink-muted: #64748B;
 }
 
 :root {
-  --color-app-bg: #f8fafc;
+  --color-app-bg: #ffffff;
   --color-card-bg: #ffffff;
-  --color-muted-bg: #f1f5f9;
+  --color-muted-bg: #f2f6fa;
   --color-border-subtle: #e2e8f0;
-  --color-ink: #0f172a;
+  --color-ink: #1e293b;
   --color-ink-muted: #64748b;
-  --color-accent: #047857;
+  --color-accent: #0c74c9;
 }
 
 .dark {
@@ -33,16 +33,21 @@
   --color-border-subtle: #1e293b;
   --color-ink: #f8fafc;
   --color-ink-muted: #94a3b8;
-  --color-accent: #10b981;
+  --color-accent: #0c74c9;
 }
 
 @layer base {
+  html,
+  body {
+    overflow-x: hidden;
+  }
+
   body {
     font-family: var(--font-sans);
     color: var(--color-ink);
     background-color: var(--color-app-bg);
     margin: 0;
-    transition: background-color 150ms ease, color 150ms ease;
+    -webkit-tap-highlight-color: transparent;
   }
 
   h1, h2, h3, h4 {
@@ -53,4 +58,13 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

@@ -1,14 +1,15 @@
 import React, { Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
+import { MobileAppShell } from './components/mobile/MobileAppShell';
 import { RoleGuard } from './components/RoleGuard';
+import { AppStoreProvider } from './context/AppStoreContext';
 import { AuthProvider } from './context/AuthContext';
-import { ThemeProvider } from './context/ThemeContext';
 import { LanguageProvider } from './context/LanguageContext';
+import { ThemeProvider } from './context/ThemeContext';
 import { ClientSpace } from './pages/ClientSpace';
 import { LoginPage } from './pages/LoginPage';
 import { OfflinePage } from './pages/OfflinePage';
-import { PublicHomePage } from './pages/PublicHomePage';
 import { ServicesCatalogPage } from './pages/ServicesCatalogPage';
 import { TermsPage } from './pages/TermsPage';
 
@@ -31,7 +32,6 @@ function lazyImportWithRetry<T extends React.ComponentType<any>>(
   );
 }
 
-// Lazy loading strict des espaces Partenaire et Admin avec tolérance aux 404 de déploiement
 const PartnerSpace = lazyImportWithRetry(() =>
   import('./pages/PartnerSpace').then((m) => ({ default: m.PartnerSpace }))
 );
@@ -50,62 +50,101 @@ export function App() {
       <AuthProvider>
         <ThemeProvider>
           <LanguageProvider>
-            <Layout>
+            <AppStoreProvider>
               <Suspense
-              fallback={
-                <div className="py-16 text-center text-xs text-slate-500 dark:text-slate-400 font-medium">
-                  Chargement sécurisé...
-                </div>
-              }
-            >
-              <Routes>
-                {/* Accès public */}
-                <Route path="/" element={<PublicHomePage />} />
-                <Route path="/services" element={<ServicesCatalogPage />} />
-                <Route path="/filieres" element={<Navigate to="/services" replace />} />
-                <Route path="/cgu" element={<TermsPage />} />
-                <Route path="/connexion" element={<LoginPage />} />
-                <Route path="/offline" element={<OfflinePage />} />
+                fallback={
+                  <div className="min-h-screen flex items-center justify-center bg-[#EEF2F6] text-xs text-[#64748B] font-medium">
+                    Chargement de MS-Bukata...
+                  </div>
+                }
+              >
+                <Routes>
+                  {/* Shell PWA Mobile-First principal */}
+                  <Route path="/" element={<MobileAppShell />} />
+                  <Route path="/accueil" element={<MobileAppShell />} />
+                  <Route path="/reservations" element={<MobileAppShell />} />
+                  <Route path="/offres" element={<MobileAppShell />} />
 
-                {/* Espaces protégés par rôle avec RoleGuard */}
-                <Route
-                  path="/client"
-                  element={
-                    <RoleGuard allowedRoles={['client']}>
-                      <ClientSpace />
-                    </RoleGuard>
-                  }
-                />
-                <Route
-                  path="/partenaire"
-                  element={
-                    <RoleGuard allowedRoles={['partner']}>
-                      <PartnerSpace />
-                    </RoleGuard>
-                  }
-                />
-                <Route
-                  path="/admin"
-                  element={
-                    <RoleGuard allowedRoles={['admin']}>
-                      <AdminSpace />
-                    </RoleGuard>
-                  }
-                />
-                <Route
-                  path="/admin/architecture"
-                  element={
-                    <RoleGuard allowedRoles={['admin']}>
-                      <ArchitectureDocsPage />
-                    </RoleGuard>
-                  }
-                />
+                  {/* Routes secondaires & espaces métiers */}
+                  <Route
+                    path="/services"
+                    element={
+                      <Layout>
+                        <ServicesCatalogPage />
+                      </Layout>
+                    }
+                  />
+                  <Route path="/filieres" element={<Navigate to="/services" replace />} />
+                  <Route
+                    path="/cgu"
+                    element={
+                      <Layout>
+                        <TermsPage />
+                      </Layout>
+                    }
+                  />
+                  <Route
+                    path="/connexion"
+                    element={
+                      <Layout>
+                        <LoginPage />
+                      </Layout>
+                    }
+                  />
+                  <Route
+                    path="/offline"
+                    element={
+                      <Layout>
+                        <OfflinePage />
+                      </Layout>
+                    }
+                  />
 
-                {/* Redirection vers accueil pour toute route inconnue */}
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
-            </Suspense>
-          </Layout>
+                  <Route
+                    path="/client"
+                    element={
+                      <Layout>
+                        <RoleGuard allowedRoles={['client']}>
+                          <ClientSpace />
+                        </RoleGuard>
+                      </Layout>
+                    }
+                  />
+                  <Route
+                    path="/partenaire"
+                    element={
+                      <Layout>
+                        <RoleGuard allowedRoles={['partner']}>
+                          <PartnerSpace />
+                        </RoleGuard>
+                      </Layout>
+                    }
+                  />
+                  <Route
+                    path="/admin"
+                    element={
+                      <Layout>
+                        <RoleGuard allowedRoles={['admin']}>
+                          <AdminSpace />
+                        </RoleGuard>
+                      </Layout>
+                    }
+                  />
+                  <Route
+                    path="/admin/architecture"
+                    element={
+                      <Layout>
+                        <RoleGuard allowedRoles={['admin']}>
+                          <ArchitectureDocsPage />
+                        </RoleGuard>
+                      </Layout>
+                    }
+                  />
+
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </Suspense>
+            </AppStoreProvider>
           </LanguageProvider>
         </ThemeProvider>
       </AuthProvider>
