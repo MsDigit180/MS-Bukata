@@ -213,18 +213,18 @@ const MonthlyRevenueTooltip: React.FC<{
           {item.totalFacture.toLocaleString('fr-FR')} FCFA
         </span>
       </div>
-      <div className="flex items-center justify-between gap-4 text-emerald-700 dark:text-emerald-400">
+      <div className="flex items-center justify-between gap-4 text-[#0C74C9] dark:text-sky-400">
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-xs bg-emerald-700 dark:bg-emerald-500" />
+          <span className="w-2 h-2 rounded-xs bg-[#0C74C9] dark:bg-sky-400" />
           Net partenaire
         </span>
         <span className="font-semibold tabular-nums">
           {item.netPartner.toLocaleString('fr-FR')} FCFA
         </span>
       </div>
-      <div className="flex items-center justify-between gap-4 text-amber-700 dark:text-amber-400">
+      <div className="flex items-center justify-between gap-4 text-[#FF9800] dark:text-amber-400">
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-xs bg-amber-500" />
+          <span className="w-2 h-2 rounded-xs bg-[#FF9800]" />
           Commission
         </span>
         <span className="font-semibold tabular-nums">
@@ -797,22 +797,22 @@ export const PartnerSpace: React.FC = () => {
   // État de chargement initial
   if (initialLoading && !partnerData) {
     return (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-3">
-          <div className="h-5 w-48 bg-slate-200 dark:bg-slate-800 rounded" />
-          <div className="h-4 w-80 bg-slate-100 dark:bg-slate-800/60 rounded" />
+      <div className="space-y-6">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-6 space-y-3">
+          <div className="h-5 w-48 bg-[#F2F6FA] dark:bg-slate-800 rounded" />
+          <div className="h-4 w-80 bg-[#F2F6FA] dark:bg-slate-800/60 rounded" />
         </div>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {[1, 2, 3, 4].map((idx) => (
-            <div key={idx} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2">
-              <div className="h-3 w-24 bg-slate-100 dark:bg-slate-800/60 rounded" />
-              <div className="h-7 w-28 bg-slate-200 dark:bg-slate-800 rounded" />
+            <div key={idx} className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-2">
+              <div className="h-3 w-24 bg-[#F2F6FA] dark:bg-slate-800/60 rounded" />
+              <div className="h-7 w-28 bg-[#F2F6FA] dark:bg-slate-800 rounded" />
             </div>
           ))}
         </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-6 space-y-4">
           {[1, 2, 3].map((idx) => (
-            <div key={idx} className="h-20 bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 rounded-lg" />
+            <div key={idx} className="h-20 bg-[#F2F6FA] dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 rounded-xl" />
           ))}
         </div>
       </div>
@@ -822,21 +822,21 @@ export const PartnerSpace: React.FC = () => {
   // Aucun profil partenaire enregistré dans Firestore pour cet utilisateur
   if (!partnerData) {
     return (
-      <div className="max-w-xl mx-auto px-4 py-12">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 text-center space-y-4">
-          <div className="w-11 h-11 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center mx-auto">
+      <div className="max-w-xl mx-auto py-8">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs p-6 sm:p-8 text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-[#EBF4FF] dark:bg-slate-800 text-[#0C74C9] dark:text-sky-400 flex items-center justify-center mx-auto">
             <UserCheck className="w-5 h-5" />
           </div>
           <div className="space-y-1.5">
-            <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">Tableau de bord Partenaire</h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+            <h1 className="font-display text-lg font-bold text-[#1E293B] dark:text-slate-100">Tableau de bord Partenaire</h1>
+            <p className="text-sm text-[#64748B] dark:text-slate-400 leading-relaxed">
               Aucun profil prestataire actif n’est encore associé à votre compte (
-              <span className="font-mono text-xs text-slate-800 dark:text-slate-200">{effectivePartnerUid || 'non connecté'}</span>
+              <span className="font-mono text-xs text-[#1E293B] dark:text-slate-200">{effectivePartnerUid || 'non connecté'}</span>
               ). Les fiches partenaires sont activées par l’administrateur MS-Bukata.
             </p>
           </div>
           {loadError && (
-            <div className="rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 px-3 py-2 text-xs text-rose-800 dark:text-rose-300">
+            <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 px-3 py-2 text-xs text-rose-800 dark:text-rose-300">
               {loadError}
             </div>
           )}
@@ -845,7 +845,7 @@ export const PartnerSpace: React.FC = () => {
               type="button"
               onClick={() => void refreshFromServer(false)}
               disabled={isRefreshing}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0C74C9] text-white text-xs font-bold hover:bg-[#0072CE] disabled:opacity-50 cursor-pointer transition-colors"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
               Vérifier à nouveau
@@ -859,19 +859,19 @@ export const PartnerSpace: React.FC = () => {
   const accountStatusMeta = PARTNER_STATUS_LABELS[partnerData.status];
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+    <div className="space-y-6">
       {/* En-tête unique du tableau de bord */}
-      <header className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6">
+      <header className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs p-5 sm:p-6">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-              <span>Espace Partenaire MS-Bukata</span>
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#64748B] dark:text-slate-400">
+              <span className="font-bold text-[#0C74C9] dark:text-sky-400">Espace Partenaire MS-Bukata</span>
               <span aria-hidden="true">·</span>
-              <span className={accountStatusMeta.className}>{accountStatusMeta.label}</span>
+              <span className={`font-semibold ${accountStatusMeta.className}`}>{accountStatusMeta.label}</span>
               {partnerData.isExclusive && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
+                  <span className="inline-flex items-center gap-1 text-[#FF9800] font-bold">
                     <ShieldCheck className="w-3.5 h-3.5" />
                     Partenaire Exclusif
                   </span>
@@ -879,22 +879,22 @@ export const PartnerSpace: React.FC = () => {
               )}
             </div>
 
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+            <h1 className="font-display text-xl sm:text-2xl font-bold text-[#1E293B] dark:text-slate-100 tracking-tight">
               {partnerData.businessName}
             </h1>
 
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="font-medium text-slate-800 dark:text-slate-200">{partnerData.fullName}</span>
+            <p className="text-xs sm:text-sm text-[#64748B] dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-semibold text-[#1E293B] dark:text-slate-200">{partnerData.fullName}</span>
               <span aria-hidden="true">·</span>
               <span>{currentService?.title || partnerData.verticalId}</span>
               <span aria-hidden="true">·</span>
-              <span className="tabular-nums">
+              <span className="tabular-nums font-medium text-[#0C74C9] dark:text-sky-400">
                 Commission {defaultRate}% ({settlementCycleLabel})
               </span>
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {pushStatus && pushStatus.supportedNotifications && (
               <button
                 type="button"
@@ -906,20 +906,20 @@ export const PartnerSpace: React.FC = () => {
                     void handleEnablePush();
                   }
                 }}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl border text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
                   pushStatus.mode === 'fcm' || pushStatus.mode === 'browser_realtime'
-                    ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/80'
-                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                    ? 'border-[#0C74C9]/30 dark:border-sky-800 bg-[#EBF4FF] dark:bg-sky-950/50 text-[#0C74C9] dark:text-sky-300 hover:bg-[#E0EEFF]'
+                    : 'border-slate-200/80 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-800 hover:bg-[#EBF4FF] dark:hover:bg-slate-700 text-[#1E293B] dark:text-slate-200'
                 }`}
               >
                 {pushStatus.mode === 'fcm' || pushStatus.mode === 'browser_realtime' ? (
                   <>
-                    <BellRing className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                    <BellRing className="w-3.5 h-3.5 text-[#0C74C9] dark:text-sky-400" />
                     <span>{pushStatus.mode === 'fcm' ? 'Push FCM actif' : 'Alertes actives'}</span>
                   </>
                 ) : (
                   <>
-                    <Bell className="w-3.5 h-3.5" />
+                    <Bell className="w-3.5 h-3.5 text-[#0C74C9] dark:text-sky-400" />
                     <span>{pushBusy ? 'Activation...' : 'Activer alertes push'}</span>
                   </>
                 )}
@@ -930,18 +930,18 @@ export const PartnerSpace: React.FC = () => {
               type="button"
               onClick={() => void refreshFromServer(false)}
               disabled={isRefreshing}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-800 hover:bg-[#EBF4FF] dark:hover:bg-slate-700 text-xs font-bold text-[#1E293B] dark:text-slate-200 disabled:opacity-50 cursor-pointer transition-colors"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 text-[#0C74C9] dark:text-sky-400 ${isRefreshing ? 'animate-spin' : ''}`} />
               Actualiser
             </button>
 
             <button
               type="button"
               onClick={() => setShowPasswordModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-800 hover:bg-[#EBF4FF] dark:hover:bg-slate-700 text-xs font-bold text-[#1E293B] dark:text-slate-200 cursor-pointer transition-colors"
             >
-              <KeyRound className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              <KeyRound className="w-3.5 h-3.5 text-[#0C74C9] dark:text-sky-400" />
               Mot de passe
             </button>
 
@@ -953,7 +953,7 @@ export const PartnerSpace: React.FC = () => {
                 )}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-xs font-semibold text-white"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-[#FF9800] hover:bg-[#F59E0B] text-xs font-bold text-white shadow-xs transition-colors"
               >
                 <MessageCircle className="w-3.5 h-3.5" />
                 <span className="tabular-nums">
@@ -969,25 +969,25 @@ export const PartnerSpace: React.FC = () => {
       {incomingAlertReq && (
         <div
           role="status"
-          className="rounded-xl border-2 border-emerald-500 dark:border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm"
+          className="rounded-2xl border-2 border-[#0C74C9] bg-[#EBF4FF] dark:bg-sky-950/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm"
         >
           <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-lg bg-emerald-700 text-white flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-[#0C74C9] text-white flex items-center justify-center shrink-0">
               <BellRing className="w-5 h-5" />
             </div>
             <div className="text-xs space-y-1">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-bold text-sm text-emerald-950 dark:text-emerald-100">
+                <span className="font-display font-bold text-sm text-[#1E293B] dark:text-sky-100">
                   Nouvelle demande assignée #{incomingAlertReq.id}
                 </span>
-                <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 font-semibold text-emerald-800 dark:text-emerald-300">
+                <span className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-[#0C74C9]/20 font-bold text-[#0C74C9] dark:text-sky-300">
                   {incomingAlertReq.niameyZone}
                 </span>
-                <span className="font-semibold text-amber-800 dark:text-amber-300 uppercase">
+                <span className="font-bold text-[#FF9800] uppercase">
                   {incomingAlertReq.urgency}
                 </span>
               </div>
-              <p className="text-emerald-900 dark:text-emerald-200">
+              <p className="text-[#1E293B] dark:text-sky-200">
                 <strong>{incomingAlertReq.clientName}</strong> : {incomingAlertReq.description}
               </p>
             </div>
@@ -1004,7 +1004,7 @@ export const PartnerSpace: React.FC = () => {
                 setStatusFilter('acceptee');
                 void handleStatusTransition(target, 'acceptee');
               }}
-              className="px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold cursor-pointer transition-colors"
             >
               Accepter
             </button>
@@ -1015,7 +1015,7 @@ export const PartnerSpace: React.FC = () => {
                 setActiveTab('requests');
                 setStatusFilter('en_attente');
               }}
-              className="px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 text-xs font-semibold cursor-pointer"
+              className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#0C74C9]/30 text-[#0C74C9] dark:text-sky-200 text-xs font-bold cursor-pointer"
             >
               Voir
             </button>
@@ -1023,7 +1023,7 @@ export const PartnerSpace: React.FC = () => {
               type="button"
               onClick={() => setIncomingAlertReq(null)}
               aria-label="Fermer l’alerte"
-              className="p-2 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded-lg cursor-pointer"
+              className="p-2 text-[#0C74C9] dark:text-sky-300 hover:bg-white/60 dark:hover:bg-sky-900/50 rounded-xl cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -1033,15 +1033,15 @@ export const PartnerSpace: React.FC = () => {
 
       {/* Carte d'état Notifications Push Firebase Cloud Messaging (FCM) */}
       {pushStatus && (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start sm:items-center gap-3 text-xs">
             <div
-              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                 pushStatus.mode === 'fcm' || pushStatus.mode === 'browser_realtime'
-                  ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400'
+                  ? 'bg-[#EBF4FF] dark:bg-sky-950 text-[#0C74C9] dark:text-sky-400'
                   : pushStatus.mode === 'denied'
                   ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-400'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  : 'bg-[#F2F6FA] dark:bg-slate-800 text-[#64748B] dark:text-slate-300'
               }`}
             >
               {pushStatus.mode === 'fcm' || pushStatus.mode === 'browser_realtime' ? (
@@ -1054,7 +1054,7 @@ export const PartnerSpace: React.FC = () => {
             </div>
 
             <div>
-              <p className="font-semibold text-slate-900 dark:text-slate-100">
+              <p className="font-bold text-[#1E293B] dark:text-slate-100">
                 {pushStatus.mode === 'fcm'
                   ? 'Notifications push Firebase Cloud Messaging (FCM) activées'
                   : pushStatus.mode === 'browser_realtime'
@@ -1065,7 +1065,7 @@ export const PartnerSpace: React.FC = () => {
                   ? 'Notifications push non supportées par ce navigateur'
                   : 'Alertes push temps réel désactivées sur cet appareil'}
               </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5">
                 {pushStatus.mode === 'fcm'
                   ? 'Jeton FCM enregistré dans Firestore (/fcmTokens) pour recevoir les alertes dès réception d’une demande.'
                   : pushStatus.mode === 'browser_realtime'
@@ -1085,7 +1085,7 @@ export const PartnerSpace: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void handleTestPushAlert()}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-800 hover:bg-[#EBF4FF] dark:hover:bg-slate-700 text-xs font-bold text-[#0C74C9] dark:text-sky-300 inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Volume2 className="w-3.5 h-3.5" />
                   <span>Tester</span>
@@ -1094,7 +1094,7 @@ export const PartnerSpace: React.FC = () => {
                   type="button"
                   disabled={pushBusy}
                   onClick={() => void handleDisablePush()}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold text-[#64748B] dark:text-slate-300 hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer disabled:opacity-50"
                 >
                   Désactiver
                 </button>
@@ -1105,7 +1105,7 @@ export const PartnerSpace: React.FC = () => {
                 type="button"
                 disabled={pushBusy}
                 onClick={() => void handleEnablePush()}
-                className="px-3.5 py-1.5 rounded-lg bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                className="px-3.5 py-2 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold cursor-pointer disabled:opacity-50 transition-colors"
               >
                 {pushBusy ? 'Activation...' : 'Activer les notifications push'}
               </button>
@@ -1220,49 +1220,49 @@ export const PartnerSpace: React.FC = () => {
       )}
 
       {/* 4 indicateurs KPI alignés */}
-      <section aria-label="Indicateurs d’activité" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-1">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Demandes à traiter</p>
-          <p className="text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+      <section aria-label="Indicateurs d’activité" className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-1 shadow-xs">
+          <p className="text-xs font-semibold text-[#64748B] dark:text-slate-400">Demandes à traiter</p>
+          <p className="font-display text-2xl font-bold text-[#0C74C9] dark:text-sky-400 tabular-nums">
             {counts.en_attente + counts.acceptee + counts.en_cours}
           </p>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+          <p className="text-[11px] text-[#64748B] dark:text-slate-400 tabular-nums">
             {counts.en_attente} en attente · {counts.acceptee + counts.en_cours} actives
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-1">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Volume déclaré</p>
-          <p className="text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-1 shadow-xs">
+          <p className="text-xs font-semibold text-[#64748B] dark:text-slate-400">Volume déclaré</p>
+          <p className="font-display text-2xl font-bold text-[#1E293B] dark:text-slate-100 tabular-nums">
             {counts.totalDeclaredFcfa.toLocaleString('fr-FR')}{' '}
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">FCFA</span>
+            <span className="text-xs font-semibold text-[#64748B] dark:text-slate-400">FCFA</span>
           </p>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+          <p className="text-[11px] text-[#64748B] dark:text-slate-400 tabular-nums">
             {counts.terminee} intervention{counts.terminee > 1 ? 's' : ''} clôturée
             {counts.terminee > 1 ? 's' : ''}
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-1">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Commissions à régler</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-1 shadow-xs">
+          <p className="text-xs font-semibold text-[#64748B] dark:text-slate-400">Commissions à régler</p>
           <p
-            className={`text-2xl font-bold tabular-nums ${
-              counts.unpaidCommissionFcfa > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-900 dark:text-slate-100'
+            className={`font-display text-2xl font-bold tabular-nums ${
+              counts.unpaidCommissionFcfa > 0 ? 'text-[#FF9800] dark:text-amber-400' : 'text-[#1E293B] dark:text-slate-100'
             }`}
           >
             {counts.unpaidCommissionFcfa.toLocaleString('fr-FR')}{' '}
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">FCFA</span>
+            <span className="text-xs font-semibold text-[#64748B] dark:text-slate-400">FCFA</span>
           </p>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">{settlementCycleLabel}</p>
+          <p className="text-[11px] text-[#64748B] dark:text-slate-400">{settlementCycleLabel}</p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-1">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Commissions réglées & note</p>
-          <p className="text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-1 shadow-xs">
+          <p className="text-xs font-semibold text-[#64748B] dark:text-slate-400">Commissions réglées & note</p>
+          <p className="font-display text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
             {counts.paidCommissionFcfa.toLocaleString('fr-FR')}{' '}
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">FCFA</span>
+            <span className="text-xs font-semibold text-[#64748B] dark:text-slate-400">FCFA</span>
           </p>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+          <p className="text-[11px] text-[#64748B] dark:text-slate-400 tabular-nums">
             {partnerData.stats.averageRating !== null
               ? `Note moyenne ${partnerData.stats.averageRating}/5 (${partnerData.stats.reviewCount} avis)`
               : 'Aucun avis client enregistré'}
@@ -1273,37 +1273,37 @@ export const PartnerSpace: React.FC = () => {
       {/* Graphique compact des revenus mensuels sur les 6 derniers mois */}
       <section
         aria-label="Activité de facturation sur les 6 derniers mois"
-        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-3"
+        className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs p-4 sm:p-5 space-y-3"
       >
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-950 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-[#EBF4FF] dark:bg-sky-950 border border-[#0C74C9]/20 dark:border-sky-800 text-[#0C74C9] dark:text-sky-400 flex items-center justify-center shrink-0">
               <TrendingUp className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              <h2 className="font-display text-sm font-bold text-[#1E293B] dark:text-slate-100">
                 Revenus mensuels (6 derniers mois)
               </h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              <p className="text-[11px] text-[#64748B] dark:text-slate-400 tabular-nums">
                 Facturé :{' '}
-                <strong className="text-slate-800 dark:text-slate-200">
+                <strong className="text-[#1E293B] dark:text-slate-200">
                   {sixMonthTotalDeclared.toLocaleString('fr-FR')} FCFA
                 </strong>{' '}
                 · Net partenaire :{' '}
-                <strong className="text-emerald-700 dark:text-emerald-400">
+                <strong className="text-[#0C74C9] dark:text-sky-400">
                   {sixMonthTotalNet.toLocaleString('fr-FR')} FCFA
                 </strong>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-4 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+          <div className="flex items-center gap-4 text-[11px] font-medium text-[#64748B] dark:text-slate-400">
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-xs bg-emerald-700 dark:bg-emerald-500" />
+              <span className="w-2.5 h-2.5 rounded-xs bg-[#0C74C9] dark:bg-sky-400" />
               Net partenaire
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-xs bg-amber-500" />
+              <span className="w-2.5 h-2.5 rounded-xs bg-[#FF9800]" />
               Commission MS-Bukata
             </span>
           </div>
@@ -1336,20 +1336,20 @@ export const PartnerSpace: React.FC = () => {
                 width={46}
               />
               <Tooltip
-                cursor={{ fill: isDark ? '#1e293b' : '#f8fafc' }}
+                cursor={{ fill: isDark ? '#1e293b' : '#f2f6fa' }}
                 content={<MonthlyRevenueTooltip />}
               />
               <Bar
                 dataKey="netPartner"
                 stackId="revenue"
-                fill={isDark ? '#10b981' : '#047857'}
+                fill={isDark ? '#38bdf8' : '#0C74C9'}
                 radius={[0, 0, 4, 4]}
                 maxBarSize={42}
               />
               <Bar
                 dataKey="commission"
                 stackId="revenue"
-                fill="#f59e0b"
+                fill="#FF9800"
                 radius={[4, 4, 0, 0]}
                 maxBarSize={42}
               />
@@ -1358,7 +1358,7 @@ export const PartnerSpace: React.FC = () => {
         </div>
 
         {sixMonthTotalDeclared === 0 && (
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center pt-1">
+          <p className="text-[11px] text-[#64748B] dark:text-slate-400 text-center pt-1">
             Aucune intervention clôturée sur les 6 derniers mois. Vos barres mensuelles apparaîtront
             dès votre première déclaration de montant.
           </p>
@@ -1366,23 +1366,23 @@ export const PartnerSpace: React.FC = () => {
       </section>
 
       {/* Navigation par onglets principaux */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
         <nav
           aria-label="Sections du tableau de bord partenaire"
-          className="flex border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 overflow-x-auto"
+          className="flex border-b border-slate-200 dark:border-slate-800 bg-[#F2F6FA] dark:bg-slate-950/60 overflow-x-auto no-scrollbar"
         >
           <button
             type="button"
             onClick={() => setActiveTab('requests')}
-            className={`inline-flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
+            className={`inline-flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-bold border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'requests'
-                ? 'border-emerald-700 dark:border-emerald-400 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-slate-900'
-                : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                ? 'border-[#0C74C9] dark:border-sky-400 text-[#0C74C9] dark:text-sky-300 bg-white dark:bg-slate-900'
+                : 'border-transparent text-[#64748B] dark:text-slate-400 hover:text-[#1E293B] dark:hover:text-slate-200'
             }`}
           >
             <ClipboardList className="w-4 h-4" />
             Demandes reçues
-            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+            <span className="text-[11px] font-bold opacity-75 tabular-nums">
               ({counts.all})
             </span>
           </button>
@@ -1390,15 +1390,15 @@ export const PartnerSpace: React.FC = () => {
           <button
             type="button"
             onClick={() => setActiveTab('ledger')}
-            className={`inline-flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
+            className={`inline-flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-bold border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'ledger'
-                ? 'border-emerald-700 dark:border-emerald-400 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-slate-900'
-                : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                ? 'border-[#0C74C9] dark:border-sky-400 text-[#0C74C9] dark:text-sky-300 bg-white dark:bg-slate-900'
+                : 'border-transparent text-[#64748B] dark:text-slate-400 hover:text-[#1E293B] dark:hover:text-slate-200'
             }`}
           >
             <Coins className="w-4 h-4" />
             Déclarations & Commissions
-            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+            <span className="text-[11px] font-bold opacity-75 tabular-nums">
               ({counts.terminee})
             </span>
           </button>
@@ -1406,15 +1406,15 @@ export const PartnerSpace: React.FC = () => {
           <button
             type="button"
             onClick={() => setActiveTab('profile')}
-            className={`inline-flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
+            className={`inline-flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-bold border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'profile'
-                ? 'border-emerald-700 dark:border-emerald-400 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-slate-900'
-                : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                ? 'border-[#0C74C9] dark:border-sky-400 text-[#0C74C9] dark:text-sky-300 bg-white dark:bg-slate-900'
+                : 'border-transparent text-[#64748B] dark:text-slate-400 hover:text-[#1E293B] dark:hover:text-slate-200'
             }`}
           >
             <UserCheck className="w-4 h-4" />
             Profil & Avis clients
-            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+            <span className="text-[11px] font-bold opacity-75 tabular-nums">
               ({reviews.length})
             </span>
           </button>
@@ -1442,16 +1442,16 @@ export const PartnerSpace: React.FC = () => {
                       key={tab.key}
                       type="button"
                       onClick={() => setStatusFilter(tab.key)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
                         active
-                          ? 'bg-slate-900 dark:bg-emerald-600 border-slate-900 dark:border-emerald-600 text-white'
-                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
+                          ? 'bg-[#0C74C9] border-[#0C74C9] text-white shadow-xs'
+                          : 'bg-[#F2F6FA] dark:bg-slate-800 border-transparent dark:border-slate-700 text-[#1E293B] dark:text-slate-300 hover:bg-[#EBF4FF] dark:hover:bg-slate-700'
                       }`}
                     >
                       {tab.label}{' '}
                       <span
                         className={`tabular-nums ml-0.5 ${
-                          active ? 'text-slate-300 dark:text-emerald-100' : 'text-slate-400 dark:text-slate-500'
+                          active ? 'text-white/80' : 'text-[#64748B] dark:text-slate-400'
                         }`}
                       >
                         {tab.count}
@@ -1462,13 +1462,13 @@ export const PartnerSpace: React.FC = () => {
               </div>
 
               <div className="relative w-full lg:w-72">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Rechercher client, quartier, #réf..."
-                  className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
+                  className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-950 text-[#1E293B] dark:text-slate-100 placeholder:text-[#64748B] dark:placeholder:text-slate-500 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0C74C9] focus:border-[#0C74C9]"
                 />
               </div>
             </div>
@@ -1616,7 +1616,7 @@ export const PartnerSpace: React.FC = () => {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => void handleStatusTransition(req, 'acceptee')}
-                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-50"
+                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold disabled:opacity-50 cursor-pointer transition-colors"
                               >
                                 <ThumbsUp className="w-3.5 h-3.5" />
                                 {isBusy ? 'Mise à jour...' : 'Accepter'}
@@ -1625,7 +1625,7 @@ export const PartnerSpace: React.FC = () => {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => setConfirmRefuseReq(req)}
-                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-xs font-semibold disabled:opacity-50"
+                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-xs font-semibold disabled:opacity-50 cursor-pointer transition-colors"
                               >
                                 <ThumbsDown className="w-3.5 h-3.5" />
                                 Refuser
@@ -1639,7 +1639,7 @@ export const PartnerSpace: React.FC = () => {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => void handleStatusTransition(req, 'en_cours')}
-                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 dark:hover:bg-slate-600 text-white text-xs font-semibold disabled:opacity-50"
+                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold disabled:opacity-50 cursor-pointer transition-colors"
                               >
                                 <Play className="w-3.5 h-3.5" />
                                 {isBusy ? 'Mise à jour...' : 'Démarrer l’intervention'}
@@ -1648,7 +1648,7 @@ export const PartnerSpace: React.FC = () => {
                                 type="button"
                                 disabled={isBusy || partnerData.status !== 'actif'}
                                 onClick={() => handleOpenClosureModal(req)}
-                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 text-xs font-semibold disabled:opacity-50"
+                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#0C74C9]/30 dark:border-sky-800 bg-[#EBF4FF] dark:bg-sky-950/50 hover:bg-[#E0EEFF] dark:hover:bg-sky-900/60 text-[#0C74C9] dark:text-sky-300 text-xs font-bold disabled:opacity-50 cursor-pointer transition-colors"
                               >
                                 <FileCheck2 className="w-3.5 h-3.5" />
                                 Déclarer le montant
@@ -1661,7 +1661,7 @@ export const PartnerSpace: React.FC = () => {
                               type="button"
                               disabled={isBusy || partnerData.status !== 'actif'}
                               onClick={() => handleOpenClosureModal(req)}
-                              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-50"
+                              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold disabled:opacity-50 cursor-pointer transition-colors"
                             >
                               <FileCheck2 className="w-3.5 h-3.5" />
                               Déclarer le montant
@@ -1673,9 +1673,9 @@ export const PartnerSpace: React.FC = () => {
                               href={getPartnerToClientWhatsAppUrl(req)}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold"
+                              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-800 hover:bg-[#EBF4FF] dark:hover:bg-slate-700 text-[#1E293B] dark:text-slate-200 text-xs font-semibold transition-colors"
                             >
-                              <MessageCircle className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                              <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                               Contacter client
                             </a>
                           )}
@@ -1692,14 +1692,14 @@ export const PartnerSpace: React.FC = () => {
         {/* ONGLET 2 : DÉCLARATIONS & COMMISSIONS */}
         {activeTab === 'ledger' && (
           <div className="p-4 sm:p-6 space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-[#F2F6FA] dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4">
               <div className="space-y-0.5 text-xs">
-                <p className="font-semibold text-slate-900 dark:text-slate-100">
+                <p className="font-bold text-[#1E293B] dark:text-slate-100">
                   Suivi financier · {settlementCycleLabel}
                 </p>
-                <p className="text-slate-600 dark:text-slate-400 tabular-nums">
+                <p className="text-[#64748B] dark:text-slate-400 tabular-nums">
                   Taux de commission appliqué : {defaultRate}% · Solde dû à MS-Bukata :{' '}
-                  <strong className="text-slate-900 dark:text-slate-100">
+                  <strong className="text-[#0C74C9] dark:text-sky-400">
                     {counts.unpaidCommissionFcfa.toLocaleString('fr-FR')} FCFA
                   </strong>
                 </p>
@@ -1712,7 +1712,7 @@ export const PartnerSpace: React.FC = () => {
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FF9800] hover:bg-[#F59E0B] text-white text-xs font-bold shrink-0 transition-colors"
                 >
                   <MessageCircle className="w-3.5 h-3.5" />
                   Confirmer un règlement via WhatsApp
@@ -1833,13 +1833,13 @@ export const PartnerSpace: React.FC = () => {
             {/* Formulaire d'édition des champs autorisés par firestore.rules */}
             <form
               onSubmit={handleSaveProfile}
-              className="lg:col-span-7 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 bg-white dark:bg-slate-900"
+              className="lg:col-span-7 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 space-y-4 bg-white dark:bg-slate-900"
             >
               <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
-                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                <h2 className="font-display text-sm font-bold text-[#1E293B] dark:text-slate-100">
                   Informations visibles par les clients
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                <p className="text-xs text-[#64748B] dark:text-slate-400 mt-0.5">
                   Mettez à jour votre présentation, vos tarifs indicatifs et vos quartiers
                   d’intervention à Niamey.
                 </p>
@@ -1847,7 +1847,7 @@ export const PartnerSpace: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-bold text-[#1E293B] dark:text-slate-300 mb-1">
                     Tarif indicatif affiché
                   </label>
                   <input
@@ -1857,12 +1857,12 @@ export const PartnerSpace: React.FC = () => {
                     value={priceLabelInput}
                     onChange={(e) => setPriceLabelInput(e.target.value)}
                     placeholder="Ex : 15 000 – 35 000 FCFA / intervention"
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-950 text-[#1E293B] dark:text-slate-100 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0C74C9]"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-bold text-[#1E293B] dark:text-slate-300 mb-1">
                     Tarif de base (FCFA)
                   </label>
                   <input
@@ -1872,13 +1872,13 @@ export const PartnerSpace: React.FC = () => {
                     required
                     value={basePriceInput}
                     onChange={(e) => setBasePriceInput(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-950 text-[#1E293B] dark:text-slate-100 tabular-nums focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0C74C9]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-bold text-[#1E293B] dark:text-slate-300 mb-1">
                   Disponibilité & délais
                 </label>
                 <input
@@ -1888,12 +1888,12 @@ export const PartnerSpace: React.FC = () => {
                   value={availabilityInput}
                   onChange={(e) => setAvailabilityInput(e.target.value)}
                   placeholder="Ex : Lun–Sam 08h–19h · Intervention rapide"
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-950 text-[#1E293B] dark:text-slate-100 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0C74C9]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-bold text-[#1E293B] dark:text-slate-300 mb-1">
                   Présentation & spécialités ({bioInput.length}/600)
                 </label>
                 <textarea
@@ -1902,16 +1902,16 @@ export const PartnerSpace: React.FC = () => {
                   value={bioInput}
                   onChange={(e) => setBioInput(e.target.value)}
                   placeholder="Décrivez votre expérience, vos équipements et les prestations couvertes."
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-950 text-[#1E293B] dark:text-slate-100 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0C74C9]"
                 />
               </div>
 
               <div>
-                <p className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                <p className="text-xs font-bold text-[#1E293B] dark:text-slate-300 mb-2">
                   Quartiers d’intervention à Niamey ({selectedZones.length} sélectionné
                   {selectedZones.length > 1 ? 's' : ''})
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-52 overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 bg-slate-50/50 dark:bg-slate-950/50">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-52 overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 bg-[#F2F6FA]/70 dark:bg-slate-950/50">
                   {availableZoneNames.map((zoneName) => {
                     const checked = selectedZones.includes(zoneName);
                     return (
@@ -1919,16 +1919,16 @@ export const PartnerSpace: React.FC = () => {
                         key={zoneName}
                         type="button"
                         onClick={() => handleToggleZone(zoneName)}
-                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-left text-xs transition-colors ${
+                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-left text-xs transition-colors cursor-pointer ${
                           checked
-                            ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 font-medium'
-                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                            ? 'border-[#0C74C9] dark:border-sky-700 bg-[#EBF4FF] dark:bg-sky-950/60 text-[#0C74C9] dark:text-sky-200 font-semibold'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#64748B] dark:text-slate-300 hover:bg-[#EBF4FF]/40 dark:hover:bg-slate-800'
                         }`}
                       >
                         <span
                           className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
                             checked
-                              ? 'bg-emerald-700 border-emerald-700 text-white'
+                              ? 'bg-[#0C74C9] border-[#0C74C9] text-white'
                               : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950'
                           }`}
                         >
@@ -1941,15 +1941,17 @@ export const PartnerSpace: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <p className="text-[11px] text-[#64748B] dark:text-slate-400">
                   Téléphone enregistré :{' '}
-                  <span className="font-mono">{formatNigerPhoneDisplay(partnerData.phone)}</span>
+                  <span className="font-mono font-semibold text-[#1E293B] dark:text-slate-200">
+                    {formatNigerPhoneDisplay(partnerData.phone)}
+                  </span>
                 </p>
                 <button
                   type="submit"
                   disabled={isSavingProfile}
-                  className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-50"
+                  className="px-4 py-2.5 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold disabled:opacity-50 cursor-pointer transition-colors"
                 >
                   {isSavingProfile ? 'Enregistrement...' : 'Enregistrer les modifications'}
                 </button>
@@ -2122,7 +2124,7 @@ export const PartnerSpace: React.FC = () => {
                 required
                 value={declaredAmountInput}
                 onChange={(e) => setDeclaredAmountInput(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-950 text-base font-bold text-[#1E293B] dark:text-slate-100 tabular-nums focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0C74C9] focus:border-[#0C74C9]"
               />
               {!isAmountValid && declaredAmountInput.trim().length > 0 && (
                 <p className="text-[11px] text-rose-700 dark:text-rose-400 mt-1">
@@ -2131,30 +2133,30 @@ export const PartnerSpace: React.FC = () => {
               )}
             </div>
 
-            <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 space-y-2 text-xs">
-              <div className="flex justify-between text-slate-600 dark:text-slate-400">
+            <div className="rounded-xl bg-[#F2F6FA] dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 p-4 space-y-2 text-xs">
+              <div className="flex justify-between text-[#64748B] dark:text-slate-400">
                 <span>Montant client déclaré</span>
-                <span className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                <span className="font-semibold text-[#1E293B] dark:text-slate-100 tabular-nums">
                   {safePreviewAmount.toLocaleString('fr-FR')} FCFA
                 </span>
               </div>
-              <div className="flex justify-between text-slate-600 dark:text-slate-400">
+              <div className="flex justify-between text-[#64748B] dark:text-slate-400">
                 <span>Taux de commission MS-Bukata</span>
-                <span className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">{closingRate}%</span>
+                <span className="font-semibold text-[#1E293B] dark:text-slate-100 tabular-nums">{closingRate}%</span>
               </div>
-              <div className="flex justify-between text-amber-800 dark:text-amber-400 pt-1.5 border-t border-slate-200 dark:border-slate-800">
+              <div className="flex justify-between text-[#FF9800] dark:text-amber-400 pt-1.5 border-t border-slate-200 dark:border-slate-800">
                 <span className="font-semibold">Commission due à MS-Bukata</span>
                 <span className="font-bold tabular-nums">
                   {computedCommission.toLocaleString('fr-FR')} FCFA
                 </span>
               </div>
-              <div className="flex justify-between text-emerald-800 dark:text-emerald-400">
+              <div className="flex justify-between text-[#0C74C9] dark:text-sky-400">
                 <span className="font-semibold">Part nette conservée</span>
                 <span className="font-bold tabular-nums">
                   {netForPartner.toLocaleString('fr-FR')} FCFA
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1">{settlementCycleLabel}</p>
+              <p className="text-[11px] text-[#64748B] dark:text-slate-400 pt-1">{settlementCycleLabel}</p>
             </div>
 
             <div className="flex items-center justify-end gap-2.5 pt-1">
@@ -2162,14 +2164,14 @@ export const PartnerSpace: React.FC = () => {
                 type="button"
                 disabled={isSubmittingClosure}
                 onClick={() => setClosingReq(null)}
-                className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#64748B] dark:text-slate-300 hover:bg-[#F2F6FA] dark:hover:bg-slate-800 cursor-pointer"
               >
                 Annuler
               </button>
               <button
                 type="submit"
                 disabled={isSubmittingClosure || !isAmountValid}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold disabled:opacity-50 cursor-pointer transition-colors"
               >
                 <FileCheck2 className="w-3.5 h-3.5" />
                 {isSubmittingClosure ? 'Validation...' : 'Valider et clôturer'}

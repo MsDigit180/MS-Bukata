@@ -77,11 +77,13 @@ export const CartDrawer: React.FC = () => {
             onExploreServices={() => {
               setIsCartDrawerOpen(false);
               setActiveTab('accueil');
+              navigate('/');
             }}
             onBookingCompleted={() => {
               setIsCartDrawerOpen(false);
               setActiveTab('reservations');
               setBookingsSubTab('historique');
+              navigate('/reservations');
             }}
           />
         </div>
@@ -99,6 +101,7 @@ export const CartDrawer: React.FC = () => {
                   setIsCartDrawerOpen(false);
                   setActiveTab('reservations');
                   setBookingsSubTab('historique');
+                  navigate('/reservations');
                 }}
                 className="text-xs font-bold text-[#0C74C9] hover:underline flex items-center gap-1.5 cursor-pointer"
               >

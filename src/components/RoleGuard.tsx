@@ -21,8 +21,8 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({ children, allowedRoles }) 
   if (!isAuthReady) {
     return (
       <div className="min-h-[60vh] flex flex-col items-center justify-center space-y-3 px-4">
-        <div className="w-8 h-8 rounded-full border-2 border-slate-900 border-t-transparent animate-spin"></div>
-        <p className="text-xs text-slate-500 font-medium">
+        <div className="w-8 h-8 rounded-full border-2 border-[#0C74C9] border-t-transparent animate-spin"></div>
+        <p className="text-xs text-[#64748B] font-medium">
           Restauration sécurisée de votre session...
         </p>
       </div>

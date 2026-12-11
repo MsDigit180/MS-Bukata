@@ -143,6 +143,7 @@ export const CartCheckoutPanel: React.FC<CartCheckoutPanelProps> = ({
               onExploreServices();
             } else {
               setActiveTab('accueil');
+              navigate('/');
             }
           }}
           className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold cursor-pointer transition-colors"

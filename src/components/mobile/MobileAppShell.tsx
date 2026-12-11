@@ -12,7 +12,11 @@ import { MoreSectionModal } from './MoreSectionModal';
 import { MoreSheet } from './MoreSheet';
 import { OffersScreen } from './OffersScreen';
 
-export const MobileAppShell: React.FC = () => {
+interface MobileAppShellProps {
+  children?: React.ReactNode;
+}
+
+export const MobileAppShell: React.FC<MobileAppShellProps> = ({ children }) => {
   const { activeTab, setActiveTab, setBookingsSubTab, cartTotalCount } = useAppStore();
   const location = useLocation();
 
@@ -35,9 +39,13 @@ export const MobileAppShell: React.FC = () => {
       <Header />
 
       <main className="flex-1 w-full">
-        {activeTab === 'accueil' && <HomeScreen />}
-        {activeTab === 'reservations' && <BookingsScreen />}
-        {activeTab === 'offres' && <OffersScreen />}
+        {children ?? (
+          <>
+            {activeTab === 'accueil' && <HomeScreen />}
+            {activeTab === 'reservations' && <BookingsScreen />}
+            {activeTab === 'offres' && <OffersScreen />}
+          </>
+        )}
       </main>
 
       <BottomNav />

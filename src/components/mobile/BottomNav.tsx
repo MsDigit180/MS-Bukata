@@ -1,4 +1,5 @@
 import React from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   CalendarCheck2,
   Home,
@@ -9,13 +10,21 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStoreContext';
 
+const TAB_ROUTES = ['/', '/accueil', '/reservations', '/offres'];
+
 export const CartFab: React.FC = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const isOnTabRoute = TAB_ROUTES.includes(location.pathname);
   const { cartTotalCount, setActiveTab, setBookingsSubTab, setIsMoreOpen } = useAppStore();
 
   const handleClick = () => {
     setIsMoreOpen(false);
     setActiveTab('reservations');
     setBookingsSubTab('panier');
+    if (!isOnTabRoute) {
+      navigate('/reservations');
+    }
   };
 
   return (
@@ -41,6 +50,10 @@ export const CartFab: React.FC = () => {
 };
 
 export const BottomNav: React.FC = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const isOnTabRoute = TAB_ROUTES.includes(location.pathname);
+
   const {
     activeTab,
     setActiveTab,
@@ -53,6 +66,9 @@ export const BottomNav: React.FC = () => {
     setIsMoreOpen(false);
     setActiveMoreSection(null);
     setActiveTab(tab);
+    if (!isOnTabRoute) {
+      navigate(tab === 'accueil' ? '/' : `/${tab}`);
+    }
   };
 
   return (
@@ -68,12 +84,15 @@ export const BottomNav: React.FC = () => {
           type="button"
           onClick={() => handleNav('accueil')}
           className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
-            activeTab === 'accueil' && !isMoreOpen
+            isOnTabRoute && activeTab === 'accueil' && !isMoreOpen
               ? 'text-white font-bold'
               : 'text-white/75 hover:text-white font-medium'
           }`}
         >
-          <Home className="w-5 h-5" strokeWidth={activeTab === 'accueil' && !isMoreOpen ? 2.4 : 1.9} />
+          <Home
+            className="w-5 h-5"
+            strokeWidth={isOnTabRoute && activeTab === 'accueil' && !isMoreOpen ? 2.4 : 1.9}
+          />
           <span className="text-[11px] leading-none whitespace-nowrap">Accueil</span>
         </button>
 
@@ -82,14 +101,14 @@ export const BottomNav: React.FC = () => {
           type="button"
           onClick={() => handleNav('reservations')}
           className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
-            activeTab === 'reservations' && !isMoreOpen
+            isOnTabRoute && activeTab === 'reservations' && !isMoreOpen
               ? 'text-white font-bold'
               : 'text-white/75 hover:text-white font-medium'
           }`}
         >
           <CalendarCheck2
             className="w-5 h-5"
-            strokeWidth={activeTab === 'reservations' && !isMoreOpen ? 2.4 : 1.9}
+            strokeWidth={isOnTabRoute && activeTab === 'reservations' && !isMoreOpen ? 2.4 : 1.9}
           />
           <span className="text-[11px] leading-none whitespace-nowrap">Réservations</span>
         </button>
@@ -102,14 +121,14 @@ export const BottomNav: React.FC = () => {
           type="button"
           onClick={() => handleNav('offres')}
           className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
-            activeTab === 'offres' && !isMoreOpen
+            isOnTabRoute && activeTab === 'offres' && !isMoreOpen
               ? 'text-white font-bold'
               : 'text-white/75 hover:text-white font-medium'
           }`}
         >
           <Percent
             className="w-5 h-5"
-            strokeWidth={activeTab === 'offres' && !isMoreOpen ? 2.4 : 1.9}
+            strokeWidth={isOnTabRoute && activeTab === 'offres' && !isMoreOpen ? 2.4 : 1.9}
           />
           <span className="text-[11px] leading-none whitespace-nowrap">Offres</span>
         </button>

@@ -69,9 +69,9 @@ export function App() {
                   <Route
                     path="/services"
                     element={
-                      <Layout>
+                      <MobileAppShell>
                         <ServicesCatalogPage />
-                      </Layout>
+                      </MobileAppShell>
                     }
                   />
                   <Route path="/filieres" element={<Navigate to="/services" replace />} />
@@ -96,11 +96,11 @@ export function App() {
                   <Route
                     path="/client"
                     element={
-                      <Layout>
+                      <MobileAppShell>
                         <RoleGuard allowedRoles={['client']}>
                           <ClientSpace />
                         </RoleGuard>
-                      </Layout>
+                      </MobileAppShell>
                     }
                   />
                   <Route

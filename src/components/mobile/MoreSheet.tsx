@@ -92,6 +92,7 @@ export const MoreSheet: React.FC = () => {
         setIsMoreOpen(false);
         setActiveTab('reservations');
         setBookingsSubTab('historique');
+        navigate('/reservations');
       },
     },
     {

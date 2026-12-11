@@ -1,4 +1,5 @@
 import React from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
   CalendarCheck2,
@@ -13,7 +14,13 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStoreContext';
 
+const TAB_ROUTES = ['/', '/accueil', '/reservations', '/offres'];
+
 export const Header: React.FC = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const isOnTabRoute = TAB_ROUTES.includes(location.pathname);
+
   const {
     activeTab,
     setActiveTab,
@@ -32,14 +39,29 @@ export const Header: React.FC = () => {
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (activeTab !== 'accueil') {
+    if (location.pathname === '/client') {
+      document.getElementById('client-services-section')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+      return;
+    }
+    if (location.pathname === '/services') {
+      document.getElementById('catalog-services-section')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+      return;
+    }
+    if (!isOnTabRoute || activeTab !== 'accueil') {
       setActiveTab('accueil');
+      if (!isOnTabRoute) navigate('/');
       window.setTimeout(() => {
         document.getElementById('all-services-section')?.scrollIntoView({
           behavior: 'smooth',
           block: 'start',
         });
-      }, 60);
+      }, 80);
     } else {
       document.getElementById('all-services-section')?.scrollIntoView({
         behavior: 'smooth',
@@ -52,6 +74,9 @@ export const Header: React.FC = () => {
     setIsMoreOpen(false);
     setActiveMoreSection(null);
     setActiveTab(tab);
+    if (!isOnTabRoute) {
+      navigate(tab === 'accueil' ? '/' : `/${tab}`);
+    }
   };
 
   return (
@@ -94,7 +119,7 @@ export const Header: React.FC = () => {
             value={searchQuery}
             onChange={(e) => {
               setSearchQuery(e.target.value);
-              if (activeTab !== 'accueil' && e.target.value.trim()) {
+              if (isOnTabRoute && activeTab !== 'accueil' && e.target.value.trim()) {
                 setActiveTab('accueil');
               }
             }}
@@ -127,7 +152,7 @@ export const Header: React.FC = () => {
             type="button"
             onClick={() => handleDesktopNav('accueil')}
             className={`min-h-[40px] px-3 rounded-xl text-sm flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab === 'accueil' && !isMoreOpen
+              isOnTabRoute && activeTab === 'accueil' && !isMoreOpen
                 ? 'bg-white/20 text-white font-bold'
                 : 'text-white/85 hover:text-white hover:bg-white/10 font-medium'
             }`}
@@ -140,7 +165,7 @@ export const Header: React.FC = () => {
             type="button"
             onClick={() => handleDesktopNav('reservations')}
             className={`min-h-[40px] px-3 rounded-xl text-sm flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab === 'reservations' && !isMoreOpen
+              isOnTabRoute && activeTab === 'reservations' && !isMoreOpen
                 ? 'bg-white/20 text-white font-bold'
                 : 'text-white/85 hover:text-white hover:bg-white/10 font-medium'
             }`}
@@ -153,7 +178,7 @@ export const Header: React.FC = () => {
             type="button"
             onClick={() => handleDesktopNav('offres')}
             className={`min-h-[40px] px-3 rounded-xl text-sm flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab === 'offres' && !isMoreOpen
+              isOnTabRoute && activeTab === 'offres' && !isMoreOpen
                 ? 'bg-white/20 text-white font-bold'
                 : 'text-white/85 hover:text-white hover:bg-white/10 font-medium'
             }`}
@@ -211,7 +236,7 @@ export const Header: React.FC = () => {
           VUE MOBILE & TABLETTE (< 1024px) : Header fidèle aux captures
          ===================================================================== */}
       <div className="lg:hidden">
-        {activeTab === 'offres' || activeTab === 'reservations' ? (
+        {isOnTabRoute && (activeTab === 'offres' || activeTab === 'reservations') ? (
           <div className="max-w-7xl mx-auto h-14 px-4 sm:px-6 flex items-center justify-between">
             <div className="w-10" aria-hidden="true" />
             <h1 className="font-display text-base font-bold tracking-tight text-white">

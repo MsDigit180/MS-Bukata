@@ -346,6 +346,7 @@ export const MoreSectionModal: React.FC = () => {
                       setActiveMoreSection(null);
                       setActiveTab('reservations');
                       setBookingsSubTab('panier');
+                      navigate('/reservations');
                     }}
                     className={`w-full min-h-[40px] rounded-xl text-xs font-bold cursor-pointer ${
                       isApplied

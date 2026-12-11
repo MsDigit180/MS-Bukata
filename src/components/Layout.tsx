@@ -2,21 +2,21 @@ import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
-  BookOpen,
   Briefcase,
+  CalendarCheck2,
   CheckCheck,
-  FileText,
+  Home,
   KeyRound,
+  LayoutGrid,
   LogOut,
   Menu,
   MessageCircle,
   Moon,
-  RefreshCw,
+  Percent,
   ShieldCheck,
   Sun,
   User,
   X,
-  Zap,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -34,7 +34,7 @@ import { ChangePasswordModal } from './ChangePasswordModal';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { currentUser, logout, refreshUserState } = useAuth();
+  const { currentUser, logout } = useAuth();
   const { isDark, canToggleDark, toggleTheme } = useTheme();
   const { language, setLanguage } = useLanguage();
   const location = useLocation();
@@ -74,310 +74,262 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     navigate('/');
   };
 
+  const navPillClass = (isActive: boolean) =>
+    `min-h-[38px] px-3 rounded-xl text-xs sm:text-[13px] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+      isActive
+        ? 'bg-white/20 text-white font-bold'
+        : 'text-white/85 hover:text-white hover:bg-white/10 font-medium'
+    }`;
+
   return (
-    <div className="min-h-screen flex flex-col bg-app-bg text-ink pb-20 md:pb-8 transition-colors duration-150">
+    <div className="min-h-screen flex flex-col bg-[#F2F6FA] dark:bg-slate-950 text-[#1E293B] dark:text-slate-100 pb-24 lg:pb-8 transition-colors duration-150 overflow-x-hidden">
       {/* ========================================================================= */}
-      {/* 1. TOP HEADER NAVIGATION                                                  */}
+      {/* 1. TOP HEADER NAVIGATION (Charte MS-Bukata #0C74C9)                       */}
       {/* ========================================================================= */}
-      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 sm:px-8 h-14 flex items-center justify-between gap-4 transition-colors">
-        {/* Logo */}
-        <div className="flex items-center gap-3">
-          <Link
-            to={
-              currentUser?.role === 'partner'
-                ? '/partenaire'
-                : currentUser?.role === 'admin'
-                ? '/admin'
-                : currentUser?.role === 'client'
-                ? '/client'
-                : '/'
-            }
-            className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 flex items-center gap-2"
-          >
-            <span className="w-7 h-7 rounded-lg bg-slate-900 dark:bg-emerald-600 text-white text-xs flex items-center justify-center font-bold">
-              MS
+      <header className="sticky top-0 z-30 bg-[#0C74C9] dark:bg-slate-900 dark:border-b dark:border-slate-800 text-white shadow-sm transition-colors">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
+          {/* Logo */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Link
+              to={
+                currentUser?.role === 'partner'
+                  ? '/partenaire'
+                  : currentUser?.role === 'admin'
+                  ? '/admin'
+                  : '/'
+              }
+              className="font-display text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 flex items-center gap-2.5"
+            >
+              <span className="w-8 h-8 rounded-xl bg-white text-[#0C74C9] dark:bg-[#0C74C9] dark:text-white text-xs flex items-center justify-center font-extrabold shadow-xs">
+                MS
+              </span>
+              <span>MS-Bukata</span>
+            </Link>
+            <span className="hidden sm:inline text-xs text-white/80 font-medium border-l border-white/20 pl-2.5 whitespace-nowrap">
+              Niamey
             </span>
-            <span>MS-Bukata</span>
-          </Link>
-          <span className="hidden sm:inline text-xs text-slate-400 dark:text-slate-500 font-medium border-l border-slate-200 dark:border-slate-800 pl-3">
-            Niamey
-          </span>
-        </div>
-
-        {/* Dynamic Navigation according to Role */}
-        {!currentUser && (
-          /* PUBLIC NAVIGATION (Visiteur non connecté) */
-          <nav className="hidden md:flex items-center gap-6 text-xs font-semibold text-slate-600">
-            <Link
-              to="/"
-              className={`hover:text-slate-900 transition-colors py-1 whitespace-nowrap shrink-0 ${
-                location.pathname === '/' ? 'text-slate-900 font-bold' : ''
-              }`}
-            >
-              Accueil
-            </Link>
-            <Link
-              to="/services"
-              className={`hover:text-slate-900 transition-colors py-1 whitespace-nowrap shrink-0 ${
-                location.pathname === '/services' ? 'text-slate-900 font-bold' : ''
-              }`}
-            >
-              Nos services ou filières
-            </Link>
-            <a
-              href="/#partenaires"
-              className="hover:text-slate-900 transition-colors py-1 whitespace-nowrap shrink-0"
-            >
-              Partenaires
-            </a>
-            <a
-              href="/#comment-ca-marche"
-              className="hover:text-slate-900 transition-colors py-1 whitespace-nowrap shrink-0"
-            >
-              Comment ça marche
-            </a>
-            <a
-              href="/#contact"
-              className="hover:text-slate-900 transition-colors py-1 whitespace-nowrap shrink-0"
-            >
-              Contact
-            </a>
-            <Link
-              to="/cgu"
-              className={`hover:text-slate-900 transition-colors py-1 whitespace-nowrap shrink-0 ${
-                location.pathname === '/cgu' ? 'text-slate-900 font-bold' : ''
-              }`}
-            >
-              CGU
-            </Link>
-          </nav>
-        )}
-
-        {currentUser?.role === 'client' && (
-          /* CLIENT NAVIGATION */
-          <nav className="hidden md:flex items-center gap-6 text-xs font-semibold text-slate-600">
-            <Link
-              to="/client"
-              className={`hover:text-slate-900 transition-colors py-1 whitespace-nowrap shrink-0 ${
-                location.pathname === '/client' ? 'text-slate-900 font-bold border-b-2 border-slate-900' : ''
-              }`}
-            >
-              Mon Espace Client
-            </Link>
-            <Link
-              to="/services"
-              className={`hover:text-slate-900 transition-colors py-1 whitespace-nowrap shrink-0 ${
-                location.pathname === '/services' ? 'text-slate-900 font-bold border-b-2 border-slate-900' : ''
-              }`}
-            >
-              Nos services ou filières
-            </Link>
-            <Link
-              to="/cgu"
-              className={`hover:text-slate-900 transition-colors py-1 whitespace-nowrap shrink-0 ${
-                location.pathname === '/cgu' ? 'text-slate-900 font-bold' : ''
-              }`}
-            >
-              CGU & Charte
-            </Link>
-          </nav>
-        )}
-
-        {currentUser?.role === 'partner' && (
-          /* PARTNER NAVIGATION (affiché uniquement après connexion partenaire) */
-          <nav className="hidden md:flex items-center gap-6 text-xs font-semibold text-slate-600 dark:text-slate-300">
-            <Link
-              to="/partenaire"
-              className="text-slate-900 dark:text-white font-bold border-b-2 border-slate-900 dark:border-emerald-400 py-1"
-            >
-              Tableau de bord Partenaire
-            </Link>
-            <a
-              href={buildWhatsAppUrl(
-                '22790000000',
-                `Bonjour MS-Bukata, je suis ${currentUser.fullName} (partenaire). J'ai une question sur mes missions.`
-              )}
-              target="_blank"
-              rel="noreferrer"
-              className="hover:text-slate-900 dark:hover:text-emerald-300 text-emerald-700 dark:text-emerald-400 transition-colors flex items-center gap-1"
-            >
-              <MessageCircle className="w-3.5 h-3.5" />
-              Support Plateforme
-            </a>
-          </nav>
-        )}
-
-        {currentUser?.role === 'admin' && (
-          /* ADMIN NAVIGATION (affiché uniquement après connexion administrateur) */
-          <nav className="hidden md:flex items-center gap-6 text-xs font-semibold text-slate-600 dark:text-slate-300">
-            <Link
-              to="/admin"
-              className={`hover:text-slate-900 dark:hover:text-white transition-colors py-1 ${
-                location.pathname === '/admin'
-                  ? 'text-slate-900 dark:text-white font-bold border-b-2 border-slate-900 dark:border-emerald-400'
-                  : ''
-              }`}
-            >
-              Console Administrateur
-            </Link>
-            <Link
-              to="/admin/architecture"
-              className={`hover:text-slate-900 dark:hover:text-white transition-colors py-1 ${
-                location.pathname === '/admin/architecture'
-                  ? 'text-slate-900 dark:text-white font-bold border-b-2 border-slate-900 dark:border-emerald-400'
-                  : ''
-              }`}
-            >
-              Architecture & Règles Spark
-            </Link>
-          </nav>
-        )}
-
-        {/* Right Action Buttons */}
-        <div className="flex items-center gap-2 shrink-0">
-          <OfflineIndicator />
-          <PWAInstallButton />
-
-          {/* Global Language Selector (FR / EN / HA) */}
-          <div className="relative">
-            <select
-              value={language}
-              onChange={(e) => setLanguage(e.target.value as 'fr' | 'en' | 'ha')}
-              className="min-h-[36px] px-2.5 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
-              title="Choisir la langue / Language / Harshe"
-            >
-              <option value="fr">🇫🇷 FR</option>
-              <option value="en">🇬🇧 EN</option>
-              <option value="ha">🇳🇪 HA</option>
-            </select>
           </div>
 
-          {/* Dark Mode Toggle — uniquement pour Administrateur et Partenaire */}
-          {canToggleDark && (
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={isDark ? 'Passer en mode clair' : 'Passer en mode sombre'}
-              title={isDark ? 'Activer le mode clair' : 'Activer le mode sombre'}
-              className="min-h-[36px] px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-amber-300 transition-colors flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
-            >
-              {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              <span className="hidden xl:inline">{isDark ? 'Clair' : 'Sombre'}</span>
-            </button>
+          {/* Dynamic Navigation according to Role (Desktop >= 1024px) */}
+          {!currentUser && (
+            <nav aria-label="Navigation visiteur" className="hidden lg:flex items-center gap-1">
+              <Link to="/" className={navPillClass(location.pathname === '/')}>
+                <Home className="w-3.5 h-3.5" />
+                <span>Accueil</span>
+              </Link>
+              <Link to="/services" className={navPillClass(location.pathname === '/services')}>
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Services</span>
+              </Link>
+              <Link to="/offres" className={navPillClass(location.pathname === '/offres')}>
+                <Percent className="w-3.5 h-3.5" />
+                <span>Offres</span>
+              </Link>
+              <Link to="/cgu" className={navPillClass(location.pathname === '/cgu')}>
+                <span>CGU</span>
+              </Link>
+            </nav>
           )}
 
-          {/* If Logged In: Notifications Button */}
-          {currentUser && (
-            <button
-              type="button"
-              onClick={() => setShowNotifDrawer(true)}
-              className="relative p-2 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
-              title="Notifications"
-            >
-              <Bell className="w-4 h-4" />
-              {unreadCount > 0 && (
-                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-emerald-600 ring-2 ring-white dark:ring-slate-900"></span>
-              )}
-            </button>
+          {currentUser?.role === 'client' && (
+            <nav aria-label="Navigation client" className="hidden lg:flex items-center gap-1">
+              <Link to="/" className={navPillClass(location.pathname === '/' || location.pathname === '/accueil')}>
+                <Home className="w-3.5 h-3.5" />
+                <span>Accueil</span>
+              </Link>
+              <Link to="/reservations" className={navPillClass(location.pathname === '/reservations')}>
+                <CalendarCheck2 className="w-3.5 h-3.5" />
+                <span>Réservations</span>
+              </Link>
+              <Link to="/offres" className={navPillClass(location.pathname === '/offres')}>
+                <Percent className="w-3.5 h-3.5" />
+                <span>Offres</span>
+              </Link>
+              <Link to="/client" className={navPillClass(location.pathname === '/client')}>
+                <User className="w-3.5 h-3.5" />
+                <span>Mon espace</span>
+              </Link>
+              <Link to="/services" className={navPillClass(location.pathname === '/services')}>
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Services</span>
+              </Link>
+            </nav>
           )}
 
-          {/* Auth Button or User Account Menu */}
-          {!currentUser ? (
-            <Link
-              to="/connexion"
-              className="min-h-[38px] px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-xl hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 shadow-xs"
-            >
-              <User className="w-3.5 h-3.5" />
-              <span>Connexion</span>
-            </Link>
-          ) : (
-            <div className="flex items-center gap-2 pl-1 border-l border-slate-200 dark:border-slate-800">
-              <div className="hidden sm:block text-right">
-                <div className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight">
-                  {currentUser.fullName.split(' ')[0]}
-                </div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
-                  {formatNigerPhoneDisplay(currentUser.phone)}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowPasswordModal(true)}
-                title="Changer mon mot de passe"
-                className="min-h-[36px] px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
+          {currentUser?.role === 'partner' && (
+            <nav aria-label="Navigation partenaire" className="hidden lg:flex items-center gap-1.5">
+              <Link to="/partenaire" className={navPillClass(location.pathname === '/partenaire')}>
+                <Briefcase className="w-3.5 h-3.5" />
+                <span>Tableau de bord Partenaire</span>
+              </Link>
+              <a
+                href={buildWhatsAppUrl(
+                  '22790000000',
+                  `Bonjour MS-Bukata, je suis ${currentUser.fullName} (partenaire). J'ai une question sur mes missions.`
+                )}
+                target="_blank"
+                rel="noreferrer"
+                className="min-h-[38px] px-3 rounded-xl text-xs sm:text-[13px] font-semibold bg-[#FF9800] hover:bg-[#F59E0B] text-white transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
               >
-                <KeyRound className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
-                <span className="hidden lg:inline">Mot de passe</span>
-              </button>
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>Support Plateforme</span>
+              </a>
+            </nav>
+          )}
 
-              <button
-                type="button"
-                onClick={handleLogout}
-                title="Se déconnecter"
-                className="min-h-[36px] px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-700 dark:hover:text-rose-300 rounded-xl transition-colors flex items-center gap-1 cursor-pointer"
+          {currentUser?.role === 'admin' && (
+            <nav aria-label="Navigation administrateur" className="hidden lg:flex items-center gap-1">
+              <Link to="/admin" className={navPillClass(location.pathname === '/admin')}>
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Console Administrateur</span>
+              </Link>
+              <Link
+                to="/admin/architecture"
+                className={navPillClass(location.pathname === '/admin/architecture')}
               >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Quitter</span>
-              </button>
+                <span>Architecture & Règles Spark</span>
+              </Link>
+            </nav>
+          )}
+
+          {/* Right Action Buttons */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <OfflineIndicator />
+            <PWAInstallButton variant="header" />
+
+            {/* Global Language Selector (FR / EN / HA) */}
+            <div className="relative">
+              <select
+                value={language}
+                onChange={(e) => setLanguage(e.target.value as 'fr' | 'en' | 'ha')}
+                className="min-h-[38px] px-2 sm:px-2.5 py-1.5 text-xs font-semibold rounded-xl border border-white/20 bg-white/15 hover:bg-white/25 text-white focus:outline-none cursor-pointer"
+                title="Choisir la langue / Language / Harshe"
+              >
+                <option value="fr" className="text-[#1E293B] bg-white">🇫🇷 FR</option>
+                <option value="en" className="text-[#1E293B] bg-white">🇬🇧 EN</option>
+                <option value="ha" className="text-[#1E293B] bg-white">🇳🇪 HA</option>
+              </select>
             </div>
-          )}
 
-          {/* Mobile hamburger toggle */}
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="md:hidden p-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-lg"
-          >
-            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
+            {/* Dark Mode Toggle — uniquement pour Administrateur et Partenaire */}
+            {canToggleDark && (
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={isDark ? 'Passer en mode clair' : 'Passer en mode sombre'}
+                title={isDark ? 'Activer le mode clair' : 'Activer le mode sombre'}
+                className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-white/20 bg-white/15 hover:bg-white/25 text-white dark:text-amber-300 transition-colors flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
+              >
+                {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                <span className="hidden xl:inline">{isDark ? 'Clair' : 'Sombre'}</span>
+              </button>
+            )}
+
+            {/* If Logged In: Notifications Button */}
+            {currentUser && (
+              <button
+                type="button"
+                onClick={() => setShowNotifDrawer(true)}
+                className="relative min-h-[38px] min-w-[38px] flex items-center justify-center text-white bg-white/15 hover:bg-white/25 border border-white/20 rounded-xl transition-colors cursor-pointer"
+                title="Notifications"
+                aria-label="Notifications"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FF9800] text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-[#0C74C9] dark:ring-slate-900 tabular-nums">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {/* Auth Button or User Account Menu */}
+            {!currentUser ? (
+              <Link
+                to="/connexion"
+                className="min-h-[38px] px-3.5 py-2 text-xs font-bold text-white bg-[#FF9800] hover:bg-[#F59E0B] rounded-xl transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 shadow-xs"
+              >
+                <User className="w-3.5 h-3.5" />
+                <span>Connexion</span>
+              </Link>
+            ) : (
+              <div className="flex items-center gap-1.5 sm:gap-2 pl-1.5 border-l border-white/20">
+                <div className="hidden md:block text-right">
+                  <div className="text-xs font-bold text-white leading-tight">
+                    {currentUser.fullName.split(' ')[0]}
+                  </div>
+                  <div className="text-[10px] text-white/80 font-mono">
+                    {formatNigerPhoneDisplay(currentUser.phone)}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowPasswordModal(true)}
+                  title="Changer mon mot de passe"
+                  aria-label="Changer mon mot de passe"
+                  className="hidden sm:inline-flex min-h-[38px] px-2.5 py-1.5 text-xs font-semibold text-white bg-white/15 hover:bg-white/25 border border-white/20 rounded-xl transition-colors items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span className="hidden xl:inline">Mot de passe</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  title="Se déconnecter"
+                  aria-label="Se déconnecter"
+                  className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold text-white bg-white/15 hover:bg-rose-500/80 border border-white/20 rounded-xl transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Quitter</span>
+                </button>
+              </div>
+            )}
+
+            {/* Mobile/Tablet hamburger toggle */}
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              aria-label={mobileMenuOpen ? 'Fermer le menu' : 'Ouvrir le menu'}
+              className="lg:hidden min-h-[38px] min-w-[38px] flex items-center justify-center text-white bg-white/15 hover:bg-white/25 rounded-xl cursor-pointer"
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </div>
         </div>
       </header>
 
       {/* Mobile Menu Dropdown */}
       {mobileMenuOpen && (
-        <div className="md:hidden bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 py-3 space-y-2 text-xs font-medium text-slate-700 dark:text-slate-200">
+        <div className="lg:hidden bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 py-3 space-y-2 text-xs font-medium text-[#1E293B] dark:text-slate-200 shadow-sm">
           {!currentUser && (
             <>
               <Link
                 to="/"
                 onClick={() => setMobileMenuOpen(false)}
-                className="block py-1.5 hover:text-slate-900 font-semibold"
+                className="block py-2 font-semibold hover:text-[#0C74C9]"
               >
                 Accueil
               </Link>
               <Link
                 to="/services"
                 onClick={() => setMobileMenuOpen(false)}
-                className="block py-1.5 hover:text-slate-900"
+                className="block py-2 hover:text-[#0C74C9]"
               >
                 Nos services ou filières
               </Link>
-              <a
-                href="/#partenaires"
+              <Link
+                to="/offres"
                 onClick={() => setMobileMenuOpen(false)}
-                className="block py-1.5 hover:text-slate-900"
+                className="block py-2 hover:text-[#0C74C9]"
               >
-                Partenaires certifiés
-              </a>
-              <a
-                href="/#comment-ca-marche"
-                onClick={() => setMobileMenuOpen(false)}
-                className="block py-1.5 hover:text-slate-900"
-              >
-                Comment ça marche
-              </a>
-              <a
-                href="/#contact"
-                onClick={() => setMobileMenuOpen(false)}
-                className="block py-1.5 hover:text-slate-900"
-              >
-                Contact
-              </a>
+                Offres & promotions
+              </Link>
               <Link
                 to="/cgu"
                 onClick={() => setMobileMenuOpen(false)}
-                className="block py-1.5 hover:text-slate-900"
+                className="block py-2 hover:text-[#0C74C9]"
               >
                 CGU & Charte
               </Link>
@@ -385,7 +337,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 <Link
                   to="/connexion"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="block py-2 text-center bg-slate-900 text-white rounded-xl font-semibold"
+                  className="block py-2.5 text-center bg-[#0C74C9] text-white rounded-xl font-bold"
                 >
                   Connexion (+227)
                 </Link>
@@ -396,23 +348,37 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           {currentUser?.role === 'client' && (
             <>
               <Link
+                to="/"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block py-2 text-[#1E293B] hover:text-[#0C74C9] font-semibold"
+              >
+                Accueil & Catalogue
+              </Link>
+              <Link
+                to="/reservations"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block py-2 text-[#64748B] hover:text-[#0C74C9]"
+              >
+                Mes Réservations & Panier
+              </Link>
+              <Link
                 to="/client"
                 onClick={() => setMobileMenuOpen(false)}
-                className="block py-1.5 font-bold text-slate-900"
+                className="block py-2 font-bold text-[#0C74C9]"
               >
                 Mon Espace Client
               </Link>
               <Link
                 to="/services"
                 onClick={() => setMobileMenuOpen(false)}
-                className="block py-1.5 text-slate-600"
+                className="block py-2 text-[#64748B] hover:text-[#0C74C9]"
               >
-                Nos services ou filières
+                Toutes les filières
               </Link>
               <Link
                 to="/cgu"
                 onClick={() => setMobileMenuOpen(false)}
-                className="block py-1.5 text-slate-600"
+                className="block py-2 text-[#64748B] hover:text-[#0C74C9]"
               >
                 CGU & Charte
               </Link>
@@ -422,13 +388,13 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   setMobileMenuOpen(false);
                   setShowPasswordModal(true);
                 }}
-                className="w-full text-left py-1.5 text-slate-700 hover:text-slate-900 font-medium flex items-center gap-1.5"
+                className="w-full text-left py-2 text-[#1E293B] hover:text-[#0C74C9] font-medium flex items-center gap-1.5 cursor-pointer"
               >
-                <KeyRound className="w-3.5 h-3.5" />
+                <KeyRound className="w-3.5 h-3.5 text-[#0C74C9]" />
                 <span>Changer mon mot de passe</span>
               </button>
               <div className="pt-2 border-t border-slate-100 flex justify-between items-center">
-                <span className="text-slate-500 font-mono">
+                <span className="text-[#64748B] font-mono">
                   {formatNigerPhoneDisplay(currentUser.phone)}
                 </span>
                 <button
@@ -437,7 +403,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                     setMobileMenuOpen(false);
                     handleLogout();
                   }}
-                  className="text-rose-600 font-bold"
+                  className="text-rose-600 font-bold cursor-pointer"
                 >
                   Déconnexion
                 </button>
@@ -450,14 +416,27 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               <Link
                 to="/partenaire"
                 onClick={() => setMobileMenuOpen(false)}
-                className="block py-1.5 font-bold text-slate-900 dark:text-white"
+                className="block py-2 font-bold text-[#0C74C9] dark:text-sky-400"
               >
                 Tableau de bord Partenaire
               </Link>
+              <a
+                href={buildWhatsAppUrl(
+                  '22790000000',
+                  `Bonjour MS-Bukata, je suis ${currentUser.fullName} (partenaire). J'ai une question sur mes missions.`
+                )}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => setMobileMenuOpen(false)}
+                className="py-2 text-[#0C74C9] dark:text-sky-400 font-semibold flex items-center gap-1.5"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>Support WhatsApp MS-Bukata</span>
+              </a>
               <button
                 type="button"
                 onClick={toggleTheme}
-                className="w-full text-left py-1.5 text-slate-700 dark:text-amber-300 font-medium flex items-center gap-1.5"
+                className="w-full text-left py-2 text-[#1E293B] dark:text-amber-300 font-medium flex items-center gap-1.5 cursor-pointer"
               >
                 {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                 <span>{isDark ? 'Passer en mode clair' : 'Passer en mode sombre'}</span>
@@ -468,13 +447,13 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   setMobileMenuOpen(false);
                   setShowPasswordModal(true);
                 }}
-                className="w-full text-left py-1.5 text-slate-700 dark:text-slate-200 hover:text-slate-900 font-medium flex items-center gap-1.5"
+                className="w-full text-left py-2 text-[#1E293B] dark:text-slate-200 hover:text-[#0C74C9] font-medium flex items-center gap-1.5 cursor-pointer"
               >
-                <KeyRound className="w-3.5 h-3.5" />
+                <KeyRound className="w-3.5 h-3.5 text-[#0C74C9]" />
                 <span>Changer mon mot de passe</span>
               </button>
               <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center">
-                <span className="text-slate-500 dark:text-slate-400 font-mono">
+                <span className="text-[#64748B] dark:text-slate-400 font-mono">
                   {formatNigerPhoneDisplay(currentUser.phone)}
                 </span>
                 <button
@@ -483,7 +462,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                     setMobileMenuOpen(false);
                     handleLogout();
                   }}
-                  className="text-rose-600 dark:text-rose-400 font-bold"
+                  className="text-rose-600 dark:text-rose-400 font-bold cursor-pointer"
                 >
                   Déconnexion
                 </button>
@@ -496,21 +475,21 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               <Link
                 to="/admin"
                 onClick={() => setMobileMenuOpen(false)}
-                className="block py-1.5 font-bold text-slate-900 dark:text-white"
+                className="block py-2 font-bold text-[#0C74C9] dark:text-sky-400"
               >
                 Console Administrateur
               </Link>
               <Link
                 to="/admin/architecture"
                 onClick={() => setMobileMenuOpen(false)}
-                className="block py-1.5 text-slate-600 dark:text-slate-300"
+                className="block py-2 text-[#64748B] dark:text-slate-300"
               >
                 Architecture & Règles Spark
               </Link>
               <button
                 type="button"
                 onClick={toggleTheme}
-                className="w-full text-left py-1.5 text-slate-700 dark:text-amber-300 font-medium flex items-center gap-1.5"
+                className="w-full text-left py-2 text-[#1E293B] dark:text-amber-300 font-medium flex items-center gap-1.5 cursor-pointer"
               >
                 {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                 <span>{isDark ? 'Passer en mode clair' : 'Passer en mode sombre'}</span>
@@ -521,20 +500,20 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   setMobileMenuOpen(false);
                   setShowPasswordModal(true);
                 }}
-                className="w-full text-left py-1.5 text-slate-700 dark:text-slate-200 hover:text-slate-900 font-medium flex items-center gap-1.5"
+                className="w-full text-left py-2 text-[#1E293B] dark:text-slate-200 hover:text-[#0C74C9] font-medium flex items-center gap-1.5 cursor-pointer"
               >
-                <KeyRound className="w-3.5 h-3.5" />
+                <KeyRound className="w-3.5 h-3.5 text-[#0C74C9]" />
                 <span>Changer mon mot de passe</span>
               </button>
               <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center">
-                <span className="text-slate-500 dark:text-slate-400">Admin MS</span>
+                <span className="text-[#64748B] dark:text-slate-400">Admin MS</span>
                 <button
                   type="button"
                   onClick={() => {
                     setMobileMenuOpen(false);
                     handleLogout();
                   }}
-                  className="text-rose-600 dark:text-rose-400 font-bold"
+                  className="text-rose-600 dark:text-rose-400 font-bold cursor-pointer"
                 >
                   Déconnexion
                 </button>
@@ -545,20 +524,23 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       )}
 
       {/* Main Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 pt-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6">
         {children}
       </main>
 
       {/* ========================================================================= */}
-      {/* 2. PUBLIC FOOTER (AUCUNE mention d'espace partenaire ou admin)            */}
+      {/* 2. PUBLIC FOOTER                                                          */}
       {/* ========================================================================= */}
-      <footer className="mt-16 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 py-10 px-4 sm:px-8 text-xs text-slate-600 dark:text-slate-400 transition-colors">
+      <footer className="mt-16 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 py-10 px-4 sm:px-8 text-xs text-[#64748B] dark:text-slate-400 transition-colors">
         <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-4 gap-8">
           <div className="space-y-2 md:col-span-2">
-            <div className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
-              MS-Bukata · Services Vérifiés
+            <div className="font-display text-base font-bold text-[#1E293B] dark:text-slate-100 flex items-center gap-2">
+              <span className="w-6 h-6 rounded-lg bg-[#0C74C9] text-white text-[10px] font-extrabold flex items-center justify-center">
+                MS
+              </span>
+              <span>MS-Bukata · Services Vérifiés</span>
             </div>
-            <p className="text-slate-500 dark:text-slate-400 max-w-md leading-relaxed">
+            <p className="text-[#64748B] dark:text-slate-400 max-w-md leading-relaxed">
               Plateforme de mise en relation entre clients et professionnels certifiés à
               Niamey (République du Niger) : informatique, bâtiment, énergie, tutorat,
               maison, automobile et événementiel.
@@ -569,27 +551,27 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
 
           <div className="space-y-2">
-            <div className="font-bold text-slate-900 dark:text-slate-200 uppercase tracking-wider text-[11px]">
+            <div className="font-bold text-[#1E293B] dark:text-slate-200 uppercase tracking-wider text-[11px]">
               Catégories de services
             </div>
-            <ul className="space-y-1.5 text-slate-600 dark:text-slate-400">
+            <ul className="space-y-1.5 text-[#64748B] dark:text-slate-400">
               <li>
-                <Link to="/services?categorie=tech_digital" className="hover:text-slate-900 dark:hover:text-white">
+                <Link to="/services?categorie=tech_digital" className="hover:text-[#0C74C9] dark:hover:text-white">
                   Informatique &amp; Numérique
                 </Link>
               </li>
               <li>
-                <Link to="/services?categorie=home_building" className="hover:text-slate-900 dark:hover:text-white">
+                <Link to="/services?categorie=home_building" className="hover:text-[#0C74C9] dark:hover:text-white">
                   Bâtiment, Énergie &amp; Dépannage
                 </Link>
               </li>
               <li>
-                <Link to="/services?categorie=education_training" className="hover:text-slate-900 dark:hover:text-white">
+                <Link to="/services?categorie=education_training" className="hover:text-[#0C74C9] dark:hover:text-white">
                   Éducation &amp; Formation
                 </Link>
               </li>
               <li>
-                <Link to="/services" className="hover:text-slate-900 dark:hover:text-white font-medium text-slate-800 dark:text-slate-200">
+                <Link to="/services" className="hover:text-[#0C74C9] dark:hover:text-white font-semibold text-[#0C74C9] dark:text-sky-400">
                   Voir tous nos services ou filières
                 </Link>
               </li>
@@ -597,22 +579,22 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
 
           <div className="space-y-2">
-            <div className="font-bold text-slate-900 dark:text-slate-200 uppercase tracking-wider text-[11px]">
+            <div className="font-bold text-[#1E293B] dark:text-slate-200 uppercase tracking-wider text-[11px]">
               Informations
             </div>
-            <ul className="space-y-1.5 text-slate-600 dark:text-slate-400">
+            <ul className="space-y-1.5 text-[#64748B] dark:text-slate-400">
               <li>
-                <a href="/#comment-ca-marche" className="hover:text-slate-900 dark:hover:text-white">
-                  Comment ça marche
-                </a>
+                <Link to="/" className="hover:text-[#0C74C9] dark:hover:text-white">
+                  Accueil
+                </Link>
               </li>
               <li>
-                <a href="/#contact" className="hover:text-slate-900 dark:hover:text-white">
-                  Contact local Niamey
-                </a>
+                <Link to="/offres" className="hover:text-[#0C74C9] dark:hover:text-white">
+                  Offres actuelles
+                </Link>
               </li>
               <li>
-                <Link to="/cgu" className="hover:text-slate-900 dark:hover:text-white">
+                <Link to="/cgu" className="hover:text-[#0C74C9] dark:hover:text-white">
                   Conditions Générales (CGU)
                 </Link>
               </li>
@@ -620,7 +602,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
         </div>
 
-        <div className="max-w-7xl mx-auto pt-8 mt-8 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-[11px] text-slate-500 dark:text-slate-400">
+        <div className="max-w-7xl mx-auto pt-8 mt-8 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-[11px] text-[#64748B] dark:text-slate-400">
           <div>© {new Date().getFullYear()} MS-Bukata Niamey. Tous droits réservés.</div>
           <div className="flex items-center gap-4">
             <span>PWA certifiée hors-ligne</span>
@@ -631,6 +613,128 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       </footer>
 
       {/* ========================================================================= */}
+      {/* 2B. MOBILE/TABLET BOTTOM NAVIGATION (< 1024px) — Charte #0C74C9           */}
+      {/* ========================================================================= */}
+      {(!currentUser || currentUser.role === 'client') && (
+        <nav
+          aria-label="Navigation mobile"
+          className="fixed bottom-0 left-0 right-0 z-30 lg:hidden bg-[#0C74C9] text-white h-[64px] border-t border-white/10 shadow-[0_-4px_20px_rgba(12,116,201,0.18)]"
+        >
+          <div className="grid grid-cols-4 h-full items-center px-1">
+            <Link
+              to="/"
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+                location.pathname === '/' || location.pathname === '/accueil'
+                  ? 'text-white font-bold'
+                  : 'text-white/75 hover:text-white font-medium'
+              }`}
+            >
+              <Home className="w-5 h-5" />
+              <span className="text-[11px] leading-none whitespace-nowrap">Accueil</span>
+            </Link>
+
+            <Link
+              to="/reservations"
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+                location.pathname === '/reservations'
+                  ? 'text-white font-bold'
+                  : 'text-white/75 hover:text-white font-medium'
+              }`}
+            >
+              <CalendarCheck2 className="w-5 h-5" />
+              <span className="text-[11px] leading-none whitespace-nowrap">Réservations</span>
+            </Link>
+
+            <Link
+              to="/offres"
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+                location.pathname === '/offres'
+                  ? 'text-white font-bold'
+                  : 'text-white/75 hover:text-white font-medium'
+              }`}
+            >
+              <Percent className="w-5 h-5" />
+              <span className="text-[11px] leading-none whitespace-nowrap">Offres</span>
+            </Link>
+
+            <Link
+              to={currentUser?.role === 'client' ? '/client' : '/services'}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+                location.pathname === '/client' || location.pathname === '/services'
+                  ? 'text-white font-bold'
+                  : 'text-white/75 hover:text-white font-medium'
+              }`}
+            >
+              {currentUser?.role === 'client' ? (
+                <User className="w-5 h-5" />
+              ) : (
+                <LayoutGrid className="w-5 h-5" />
+              )}
+              <span className="text-[11px] leading-none whitespace-nowrap">
+                {currentUser?.role === 'client' ? 'Mon espace' : 'Services'}
+              </span>
+            </Link>
+          </div>
+        </nav>
+      )}
+
+      {currentUser?.role === 'partner' && (
+        <nav
+          aria-label="Navigation mobile partenaire"
+          className="fixed bottom-0 left-0 right-0 z-30 lg:hidden bg-[#0C74C9] dark:bg-slate-900 text-white h-[64px] border-t border-white/10 dark:border-slate-800 shadow-[0_-4px_20px_rgba(12,116,201,0.18)]"
+        >
+          <div className="grid grid-cols-4 h-full items-center px-1">
+            <Link
+              to="/partenaire"
+              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+              className="min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-white font-bold"
+            >
+              <Briefcase className="w-5 h-5" />
+              <span className="text-[11px] leading-none whitespace-nowrap">Tableau</span>
+            </Link>
+
+            <button
+              type="button"
+              onClick={() => setShowNotifDrawer(true)}
+              className="relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-white/85 hover:text-white font-medium cursor-pointer"
+            >
+              <div className="relative">
+                <Bell className="w-5 h-5" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-[#FF9800] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] leading-none whitespace-nowrap">Alertes</span>
+            </button>
+
+            <a
+              href={buildWhatsAppUrl(
+                '22790000000',
+                `Bonjour MS-Bukata, je suis ${currentUser.fullName} (partenaire). J'ai une question sur mes missions.`
+              )}
+              target="_blank"
+              rel="noreferrer"
+              className="min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-white/85 hover:text-white font-medium"
+            >
+              <MessageCircle className="w-5 h-5" />
+              <span className="text-[11px] leading-none whitespace-nowrap">Support</span>
+            </a>
+
+            <button
+              type="button"
+              onClick={() => setShowPasswordModal(true)}
+              className="min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-white/85 hover:text-white font-medium cursor-pointer"
+            >
+              <KeyRound className="w-5 h-5" />
+              <span className="text-[11px] leading-none whitespace-nowrap">Sécurité</span>
+            </button>
+          </div>
+        </nav>
+      )}
+
+      {/* ========================================================================= */}
       {/* 3. NOTIFICATION DRAWER                                                    */}
       {/* ========================================================================= */}
       {showNotifDrawer && currentUser && (
@@ -639,12 +743,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             <div className="space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
                 <div className="flex items-center gap-2">
-                  <Bell className="w-4 h-4 text-slate-900 dark:text-slate-100" />
-                  <span className="font-display font-bold text-sm text-slate-900 dark:text-slate-100">
+                  <Bell className="w-4 h-4 text-[#0C74C9] dark:text-sky-400" />
+                  <span className="font-display font-bold text-sm text-[#1E293B] dark:text-slate-100">
                     Notifications
                   </span>
                   {unreadCount > 0 && (
-                    <span className="text-[10px] bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-bold px-1.5 py-0.5 rounded-full">
+                    <span className="text-[10px] bg-[#FF9800] text-white font-bold px-1.5 py-0.5 rounded-full tabular-nums">
                       {unreadCount}
                     </span>
                   )}
@@ -662,7 +766,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 <button
                   type="button"
                   onClick={() => markAllNotificationsRead(currentUser.uid)}
-                  className="text-xs text-blue-600 dark:text-blue-400 hover:underline font-medium flex items-center gap-1 cursor-pointer"
+                  className="text-xs text-[#0C74C9] dark:text-sky-400 hover:underline font-semibold flex items-center gap-1 cursor-pointer"
                 >
                   <CheckCheck className="w-3.5 h-3.5" />
                   <span>Tout marquer comme lu</span>
@@ -671,7 +775,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
               <div className="space-y-2 overflow-y-auto max-h-[70vh] pr-1">
                 {notifications.length === 0 ? (
-                  <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center italic">
+                  <p className="text-xs text-[#64748B] dark:text-slate-400 py-6 text-center italic">
                     Aucune notification pour le moment.
                   </p>
                 ) : (
@@ -681,12 +785,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                       onClick={() => markNotificationRead(currentUser.uid, n.id)}
                       className={`p-3 rounded-xl border text-xs space-y-1 transition-colors cursor-pointer ${
                         n.read
-                          ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-                          : 'bg-emerald-50/50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-slate-900 dark:text-slate-100 font-medium'
+                          ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-[#64748B] dark:text-slate-300'
+                          : 'bg-[#EBF4FF] dark:bg-sky-950/40 border-[#0C74C9]/30 dark:border-sky-800 text-[#1E293B] dark:text-slate-100 font-medium'
                       }`}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-semibold text-slate-900 dark:text-slate-100">{n.title}</span>
+                        <span className="font-semibold text-[#1E293B] dark:text-slate-100">{n.title}</span>
                         <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono">
                           {new Date(n.createdAt).toLocaleTimeString('fr-FR', {
                             hour: '2-digit',
@@ -694,7 +798,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                           })}
                         </span>
                       </div>
-                      <p className="text-slate-600 dark:text-slate-300 leading-relaxed text-[11px]">{n.message}</p>
+                      <p className="text-[#64748B] dark:text-slate-300 leading-relaxed text-[11px]">{n.message}</p>
                     </div>
                   ))
                 )}
@@ -704,7 +808,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             <button
               type="button"
               onClick={() => setShowNotifDrawer(false)}
-              className="w-full min-h-[40px] px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-xl cursor-pointer"
+              className="w-full min-h-[42px] px-4 py-2 bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold rounded-xl cursor-pointer transition-colors"
             >
               Fermer
             </button>

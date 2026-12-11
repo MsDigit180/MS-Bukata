@@ -71,14 +71,14 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-5 shadow-2xl relative">
         <div className="flex items-start justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-slate-900 dark:bg-slate-800 text-white flex items-center justify-center">
-              <KeyRound className="w-5 h-5 text-emerald-400" />
+            <div className="w-9 h-9 rounded-xl bg-[#0C74C9] text-white flex items-center justify-center">
+              <KeyRound className="w-5 h-5 text-white" />
             </div>
             <div>
-              <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+              <h3 className="font-display text-base font-bold text-[#1E293B] dark:text-slate-100">
                 Modifier mon mot de passe
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+              <p className="text-xs text-[#64748B] dark:text-slate-400 font-mono">
                 {formatNigerPhoneDisplay(currentUser.phone)} ({currentUser.role})
               </p>
             </div>
@@ -94,13 +94,13 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
 
         {success ? (
           <div className="py-6 text-center space-y-2">
-            <div className="w-12 h-12 bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400 rounded-full flex items-center justify-center mx-auto">
+            <div className="w-12 h-12 bg-[#EBF4FF] dark:bg-sky-950 text-[#0C74C9] dark:text-sky-400 rounded-full flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-6 h-6" />
             </div>
-            <h4 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+            <h4 className="font-display text-sm font-bold text-[#1E293B] dark:text-slate-100">
               Mot de passe mis à jour avec succès !
             </h4>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-[#64748B] dark:text-slate-400">
               Votre nouveau mot de passe est immédiatement actif pour vos prochaines connexions.
             </p>
           </div>
@@ -113,7 +113,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
             )}
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-semibold text-[#1E293B] dark:text-slate-300 mb-1">
                 Ancien mot de passe actuel
               </label>
               <div className="relative">
@@ -124,12 +124,12 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
                   value={oldPassword}
                   onChange={(e) => setOldPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full pl-9 pr-10 py-2 text-xs bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-slate-900 dark:focus:ring-emerald-500"
+                  className="w-full pl-9 pr-10 py-2.5 text-xs bg-[#F2F6FA] dark:bg-slate-950 text-[#1E293B] dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:bg-white focus:border-[#0C74C9] focus:ring-1 focus:ring-[#0C74C9]"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPasswords(!showPasswords)}
-                  className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
                 >
                   {showPasswords ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -137,7 +137,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-semibold text-[#1E293B] dark:text-slate-300 mb-1">
                 Nouveau mot de passe
               </label>
               <div className="relative">
@@ -147,14 +147,14 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
                   required
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Au moins 4 caractères"
-                  className="w-full pl-9 pr-3 py-2 text-xs bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-slate-900 dark:focus:ring-emerald-500"
+                  placeholder="Au moins 6 caractères"
+                  className="w-full pl-9 pr-3 py-2.5 text-xs bg-[#F2F6FA] dark:bg-slate-950 text-[#1E293B] dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:bg-white focus:border-[#0C74C9] focus:ring-1 focus:ring-[#0C74C9]"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-semibold text-[#1E293B] dark:text-slate-300 mb-1">
                 Confirmer le nouveau mot de passe
               </label>
               <div className="relative">
@@ -165,7 +165,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Répétez le nouveau mot de passe"
-                  className="w-full pl-9 pr-3 py-2 text-xs bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-slate-900 dark:focus:ring-emerald-500"
+                  className="w-full pl-9 pr-3 py-2.5 text-xs bg-[#F2F6FA] dark:bg-slate-950 text-[#1E293B] dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:bg-white focus:border-[#0C74C9] focus:ring-1 focus:ring-[#0C74C9]"
                 />
               </div>
             </div>
@@ -174,14 +174,14 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
               <button
                 type="button"
                 onClick={handleClose}
-                className="min-h-[38px] px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-xl cursor-pointer transition-colors"
+                className="min-h-[40px] px-4 py-2 bg-[#F2F6FA] dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[#1E293B] dark:text-slate-200 text-xs font-semibold rounded-xl cursor-pointer transition-colors"
               >
                 Annuler
               </button>
               <button
                 type="submit"
                 disabled={loading}
-                className="min-h-[38px] px-4 py-2 bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl cursor-pointer transition-colors shadow-xs disabled:opacity-50"
+                className="min-h-[40px] px-4 py-2 bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-xs disabled:opacity-50"
               >
                 {loading ? 'Modification...' : 'Enregistrer'}
               </button>

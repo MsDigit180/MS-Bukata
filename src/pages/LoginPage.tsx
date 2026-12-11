@@ -322,28 +322,30 @@ export const LoginPage: React.FC = () => {
                 {emailProviderDisabled && (
                   <div className="bg-white/95 border border-rose-200 rounded-xl p-3 space-y-2.5 text-[11px] text-[#1E293B] leading-relaxed">
                     <p className="font-bold">
-                      Activer la connexion par téléphone / mot de passe (30 secondes) :
+                      Vérifiez le projet{' '}
+                      <span className="font-mono text-[#0C74C9]">swift-chord-3smzh</span> dans Firebase Console :
                     </p>
                     <ol className="list-decimal pl-4 space-y-1 text-[#64748B]">
                       <li>
-                        Ouvrez{' '}
+                        Ouvrez directement ce projet :{' '}
                         <a
                           href="https://console.firebase.google.com/project/swift-chord-3smzh/authentication/providers"
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-[#0C74C9] font-semibold underline inline-flex items-center gap-0.5"
                         >
-                          <span>Firebase Console (Authentication → Sign-in method)</span>
+                          <span>Authentication → Sign-in method (swift-chord-3smzh)</span>
                           <ExternalLink className="w-3 h-3 inline" />
                         </a>
                         .
                       </li>
                       <li>
-                        Cliquez sur <strong>Ajouter un fournisseur</strong> →{' '}
-                        <strong>Adresse e-mail / Mot de passe</strong>.
+                        Vérifiez en haut que le projet actif est bien{' '}
+                        <strong className="font-mono text-[#1E293B]">swift-chord-3smzh</strong> (et non un autre projet).
                       </li>
                       <li>
-                        Activez le bouton <strong>Activer</strong> puis cliquez sur{' '}
+                        Dans <strong>Adresse e-mail / Mot de passe</strong>, activez le{' '}
+                        <strong>1er interrupteur</strong> (pas uniquement le lien par e-mail) puis cliquez sur{' '}
                         <strong>Enregistrer</strong>.
                       </li>
                     </ol>
@@ -351,7 +353,7 @@ export const LoginPage: React.FC = () => {
                       type="button"
                       onClick={handleGoogleSignIn}
                       disabled={loading}
-                      className="w-full min-h-[38px] px-3 rounded-lg bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                      className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold leading-snug transition-colors cursor-pointer disabled:opacity-50"
                     >
                       Créer / se connecter immédiatement avec Google
                     </button>

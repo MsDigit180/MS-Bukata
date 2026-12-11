@@ -338,6 +338,7 @@ export const MobileOverlays: React.FC = () => {
                   }
                   setActiveTab('reservations');
                   setBookingsSubTab('panier');
+                  navigate('/reservations');
                 }}
                 className="flex-1 min-h-[46px] rounded-xl bg-[#FF9800] hover:bg-[#F59E0B] text-white text-xs font-bold cursor-pointer"
               >
