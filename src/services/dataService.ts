@@ -3632,30 +3632,47 @@ export async function adminIssueTempPasswordByAdmin(params: {
   const cleanEmail = validateDeliverableRecoveryEmail(recoveryEmail);
   const idToken = await auth.currentUser.getIdToken();
 
-  const response = await fetch('/api/admin/issue-temp-password', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({
-      targetUid,
-      targetRole,
-      targetName,
-      targetPhone,
-      recoveryEmail: cleanEmail,
-    }),
-  });
+  let response: globalThis.Response;
+  try {
+    response = await fetch('/api/admin/issue-temp-password', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        targetUid,
+        targetRole,
+        targetName,
+        targetPhone,
+        recoveryEmail: cleanEmail,
+      }),
+    });
+  } catch {
+    throw new Error(
+      'Impossible de joindre le serveur API (/api/admin/issue-temp-password). Vérifiez votre connexion ou rechargez la page.'
+    );
+  }
 
-  const payload = (await response.json().catch(() => ({}))) as Partial<AdminTempPasswordResult> & {
-    error?: string;
-    code?: string;
-  };
+  const rawBody = await response.text().catch(() => '');
+  let payload: Partial<AdminTempPasswordResult> & { error?: string; code?: string } = {};
+  if (rawBody) {
+    try {
+      payload = JSON.parse(rawBody) as Partial<AdminTempPasswordResult> & {
+        error?: string;
+        code?: string;
+      };
+    } catch {
+      payload = {};
+    }
+  }
 
   if (!response.ok) {
-    const err = new Error(
-      payload.error || 'Impossible de générer le mot de passe temporaire sur le serveur.'
-    ) as Error & { code?: string };
+    const fallbackMsg =
+      response.status === 404 || response.status === 405
+        ? `Le serveur API n’a pas répondu sur cette URL (HTTP ${response.status}). Utilisez l’URL de développement ou redéployez le serveur.`
+        : `Impossible de générer le mot de passe temporaire sur le serveur (HTTP ${response.status}).`;
+    const err = new Error(payload.error || fallbackMsg) as Error & { code?: string };
     if (payload.code) err.code = payload.code;
     throw err;
   }

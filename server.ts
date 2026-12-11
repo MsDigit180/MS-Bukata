@@ -61,6 +61,10 @@ const firebaseAppletConfig: FirebaseAppletConfig = JSON.parse(
   fs.readFileSync(path.join(__dirname, 'firebase-applet-config.json'), 'utf-8')
 ) as FirebaseAppletConfig;
 
+if (!process.env.GOOGLE_CLOUD_QUOTA_PROJECT && firebaseAppletConfig.projectId) {
+  process.env.GOOGLE_CLOUD_QUOTA_PROJECT = firebaseAppletConfig.projectId;
+}
+
 function getFirebaseAdminServices() {
   const app = getApps().length
     ? getApp()
@@ -132,49 +136,49 @@ async function startServer() {
   app.use(express.json({ limit: '128kb' }));
 
   app.post('/api/admin/issue-temp-password', async (req: Request, res: Response) => {
-    const authHeader = req.headers.authorization || '';
-    const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
-    if (!bearerMatch) {
-      res.status(401).json({ error: 'Authentification administrateur requise.' });
-      return;
-    }
-
-    const idToken = bearerMatch[1];
-    const body = (req.body || {}) as IssueTempPasswordBody;
-    const targetUid = typeof body.targetUid === 'string' ? body.targetUid.trim() : '';
-    const targetRole = body.targetRole === 'partner' ? 'partner' : body.targetRole === 'client' ? 'client' : null;
-    const targetNameRaw = typeof body.targetName === 'string' ? body.targetName.trim() : '';
-    const targetPhoneRaw = typeof body.targetPhone === 'string' ? body.targetPhone.trim() : '';
-    const recoveryEmailRaw = typeof body.recoveryEmail === 'string' ? body.recoveryEmail.trim().toLowerCase() : '';
-
-    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(targetUid)) {
-      res.status(400).json({ error: 'Identifiant utilisateur invalide.' });
-      return;
-    }
-    if (!targetRole) {
-      res.status(400).json({ error: 'Rôle cible invalide (client ou partner attendu).' });
-      return;
-    }
-    if (!recoveryEmailRaw || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recoveryEmailRaw) || recoveryEmailRaw.length > 120) {
-      res.status(400).json({ error: 'Adresse e-mail de destination invalide.' });
-      return;
-    }
-    if (recoveryEmailRaw.endsWith('@bukata.app')) {
-      res.status(400).json({ error: 'L’adresse technique @bukata.app ne dispose pas de boîte mail.' });
-      return;
-    }
-
-    const { adminAuth, adminDb } = getFirebaseAdminServices();
-
-    let decoded;
     try {
-      decoded = await adminAuth.verifyIdToken(idToken);
-    } catch {
-      res.status(401).json({ error: 'Jeton de session invalide ou expiré. Veuillez vous reconnecter.' });
-      return;
-    }
+      const authHeader = req.headers.authorization || '';
+      const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+      if (!bearerMatch) {
+        res.status(401).json({ error: 'Authentification administrateur requise.' });
+        return;
+      }
 
-    try {
+      const idToken = bearerMatch[1];
+      const body = (req.body || {}) as IssueTempPasswordBody;
+      const targetUid = typeof body.targetUid === 'string' ? body.targetUid.trim() : '';
+      const targetRole = body.targetRole === 'partner' ? 'partner' : body.targetRole === 'client' ? 'client' : null;
+      const targetNameRaw = typeof body.targetName === 'string' ? body.targetName.trim() : '';
+      const targetPhoneRaw = typeof body.targetPhone === 'string' ? body.targetPhone.trim() : '';
+      const recoveryEmailRaw = typeof body.recoveryEmail === 'string' ? body.recoveryEmail.trim().toLowerCase() : '';
+
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(targetUid)) {
+        res.status(400).json({ error: 'Identifiant utilisateur invalide.' });
+        return;
+      }
+      if (!targetRole) {
+        res.status(400).json({ error: 'Rôle cible invalide (client ou partner attendu).' });
+        return;
+      }
+      if (!recoveryEmailRaw || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recoveryEmailRaw) || recoveryEmailRaw.length > 120) {
+        res.status(400).json({ error: 'Adresse e-mail de destination invalide.' });
+        return;
+      }
+      if (recoveryEmailRaw.endsWith('@bukata.app')) {
+        res.status(400).json({ error: 'L’adresse technique @bukata.app ne dispose pas de boîte mail.' });
+        return;
+      }
+
+      const { adminAuth, adminDb } = getFirebaseAdminServices();
+
+      let decoded;
+      try {
+        decoded = await adminAuth.verifyIdToken(idToken);
+      } catch {
+        res.status(401).json({ error: 'Jeton de session invalide ou expiré. Veuillez vous reconnecter.' });
+        return;
+      }
+
       const isBootstrapAdmin =
         (decoded.email || '').toLowerCase() === 'mslawali85@gmail.com' &&
         decoded.email_verified === true;
@@ -381,19 +385,31 @@ async function startServer() {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       const code = (err as { code?: string | number })?.code;
-      console.error('Erreur /api/admin/issue-temp-password :', msg);
+      const httpStatus = (err as { httpResponse?: { status?: number; data?: unknown } })?.httpResponse?.status;
+      let httpDataStr = '';
+      try {
+        const data = (err as { httpResponse?: { data?: unknown } })?.httpResponse?.data;
+        if (data) httpDataStr = JSON.stringify(data);
+      } catch {
+        httpDataStr = '';
+      }
+      const combinedErr = `${msg} ${httpDataStr}`;
+      console.error('Erreur /api/admin/issue-temp-password :', msg, httpStatus || '');
 
       if (
-        msg.includes('PERMISSION_DENIED') ||
-        msg.includes('insufficient') ||
-        msg.includes('Could not load the default credentials') ||
+        combinedErr.includes('PERMISSION_DENIED') ||
+        combinedErr.includes('USER_PROJECT_DENIED') ||
+        combinedErr.includes('SERVICE_DISABLED') ||
+        combinedErr.includes('insufficient') ||
+        combinedErr.includes('Could not load the default credentials') ||
+        httpStatus === 403 ||
         code === 7 ||
         code === 'auth/insufficient-permission'
       ) {
         res.status(403).json({
           code: 'IAM_ROLE_MISSING',
           error:
-            'Le compte de service serveur n’a pas encore les droits requis sur votre projet Firebase/Google Cloud (rôles IAM nécessaires : Firebase Authentication Admin et Cloud Datastore User).',
+            'Accès serveur Firebase refusé (403 PERMISSION_DENIED). Vérifiez que votre projet Firebase est bien mis à niveau (hors Starter Tier) et que le compte de service dispose des rôles IAM : Firebase Authentication Admin, Cloud Datastore User et Service Usage Consumer.',
         });
         return;
       }
@@ -520,6 +536,21 @@ async function startServer() {
         error: 'Impossible de générer une réponse pour le moment. Veuillez réessayer.',
       });
     }
+  });
+
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Point d’accès API introuvable.' });
+  });
+
+  app.use((err: unknown, req: Request, res: Response, next: (e?: unknown) => void) => {
+    if (req.path.startsWith('/api/')) {
+      console.error('Erreur Express API :', err);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Erreur interne du serveur API.' });
+      }
+      return;
+    }
+    next(err);
   });
 
   if (!IS_PROD) {
