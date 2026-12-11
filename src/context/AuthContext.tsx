@@ -11,6 +11,7 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import {
+  completeForcedPasswordChange as completeForcedPasswordChangeService,
   fetchUserProfileFromFirestore,
   getPartnerById,
   initFirestoreConfiguration,
@@ -35,6 +36,10 @@ interface AuthContextValue {
   loginWithGoogle: () => Promise<UserProfile | null>;
   loginWithPhone: (phone: string, password: string) => Promise<UserProfile>;
   changePassword: (oldPassword: string, newPassword: string) => Promise<void>;
+  completeForcedPasswordChange: (
+    newPassword: string,
+    currentTempPassword?: string
+  ) => Promise<void>;
   resetPassword: (phoneOrEmail: string) => Promise<string>;
   registerClient: (params: {
     phone: string;
@@ -117,6 +122,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               role: isBootstrappedAdmin ? 'admin' : raw.role,
               ...(raw.niameyZone ? { niameyZone: raw.niameyZone } : {}),
               ...(raw.gpsLocation ? { gpsLocation: raw.gpsLocation } : {}),
+              ...(raw.mustChangePassword === true ? { mustChangePassword: true } : {}),
               createdAt: raw.createdAt || new Date().toISOString(),
             };
             if (isBootstrappedAdmin && (raw.role !== 'admin' || 'password' in raw)) {
@@ -226,6 +232,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         role: isBootstrappedAdmin ? 'admin' : raw.role,
         ...(raw.niameyZone ? { niameyZone: raw.niameyZone } : {}),
         ...(raw.gpsLocation ? { gpsLocation: raw.gpsLocation } : {}),
+        ...(raw.mustChangePassword === true ? { mustChangePassword: true } : {}),
         createdAt: raw.createdAt || new Date().toISOString(),
       };
       if (isBootstrappedAdmin && (raw.role !== 'admin' || 'password' in raw)) {
@@ -397,6 +404,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCurrentUser(updated);
   };
 
+  const completeForcedPasswordChange = async (
+    newPassword: string,
+    currentTempPassword?: string
+  ): Promise<void> => {
+    if (!currentUser) {
+      throw new Error('Vous devez être connecté pour définir votre mot de passe.');
+    }
+    const updated = await completeForcedPasswordChangeService({
+      user: currentUser,
+      newPassword,
+      currentTempPassword,
+    });
+    setCurrentUser(updated);
+  };
+
   const resetPassword = async (phoneOrEmail: string): Promise<string> => {
     const input = phoneOrEmail.trim().toLowerCase();
     if (!input) {
@@ -467,6 +489,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loginWithGoogle,
         loginWithPhone,
         changePassword,
+        completeForcedPasswordChange,
         resetPassword,
         registerClient,
         logout,

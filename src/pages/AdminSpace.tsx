@@ -4,8 +4,10 @@ import {
   AlertTriangle,
   Bell,
   BellRing,
+  Check,
   CheckCheck,
   CheckCircle2,
+  Copy,
   Database,
   FolderTree,
   KeyRound,
@@ -42,7 +44,9 @@ import { useTheme } from '../context/ThemeContext';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import { D3CategoryComparisonChart } from '../components/D3CategoryComparisonChart';
 import {
+  adminIssueTempPasswordByAdmin,
   adminSendUserPasswordResetEmail,
+  AdminTempPasswordResult,
   createAdminByAdmin,
   createPartnerByAdmin,
   createServiceCategory,
@@ -257,11 +261,13 @@ export const AdminSpace: React.FC = () => {
   const [resetSending, setResetSending] = useState(false);
   const [resetSavingEmailOnly, setResetSavingEmailOnly] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
-  const [resetResult, setResetResult] = useState<{
-    emailSentTo: string;
-    whatsappUrl: string;
-    savedOnly?: boolean;
-  } | null>(null);
+  const [copiedTempPass, setCopiedTempPass] = useState(false);
+  const [resetResult, setResetResult] = useState<
+    | ({ kind: 'temp_password' } & AdminTempPasswordResult)
+    | { kind: 'saved_only'; emailSentTo: string; whatsappUrl: string }
+    | { kind: 'link_sent'; emailSentTo: string; whatsappUrl: string }
+    | null
+  >(null);
 
   // Gestion Comptes Administrateurs
   const [showCreateAdminModal, setShowCreateAdminModal] = useState(false);
@@ -988,6 +994,7 @@ export const AdminSpace: React.FC = () => {
     setResetEmailInput(candidateEmail);
     setResetError(null);
     setResetResult(null);
+    setCopiedTempPass(false);
   };
 
   const handleSaveRecoveryEmailOnly = async () => {
@@ -1009,9 +1016,9 @@ export const AdminSpace: React.FC = () => {
         prev && prev.uid === resetTarget.uid ? { ...prev, recoveryEmail: savedEmail } : prev
       );
       setResetResult({
+        kind: 'saved_only',
         emailSentTo: savedEmail,
         whatsappUrl: '',
-        savedOnly: true,
       });
       loadAdminData();
     } catch (err) {
@@ -1023,8 +1030,51 @@ export const AdminSpace: React.FC = () => {
     }
   };
 
-  const handleSendPasswordResetEmail = async (e: React.FormEvent) => {
+  const handleSendTempPassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!resetTarget || resetSending) return;
+    setResetError(null);
+    setResetResult(null);
+    setCopiedTempPass(false);
+    setResetSending(true);
+    try {
+      const result = await adminIssueTempPasswordByAdmin({
+        adminUser: effectiveAdmin,
+        targetUid: resetTarget.uid,
+        targetRole: resetTarget.role,
+        targetName: resetTarget.businessName || resetTarget.fullName,
+        targetPhone: resetTarget.phone,
+        recoveryEmail: resetEmailInput,
+      });
+      setResetTarget((prev) => (prev ? { ...prev, recoveryEmail: result.emailSentTo } : null));
+      setInspectingClient((prev) =>
+        prev && prev.uid === resetTarget.uid
+          ? { ...prev, recoveryEmail: result.emailSentTo, mustChangePassword: true }
+          : prev
+      );
+      setResetResult({
+        kind: 'temp_password',
+        ...result,
+      });
+      setBanner({
+        type: 'success',
+        text: result.emailDispatched
+          ? `Mot de passe temporaire généré et envoyé par e-mail à ${result.emailSentTo} pour ${resetTarget.businessName || resetTarget.fullName}.`
+          : `Mot de passe temporaire généré pour ${resetTarget.businessName || resetTarget.fullName} (à transmettre via e-mail ou WhatsApp).`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setResetError(
+        err instanceof Error
+          ? err.message
+          : 'Impossible de générer le mot de passe temporaire.'
+      );
+    } finally {
+      setResetSending(false);
+    }
+  };
+
+  const handleSendPasswordResetEmail = async () => {
     if (!resetTarget || resetSending) return;
     setResetError(null);
     setResetResult(null);
@@ -1042,17 +1092,20 @@ export const AdminSpace: React.FC = () => {
       setInspectingClient((prev) =>
         prev && prev.uid === resetTarget.uid ? { ...prev, recoveryEmail: result.emailSentTo } : prev
       );
-      setResetResult(result);
+      setResetResult({
+        kind: 'link_sent',
+        ...result,
+      });
       setBanner({
         type: 'success',
-        text: `Lien de réinitialisation envoyé à ${result.emailSentTo} pour ${resetTarget.businessName || resetTarget.fullName}.`,
+        text: `Lien de réinitialisation Firebase envoyé à ${result.emailSentTo}.`,
       });
       loadAdminData();
     } catch (err) {
       setResetError(
         err instanceof Error
           ? err.message
-          : 'Impossible d’envoyer l’e-mail de réinitialisation.'
+          : 'Impossible d’envoyer le lien de réinitialisation.'
       );
     } finally {
       setResetSending(false);
@@ -4553,70 +4606,114 @@ export const AdminSpace: React.FC = () => {
               </p>
             </div>
 
-            {(!resetTarget.syntheticEmail ||
-              resetTarget.syntheticEmail.toLowerCase().endsWith('@bukata.app')) && (
-              <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 p-3 text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                <span>
-                  Si ce compte a été créé uniquement avec un numéro de téléphone (@bukata.app), l’e-mail
-                  saisi sera sauvegardé dans son dossier Firestore. L’envoi du lien Firebase côté client
-                  fonctionne uniquement si cette adresse correspond à son e-mail Firebase Auth (ex.
-                  compte Google ou e-mail réel).
-                </span>
-              </div>
-            )}
+            <div className="rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 p-3 text-[11px] text-sky-900 dark:text-sky-200 leading-relaxed">
+              Génère un <strong>mot de passe temporaire aléatoire</strong> côté serveur, le transmet
+              à l’adresse e-mail ci-dessous, et impose au{' '}
+              {resetTarget.role === 'partner' ? 'partenaire' : 'client'} de saisir son nouveau mot
+              de passe personnel dès sa prochaine connexion.
+            </div>
 
             {resetError && (
-              <div className="rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 p-3 text-xs text-rose-800 dark:text-rose-200 leading-relaxed">
+              <div className="rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 p-3 text-xs text-rose-800 dark:text-rose-200 leading-relaxed whitespace-pre-line">
                 {resetError}
               </div>
             )}
 
             {resetResult && (
-              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 p-3.5 text-xs text-emerald-900 dark:text-emerald-200 space-y-2.5">
+              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 p-3.5 text-xs text-emerald-900 dark:text-emerald-200 space-y-3">
                 <div className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                  <div>
+                  <div className="space-y-1 flex-1 min-w-0">
                     <p className="font-bold">
-                      {resetResult.savedOnly
+                      {resetResult.kind === 'saved_only'
                         ? 'Adresse e-mail de récupération enregistrée !'
-                        : 'Lien de réinitialisation envoyé !'}
+                        : resetResult.kind === 'link_sent'
+                        ? 'Lien de réinitialisation Firebase envoyé !'
+                        : 'Mot de passe temporaire généré avec succès !'}
                     </p>
-                    <p className="text-[11px] mt-0.5">
-                      {resetResult.savedOnly ? (
-                        <>
-                          Adresse enregistrée :{' '}
-                          <span className="font-mono font-semibold">{resetResult.emailSentTo}</span>
-                        </>
-                      ) : (
-                        <>
-                          E-mail ciblé :{' '}
-                          <span className="font-mono font-semibold">{resetResult.emailSentTo}</span>.
-                          Une notification in-app et une entrée d’audit ont été créées.
-                        </>
-                      )}
-                    </p>
+                    {resetResult.kind === 'saved_only' || resetResult.kind === 'link_sent' ? (
+                      <p className="text-[11px]">
+                        E-mail ciblé :{' '}
+                        <span className="font-mono font-semibold">{resetResult.emailSentTo}</span>
+                      </p>
+                    ) : (
+                      <>
+                        <p className="text-[11px]">
+                          Identifiant de connexion :{' '}
+                          <span className="font-mono font-semibold">{resetResult.loginIdentifier}</span>
+                        </p>
+                        <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 px-3 py-2">
+                          <div className="min-w-0">
+                            <span className="block text-[10px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                              Mot de passe temporaire
+                            </span>
+                            <span className="font-mono text-sm font-bold tracking-wide text-slate-900 dark:text-slate-100 select-all">
+                              {resetResult.tempPassword}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(resetResult.tempPassword).then(() => {
+                                setCopiedTempPass(true);
+                                setTimeout(() => setCopiedTempPass(false), 2000);
+                              });
+                            }}
+                            className="min-h-[34px] px-2.5 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/60 dark:hover:bg-emerald-900 text-emerald-800 dark:text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                          >
+                            {copiedTempPass ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Copié</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copier</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-emerald-800 dark:text-emerald-300 leading-relaxed pt-1">
+                          {resetResult.emailNote}
+                        </p>
+                      </>
+                    )}
                   </div>
                 </div>
-                {resetResult.whatsappUrl && (
-                  <a
-                    href={resetResult.whatsappUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[38px] px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg inline-flex items-center gap-1.5"
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                    <span>Notifier sur WhatsApp</span>
-                  </a>
+
+                {resetResult.kind !== 'saved_only' && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {resetResult.kind === 'temp_password' && resetResult.mailtoUrl && (
+                      <a
+                        href={resetResult.mailtoUrl}
+                        className="min-h-[38px] px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-lg inline-flex items-center gap-1.5"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Ouvrir dans l’e-mail</span>
+                      </a>
+                    )}
+                    {resetResult.whatsappUrl && (
+                      <a
+                        href={resetResult.whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[38px] px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg inline-flex items-center gap-1.5"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>Envoyer sur WhatsApp</span>
+                      </a>
+                    )}
+                  </div>
                 )}
               </div>
             )}
 
-            <form onSubmit={handleSendPasswordResetEmail} className="space-y-3.5 text-xs">
+            <form onSubmit={handleSendTempPassword} className="space-y-3.5 text-xs">
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
                   <Mail className="w-3.5 h-3.5 text-sky-600" />
-                  <span>Adresse e-mail de récupération / réinitialisation *</span>
+                  <span>Adresse e-mail de destination *</span>
                 </label>
                 <input
                   type="email"
@@ -4629,14 +4726,27 @@ export const AdminSpace: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
-                <button
-                  type="button"
-                  disabled={resetSavingEmailOnly || resetSending || !resetEmailInput.trim()}
-                  onClick={handleSaveRecoveryEmailOnly}
-                  className="min-h-[38px] px-3 py-1.5 border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold rounded-lg cursor-pointer disabled:opacity-50"
-                >
-                  {resetSavingEmailOnly ? 'Enreg...' : 'Enregistrer l’e-mail'}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={resetSavingEmailOnly || resetSending || !resetEmailInput.trim()}
+                    onClick={handleSaveRecoveryEmailOnly}
+                    className="min-h-[36px] px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold rounded-lg cursor-pointer disabled:opacity-50"
+                  >
+                    {resetSavingEmailOnly ? 'Enreg...' : 'Sauver e-mail'}
+                  </button>
+                  {resetTarget.syntheticEmail &&
+                    !resetTarget.syntheticEmail.toLowerCase().endsWith('@bukata.app') && (
+                      <button
+                        type="button"
+                        disabled={resetSending || resetSavingEmailOnly || !resetEmailInput.trim()}
+                        onClick={handleSendPasswordResetEmail}
+                        className="min-h-[36px] px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold rounded-lg cursor-pointer disabled:opacity-50"
+                      >
+                        Lien Firebase
+                      </button>
+                    )}
+                </div>
 
                 <div className="flex items-center gap-2">
                   <button
@@ -4652,7 +4762,7 @@ export const AdminSpace: React.FC = () => {
                     className="min-h-[38px] px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>{resetSending ? 'Envoi...' : 'Envoyer le lien'}</span>
+                    <span>{resetSending ? 'Génération...' : 'Envoyer mot de passe temp.'}</span>
                   </button>
                 </div>
               </div>

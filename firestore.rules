@@ -65,7 +65,7 @@ service cloud.firestore {
     // =========================================================================
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'phone', 'syntheticEmail', 'fullName', 'role', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'phone', 'syntheticEmail', 'recoveryEmail', 'fullName', 'role', 'niameyZone', 'gpsLocation', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'phone', 'syntheticEmail', 'recoveryEmail', 'fullName', 'role', 'niameyZone', 'gpsLocation', 'mustChangePassword', 'createdAt']) &&
         isValidId(data.uid) &&
         data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 20 &&
         data.syntheticEmail is string && data.syntheticEmail.size() >= 3 && data.syntheticEmail.size() <= 120 &&
@@ -74,6 +74,7 @@ service cloud.firestore {
         data.role in ['client', 'partner', 'admin'] &&
         isOptionalString(data, 'niameyZone', 100) &&
         (!('gpsLocation' in data) || data.gpsLocation == null || isValidGps(data.gpsLocation)) &&
+        (!('mustChangePassword' in data) || data.mustChangePassword == null || data.mustChangePassword is bool) &&
         data.createdAt is string && data.createdAt.size() <= 64;
     }
 
@@ -367,7 +368,8 @@ service cloud.firestore {
          incoming().uid == existing().uid &&
          incoming().role == existing().role &&
          incoming().createdAt == existing().createdAt &&
-         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'niameyZone', 'recoveryEmail', 'gpsLocation', 'phone']))
+         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'niameyZone', 'recoveryEmail', 'gpsLocation', 'phone', 'mustChangePassword']) &&
+         (!('mustChangePassword' in incoming().diff(existing()).affectedKeys()) || incoming().mustChangePassword == false))
       );
 
       allow delete: if isAdmin() && isValidId(userId);

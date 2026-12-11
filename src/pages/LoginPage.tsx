@@ -632,8 +632,10 @@ export const LoginPage: React.FC = () => {
               </button>
             </div>
             <p className="text-xs text-[#64748B] leading-relaxed">
-              Entrez votre adresse e-mail de récupération associée à votre compte. Un lien sécurisé de
-              réinitialisation sera envoyé pour définir un nouveau mot de passe.
+              Entrez votre adresse e-mail de récupération associée à votre compte pour recevoir un
+              lien sécurisé. Si votre compte utilise uniquement un numéro de téléphone ou si vous
+              attendez un accès rapide, demandez un mot de passe temporaire aléatoire à
+              l’administration MS-Bukata.
             </p>
 
             {resetSuccess ? (

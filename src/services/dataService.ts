@@ -1,5 +1,7 @@
 import {
+  EmailAuthProvider,
   createUserWithEmailAndPassword,
+  reauthenticateWithCredential,
   sendPasswordResetEmail,
   signOut as firebaseSignOut,
   updatePassword,
@@ -3603,4 +3605,143 @@ export async function adminSendUserPasswordResetEmail(params: {
     whatsappUrl: getAdminToUserPasswordResetWhatsAppUrl(targetPhone, targetName, cleanEmail),
   };
 }
+
+export interface AdminTempPasswordResult {
+  tempPassword: string;
+  loginIdentifier: string;
+  emailSentTo: string;
+  emailDispatched: boolean;
+  emailNote: string;
+  mailtoUrl: string;
+  whatsappUrl: string;
+}
+
+export async function adminIssueTempPasswordByAdmin(params: {
+  adminUser: UserProfile;
+  targetUid: string;
+  targetRole: 'client' | 'partner';
+  targetName: string;
+  targetPhone: string;
+  recoveryEmail: string;
+}): Promise<AdminTempPasswordResult> {
+  const { adminUser, targetUid, targetRole, targetName, targetPhone, recoveryEmail } = params;
+  if (adminUser.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  const cleanEmail = validateDeliverableRecoveryEmail(recoveryEmail);
+  const idToken = await auth.currentUser.getIdToken();
+
+  const response = await fetch('/api/admin/issue-temp-password', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      targetUid,
+      targetRole,
+      targetName,
+      targetPhone,
+      recoveryEmail: cleanEmail,
+    }),
+  });
+
+  const payload = (await response.json().catch(() => ({}))) as Partial<AdminTempPasswordResult> & {
+    error?: string;
+    code?: string;
+  };
+
+  if (!response.ok) {
+    const err = new Error(
+      payload.error || 'Impossible de générer le mot de passe temporaire sur le serveur.'
+    ) as Error & { code?: string };
+    if (payload.code) err.code = payload.code;
+    throw err;
+  }
+
+  const userIdx = memoryState.users.findIndex((u) => u.uid === targetUid);
+  if (userIdx >= 0) {
+    memoryState.users[userIdx] = {
+      ...memoryState.users[userIdx],
+      recoveryEmail: cleanEmail,
+      mustChangePassword: true,
+    };
+  }
+  notifyLocalListeners();
+
+  return {
+    tempPassword: payload.tempPassword || '',
+    loginIdentifier: payload.loginIdentifier || targetPhone,
+    emailSentTo: payload.emailSentTo || cleanEmail,
+    emailDispatched: Boolean(payload.emailDispatched),
+    emailNote: payload.emailNote || '',
+    mailtoUrl: payload.mailtoUrl || '',
+    whatsappUrl: payload.whatsappUrl || '',
+  };
+}
+
+export async function completeForcedPasswordChange(params: {
+  user: UserProfile;
+  newPassword: string;
+  currentTempPassword?: string;
+}): Promise<UserProfile> {
+  const { user, newPassword, currentTempPassword } = params;
+  const cleanNewPassword = newPassword.trim();
+  if (cleanNewPassword.length < 6) {
+    throw new Error('Votre nouveau mot de passe doit comporter au moins 6 caractères.');
+  }
+  if (!auth.currentUser || auth.currentUser.uid !== user.uid) {
+    throw new Error('Session expirée : veuillez vous reconnecter avec votre mot de passe temporaire.');
+  }
+
+  try {
+    await updatePassword(auth.currentUser, cleanNewPassword);
+  } catch (authErr: unknown) {
+    const code = (authErr as { code?: string })?.code;
+    if (code === 'auth/requires-recent-login') {
+      const loginEmail = auth.currentUser.email;
+      if (loginEmail && currentTempPassword && currentTempPassword.trim().length > 0) {
+        const cred = EmailAuthProvider.credential(loginEmail, currentTempPassword.trim());
+        await reauthenticateWithCredential(auth.currentUser, cred);
+        await updatePassword(auth.currentUser, cleanNewPassword);
+      } else {
+        const err = new Error(
+          'Pour des raisons de sécurité, veuillez confirmer votre mot de passe temporaire reçu.'
+        ) as Error & { code?: string };
+        err.code = 'REQUIRES_REAUTH';
+        throw err;
+      }
+    } else if (code === 'auth/weak-password') {
+      throw new Error('Le nouveau mot de passe est trop faible (minimum 6 caractères).');
+    } else {
+      throw new Error(
+        authErr instanceof Error
+          ? authErr.message
+          : 'Impossible de mettre à jour le mot de passe.'
+      );
+    }
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', user.uid), {
+      mustChangePassword: false,
+    });
+  } catch (e) {
+    handleFirestoreError(e, OperationType.UPDATE, `users/${user.uid}`);
+  }
+
+  const updatedUser: UserProfile = {
+    ...user,
+    mustChangePassword: false,
+  };
+  const idx = memoryState.users.findIndex((u) => u.uid === user.uid);
+  if (idx >= 0) {
+    memoryState.users[idx] = updatedUser;
+  }
+  localStorage.setItem('msbukata_session', JSON.stringify(updatedUser));
+  notifyLocalListeners();
+  return updatedUser;
+}
+
 

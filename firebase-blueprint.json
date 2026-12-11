@@ -13,6 +13,7 @@
         "role": { "type": "string", "enum": ["client", "partner", "admin"] },
         "niameyZone": { "type": "string", "maxLength": 100 },
         "gpsLocation": { "type": "object" },
+        "mustChangePassword": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["uid", "phone", "syntheticEmail", "fullName", "role", "createdAt"]

@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { MobileAppShell } from './components/mobile/MobileAppShell';
 import { RoleGuard } from './components/RoleGuard';
+import { ForcePasswordChangeGate } from './components/ForcePasswordChangeGate';
 import { AppStoreProvider } from './context/AppStoreContext';
 import { AuthProvider } from './context/AuthContext';
 import { LanguageProvider } from './context/LanguageContext';
@@ -51,6 +52,7 @@ export function App() {
         <ThemeProvider>
           <LanguageProvider>
             <AppStoreProvider>
+              <ForcePasswordChangeGate />
               <Suspense
                 fallback={
                   <div className="min-h-screen flex items-center justify-center bg-[#EEF2F6] text-xs text-[#64748B] font-medium">
