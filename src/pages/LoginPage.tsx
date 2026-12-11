@@ -53,7 +53,7 @@ export const LoginPage: React.FC = () => {
   const [resetLoading, setResetLoading] = useState(false);
   const [resetSuccess, setResetSuccess] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
-  const [generatedTempPass, setGeneratedTempPass] = useState<string>('');
+  const [resetSentEmail, setResetSentEmail] = useState<string>('');
 
   const routeByUserRole = (user: UserProfile) => {
     if (state.from === '/reservations') {
@@ -632,23 +632,25 @@ export const LoginPage: React.FC = () => {
               </button>
             </div>
             <p className="text-xs text-[#64748B] leading-relaxed">
-              Entrez votre e-mail ou numéro de téléphone. Un lien de réinitialisation sera envoyé pour
-              définir un nouveau mot de passe.
+              Entrez votre adresse e-mail de récupération associée à votre compte. Un lien sécurisé de
+              réinitialisation sera envoyé pour définir un nouveau mot de passe.
             </p>
 
             {resetSuccess ? (
               <div className="p-4 bg-[#EBF4FF] border border-[#0C74C9]/20 rounded-2xl space-y-2 text-xs text-[#1E293B]">
                 <p className="font-bold text-[#0C74C9]">
-                  E-mail de réinitialisation envoyé avec succès !
+                  E-mail de réinitialisation envoyé !
                 </p>
                 <p>
-                  Votre code de référence temporaire est :{' '}
+                  Un lien vient d’être envoyé à{' '}
                   <strong className="font-mono bg-white px-2 py-0.5 rounded-md text-[#0C74C9] font-bold">
-                    {generatedTempPass}
+                    {resetSentEmail}
                   </strong>
+                  .
                 </p>
                 <p className="text-[11px] text-[#64748B]">
-                  Consultez votre boîte de réception pour réinitialiser votre mot de passe.
+                  Consultez votre boîte de réception (ainsi que vos spams) pour choisir un nouveau
+                  mot de passe.
                 </p>
               </div>
             ) : (
@@ -658,8 +660,8 @@ export const LoginPage: React.FC = () => {
                   setResetError(null);
                   setResetLoading(true);
                   try {
-                    const temp = await resetPassword(resetInput);
-                    setGeneratedTempPass(temp);
+                    const sentEmail = await resetPassword(resetInput);
+                    setResetSentEmail(sentEmail);
                     setResetSuccess(true);
                   } catch (err) {
                     setResetError(
@@ -678,14 +680,14 @@ export const LoginPage: React.FC = () => {
                 )}
                 <div>
                   <label className="block text-xs font-semibold text-[#1E293B] mb-1">
-                    Téléphone ou E-mail
+                    Adresse e-mail de récupération
                   </label>
                   <input
-                    type="text"
+                    type="email"
                     required
                     value={resetInput}
                     onChange={(e) => setResetInput(e.target.value)}
-                    placeholder="96 11 22 33 ou contact@..."
+                    placeholder="exemple@gmail.com"
                     className="w-full min-h-[42px] px-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9]"
                   />
                 </div>

@@ -398,30 +398,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const resetPassword = async (phoneOrEmail: string): Promise<string> => {
-    const input = phoneOrEmail.trim();
+    const input = phoneOrEmail.trim().toLowerCase();
     if (!input) {
-      throw new Error('Veuillez saisir votre numéro de téléphone ou votre e-mail de récupération.');
+      throw new Error('Veuillez saisir votre adresse e-mail de récupération.');
     }
 
-    let targetEmail = input;
     if (!input.includes('@')) {
-      const norm = normalizeNigerPhone(input);
-      targetEmail = phoneToSyntheticEmail(norm);
+      throw new Error(
+        'La réinitialisation en autonomie nécessite votre véritable adresse e-mail (ex: nom@gmail.com). Pour un compte créé uniquement par téléphone, contactez l’administration MS-Bukata.'
+      );
     }
 
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789#@!$%&';
-    let tempPass = 'Buka#';
-    for (let i = 0; i < 8; i++) {
-      tempPass += chars.charAt(Math.floor(Math.random() * chars.length));
+    if (input.endsWith('@bukata.app')) {
+      throw new Error(
+        'L’identifiant technique @bukata.app ne dispose pas de boîte mail. Saisissez votre véritable adresse e-mail ou contactez l’administration.'
+      );
     }
 
     try {
-      await sendPasswordResetEmail(auth, targetEmail);
-      return tempPass;
+      await sendPasswordResetEmail(auth, input);
+      return input;
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code;
       if (code === 'auth/user-not-found') {
-        throw new Error('Aucun compte ne correspond à cet identifiant à Niamey.');
+        throw new Error(
+          'Aucun compte Firebase Auth ne correspond à cette adresse e-mail. Contactez l’administration MS-Bukata.'
+        );
+      }
+      if (code === 'auth/invalid-email') {
+        throw new Error('Adresse e-mail invalide.');
       }
       throw new Error(
         err instanceof Error
@@ -441,7 +446,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshUserState = () => {
     if (currentUser) {
       fetchUserProfileFromFirestore(currentUser.uid).then((p) => {
-        if (p) setCurrentUser(p);
+        if (p) {
+          setCurrentUser(p);
+          localStorage.setItem('msbukata_session', JSON.stringify(p));
+        }
       });
       if (currentUser.role === 'partner') {
         loadPartnerData(currentUser.uid);

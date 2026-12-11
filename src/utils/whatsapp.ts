@@ -66,3 +66,51 @@ export function getAdminToPartnerReminderWhatsAppUrl(
         ].join('\n');
   return buildWhatsAppUrl(partnerPhone, msg);
 }
+
+export function getAdminToPartnerNewRequestAlertText(
+  req: ServiceRequest,
+  serviceTitle?: string,
+  customNote?: string
+): string {
+  const lines = [
+    `Bonjour ${req.partnerBusinessName},`,
+    `[ALERTE ADMINISTRATION MS-Bukata] Nouvelle demande #${req.id}`,
+    `Service : ${serviceTitle || req.verticalId}`,
+    `Client : ${req.clientName} (+${req.clientPhone})`,
+    `Zone Niamey : ${req.niameyZone} · Urgence : ${req.urgency.toUpperCase()}`,
+    `Besoin : "${req.description.slice(0, 180)}"`,
+  ];
+  if (customNote && customNote.trim()) {
+    lines.push(`Message Admin : ${customNote.trim()}`);
+  }
+  lines.push(
+    `Merci de vous connecter à votre espace partenaire MS-Bukata pour confirmer la prise en charge.`
+  );
+  return lines.join('\n');
+}
+
+export function getAdminToPartnerNewRequestAlertWhatsAppUrl(
+  req: ServiceRequest,
+  serviceTitle?: string,
+  customNote?: string
+): string {
+  return buildWhatsAppUrl(
+    req.partnerPhone,
+    getAdminToPartnerNewRequestAlertText(req, serviceTitle, customNote)
+  );
+}
+
+export function getAdminToUserPasswordResetWhatsAppUrl(
+  phone: string,
+  fullName: string,
+  resetEmail: string
+): string {
+  const msg = [
+    `Bonjour ${fullName},`,
+    `[Sécurité MS-Bukata] Un lien de réinitialisation de mot de passe vient d'être envoyé par l'administration à votre adresse : ${resetEmail}.`,
+    `Merci de consulter votre boîte de réception (ainsi que le dossier Spams/Courriers indésirables) pour définir votre nouveau mot de passe.`,
+  ].join('\n');
+  return buildWhatsAppUrl(phone, msg);
+}
+
+

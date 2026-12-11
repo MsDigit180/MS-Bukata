@@ -45,10 +45,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const isAdmin = currentUser?.role === 'admin';
+
   useEffect(() => {
     const syncNotifs = () => {
       if (currentUser) {
-        setNotifications(getNotificationsForUser(currentUser.uid));
+        setNotifications(getNotificationsForUser(currentUser.uid, isAdmin));
       } else {
         setNotifications([]);
       }
@@ -57,7 +59,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
     let unsubNotifs: (() => void) | undefined;
     if (currentUser) {
-      unsubNotifs = subscribeNotificationsForUser(currentUser.uid, setNotifications);
+      unsubNotifs = subscribeNotificationsForUser(
+        currentUser.uid,
+        setNotifications,
+        isAdmin
+      );
     }
 
     window.addEventListener('bukata-db-updated', syncNotifs);
@@ -65,7 +71,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       if (unsubNotifs) unsubNotifs();
       window.removeEventListener('bukata-db-updated', syncNotifs);
     };
-  }, [currentUser]);
+  }, [currentUser, isAdmin]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -765,7 +771,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               {unreadCount > 0 && (
                 <button
                   type="button"
-                  onClick={() => markAllNotificationsRead(currentUser.uid)}
+                  onClick={() => markAllNotificationsRead(currentUser.uid, isAdmin)}
                   className="text-xs text-[#0C74C9] dark:text-sky-400 hover:underline font-semibold flex items-center gap-1 cursor-pointer"
                 >
                   <CheckCheck className="w-3.5 h-3.5" />
@@ -782,16 +788,16 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   notifications.map((n) => (
                     <div
                       key={n.id}
-                      onClick={() => markNotificationRead(currentUser.uid, n.id)}
-                      className={`p-3 rounded-xl border text-xs space-y-1 transition-colors cursor-pointer ${
+                      onClick={() => markNotificationRead(currentUser.uid, n.id, isAdmin)}
+                      className={`p-3 rounded-xl border text-xs space-y-2 transition-colors cursor-pointer ${
                         n.read
                           ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-[#64748B] dark:text-slate-300'
                           : 'bg-[#EBF4FF] dark:bg-sky-950/40 border-[#0C74C9]/30 dark:border-sky-800 text-[#1E293B] dark:text-slate-100 font-medium'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-[#1E293B] dark:text-slate-100">{n.title}</span>
-                        <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono">
+                        <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono shrink-0">
                           {new Date(n.createdAt).toLocaleTimeString('fr-FR', {
                             hour: '2-digit',
                             minute: '2-digit',
@@ -799,6 +805,40 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                         </span>
                       </div>
                       <p className="text-[#64748B] dark:text-slate-300 leading-relaxed text-[11px]">{n.message}</p>
+
+                      {isAdmin && (n.requestId || n.whatsappPhone) && (
+                        <div className="flex items-center flex-wrap gap-1.5 pt-1">
+                          {n.requestId && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void markNotificationRead(currentUser.uid, n.id, true);
+                                setShowNotifDrawer(false);
+                                navigate(`/admin?tab=notifications&requestId=${encodeURIComponent(n.requestId!)}`);
+                              }}
+                              className="min-h-[30px] px-2.5 py-1 rounded-lg bg-[#0C74C9] hover:bg-[#0072CE] text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                            >
+                              Alerter le prestataire
+                            </button>
+                          )}
+                          {n.whatsappPhone && (
+                            <a
+                              href={buildWhatsAppUrl(
+                                n.whatsappPhone,
+                                n.whatsappPreFilledText || n.message
+                              )}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="min-h-[30px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <MessageCircle className="w-3 h-3" />
+                              <span>WhatsApp</span>
+                            </a>
+                          )}
+                        </div>
+                      )}
                     </div>
                   ))
                 )}

@@ -1,5 +1,6 @@
 import {
   createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   signOut as firebaseSignOut,
   updatePassword,
 } from 'firebase/auth';
@@ -57,6 +58,11 @@ import {
   phoneToSyntheticEmail,
   secondaryPartnerAuth,
 } from './firebaseClient';
+import {
+  getAdminToPartnerNewRequestAlertText,
+  getAdminToPartnerNewRequestAlertWhatsAppUrl,
+  getAdminToUserPasswordResetWhatsAppUrl,
+} from '../utils/whatsapp';
 
 function stripUndefined<T extends object>(obj: T): T {
   const clean: Record<string, unknown> = {};
@@ -745,10 +751,24 @@ export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
         // Normal si non-admin sans filtre
       }
 
+      let isCurrentUserAdmin = memoryState.admins.some((a) => a.uid === uid);
       try {
-        const notifSnap = await getDocs(
-          query(collection(db, 'notifications'), where('recipientId', '==', uid))
-        );
+        const adminSnap = await getDocs(collection(db, 'admins'));
+        if (!adminSnap.empty) {
+          memoryState.admins = adminSnap.docs
+            .map((d) => d.data() as AdminRecord)
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          isCurrentUserAdmin = isCurrentUserAdmin || memoryState.admins.some((a) => a.uid === uid);
+        }
+      } catch {
+        // Réservé aux admins
+      }
+
+      try {
+        const notifQuery = isCurrentUserAdmin
+          ? query(collection(db, 'notifications'), where('recipientId', 'in', [uid, 'admins']))
+          : query(collection(db, 'notifications'), where('recipientId', '==', uid));
+        const notifSnap = await getDocs(notifQuery);
         memoryState.notifications = notifSnap.empty
           ? []
           : notifSnap.docs.map((d) => d.data() as AppNotification);
@@ -781,17 +801,6 @@ export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
         if (!traceabilitySnap.empty) {
           memoryState.logs = traceabilitySnap.docs
             .map((d) => d.data() as FirestoreLog)
-            .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-        }
-      } catch {
-        // Réservé aux admins
-      }
-
-      try {
-        const adminSnap = await getDocs(collection(db, 'admins'));
-        if (!adminSnap.empty) {
-          memoryState.admins = adminSnap.docs
-            .map((d) => d.data() as AdminRecord)
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         }
       } catch {
@@ -1565,6 +1574,7 @@ export async function createPartnerByAdmin(params: {
   businessName: string;
   phone: string;
   tempPassword: string;
+  recoveryEmail?: string;
   verticalId: VerticalId;
   indicativePriceLabel: string;
   basePriceFcfa: number;
@@ -1581,6 +1591,7 @@ export async function createPartnerByAdmin(params: {
     businessName,
     phone,
     tempPassword,
+    recoveryEmail,
     verticalId,
     indicativePriceLabel,
     basePriceFcfa,
@@ -1598,6 +1609,10 @@ export async function createPartnerByAdmin(params: {
 
   const normalizedPhone = normalizeNigerPhone(phone);
   const syntheticEmail = phoneToSyntheticEmail(normalizedPhone);
+  const cleanRecoveryEmail = recoveryEmail?.trim() ? recoveryEmail.trim().slice(0, 120) : undefined;
+  if (cleanRecoveryEmail && cleanRecoveryEmail.toLowerCase().endsWith('@bukata.app')) {
+    throw new Error('L’adresse e-mail de récupération ne peut pas utiliser le domaine technique @bukata.app.');
+  }
 
   let newUid = `partner-${String(verticalId).slice(0, 8)}-${Date.now().toString().slice(-6)}`;
   try {
@@ -1619,6 +1634,7 @@ export async function createPartnerByAdmin(params: {
     uid: newUid,
     phone: normalizedPhone,
     syntheticEmail,
+    recoveryEmail: cleanRecoveryEmail,
     fullName: fullName.trim(),
     role: 'partner',
     niameyZone: zones[0] || 'Plateau (Commune I)',
@@ -1728,6 +1744,7 @@ export async function updatePartnerByAdmin(
     fullName: string;
     businessName: string;
     phone: string;
+    recoveryEmail?: string;
     verticalId: VerticalId;
     status: PartnerStatus;
     isExclusive: boolean;
@@ -1749,6 +1766,14 @@ export async function updatePartnerByAdmin(
   const current = memoryState.partners[idx];
 
   const normalizedPhone = normalizeNigerPhone(updates.phone);
+  const cleanRecoveryEmail =
+    updates.recoveryEmail !== undefined
+      ? updates.recoveryEmail.trim().slice(0, 120)
+      : undefined;
+  if (cleanRecoveryEmail && cleanRecoveryEmail.toLowerCase().endsWith('@bukata.app')) {
+    throw new Error('L’adresse e-mail de récupération ne peut pas utiliser le domaine technique @bukata.app.');
+  }
+
   const cleanZones = updates.zones
     .map((z) => z.trim())
     .filter((z) => z.length > 0)
@@ -1795,16 +1820,22 @@ export async function updatePartnerByAdmin(
 
     const existingUserIdx = memoryState.users.findIndex((u) => u.uid === partnerId);
     if (existingUserIdx >= 0) {
-      const updatedUser: UserProfile = {
+      const nextRecovery =
+        cleanRecoveryEmail !== undefined
+          ? cleanRecoveryEmail || null
+          : memoryState.users[existingUserIdx].recoveryEmail ?? null;
+      const updatedUser: UserProfile = stripUndefined<UserProfile>({
         ...memoryState.users[existingUserIdx],
         fullName: updatedPartner.fullName,
         phone: normalizedPhone,
         niameyZone: cleanZones[0],
-      };
+        recoveryEmail: nextRecovery || undefined,
+      });
       batch.update(doc(db, 'users', partnerId), {
         fullName: updatedPartner.fullName,
         phone: normalizedPhone,
         niameyZone: cleanZones[0],
+        recoveryEmail: nextRecovery,
       });
       memoryState.users[existingUserIdx] = updatedUser;
     }
@@ -2256,7 +2287,18 @@ export async function createServiceRequest(params: {
     throw new Error('Validation refusée : la description doit contenir au moins 10 caractères.');
   }
 
-  const partner = memoryState.partners.find((p) => p.uid === partnerId);
+  let partner = memoryState.partners.find((p) => p.uid === partnerId);
+  if (!partner) {
+    try {
+      const pSnap = await getDoc(doc(db, 'partners', partnerId));
+      if (pSnap.exists()) {
+        partner = normalizePartnerDoc(pSnap.id, pSnap.data() as Record<string, unknown>);
+        memoryState.partners = [partner, ...memoryState.partners.filter((p) => p.uid !== partnerId)];
+      }
+    } catch {
+      // Fallback handled below
+    }
+  }
   if (!partner || partner.status !== 'actif') {
     throw new Error('Validation refusée (firestore.rules) : le partenaire sélectionné n’est pas actif.');
   }
@@ -2290,16 +2332,36 @@ export async function createServiceRequest(params: {
     hasReview: false,
   };
 
-  const partnerNotifId = `notif-${Date.now()}-partner`;
+  const serviceTitle =
+    memoryState.services.find((s) => s.id === verticalId)?.shortTitle ||
+    memoryState.services.find((s) => s.id === verticalId)?.title ||
+    verticalId;
+
+  const uniqueSuffix = Math.random().toString(36).slice(2, 6);
+  const partnerNotifId = `notif-${Date.now()}-${uniqueSuffix}-partner`;
   const partnerNotif: AppNotification = {
     id: partnerNotifId,
     recipientId: partner.uid,
     senderId: client.uid,
     requestId: newReq.id,
-    title: `Nouvelle demande (${niameyZone})`,
-    message: `${client.fullName} a envoyé une demande ${urgency} : "${description.slice(0, 70)}..."`,
-    whatsappPhone: client.phone,
-    whatsappPreFilledText: `Bonjour ${client.fullName}, ici ${partner.businessName} via MS-Bukata concernant votre demande #${newReq.id}.`,
+    title: `Nouvelle demande (${niameyZone})`.slice(0, 120),
+    message: `${client.fullName} a envoyé une demande ${urgency} : "${description.trim().slice(0, 120)}"`.slice(0, 500),
+    whatsappPhone: (client.phone || '').slice(0, 20),
+    whatsappPreFilledText: `Bonjour ${client.fullName}, ici ${partner.businessName} via MS-Bukata concernant votre demande #${newReq.id}.`.slice(0, 500),
+    read: false,
+    createdAt: now,
+  };
+
+  const adminNotifId = `notif-${Date.now()}-${uniqueSuffix}-admin`;
+  const adminNotif: AppNotification = {
+    id: adminNotifId,
+    recipientId: 'admins',
+    senderId: client.uid,
+    requestId: newReq.id,
+    title: `Demande #${newReq.id} · ${serviceTitle} (${niameyZone})`.slice(0, 120),
+    message: `${client.fullName} (+${client.phone}) · Urgence ${urgency.toUpperCase()} · Prestataire : ${partner.businessName}. "${description.trim()}"`.slice(0, 500),
+    whatsappPhone: (partner.phone || '').slice(0, 20),
+    whatsappPreFilledText: getAdminToPartnerNewRequestAlertText(newReq, serviceTitle).slice(0, 500),
     read: false,
     createdAt: now,
   };
@@ -2308,13 +2370,14 @@ export async function createServiceRequest(params: {
     const batch = writeBatch(db);
     batch.set(doc(db, 'requests', newReq.id), newReq);
     batch.set(doc(db, 'notifications', partnerNotifId), partnerNotif);
+    batch.set(doc(db, 'notifications', adminNotifId), adminNotif);
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `requests/${newReq.id}`);
   }
 
   memoryState.requests.unshift(newReq);
-  memoryState.notifications.unshift(partnerNotif);
+  memoryState.notifications.unshift(adminNotif, partnerNotif);
   notifyLocalListeners();
 
   await createLogEntry({
@@ -2732,40 +2795,59 @@ export async function resolveDisputeByAdmin(params: {
 // NOTIFICATIONS
 // =============================================================================
 
-export function getNotificationsForUser(uid: string): AppNotification[] {
+export function getNotificationsForUser(
+  uid: string,
+  includeAdminBroadcast = false
+): AppNotification[] {
   return memoryState.notifications
-    .filter((n) => n.recipientId === uid)
+    .filter(
+      (n) =>
+        n.recipientId === uid || (includeAdminBroadcast && n.recipientId === 'admins')
+    )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, 15);
+    .slice(0, includeAdminBroadcast ? 40 : 20);
 }
 
 export function subscribeNotificationsForUser(
   uid: string,
-  callback: (notifications: AppNotification[]) => void
+  callback: (notifications: AppNotification[]) => void,
+  includeAdminBroadcast = false
 ): () => void {
   if (!auth.currentUser) {
     callback([]);
     return () => {};
   }
-  const q = query(collection(db, 'notifications'), where('recipientId', '==', uid));
+  const q = includeAdminBroadcast
+    ? query(collection(db, 'notifications'), where('recipientId', 'in', [uid, 'admins']))
+    : query(collection(db, 'notifications'), where('recipientId', '==', uid));
   return onSnapshot(
     q,
     (snap) => {
       const incoming = snap.docs.map((d) => d.data() as AppNotification);
-      const others = memoryState.notifications.filter((n) => n.recipientId !== uid);
+      const others = memoryState.notifications.filter(
+        (n) =>
+          n.recipientId !== uid && !(includeAdminBroadcast && n.recipientId === 'admins')
+      );
       memoryState.notifications = [...incoming, ...others];
-      callback(getNotificationsForUser(uid));
+      callback(getNotificationsForUser(uid, includeAdminBroadcast));
     },
     (err) => {
       console.warn('Abonnement Firestore /notifications :', err);
-      callback(getNotificationsForUser(uid));
+      callback(getNotificationsForUser(uid, includeAdminBroadcast));
     }
   );
 }
 
-export async function markNotificationRead(uid: string, notificationId: string): Promise<void> {
+export async function markNotificationRead(
+  uid: string,
+  notificationId: string,
+  includeAdminBroadcast = false
+): Promise<void> {
   memoryState.notifications = memoryState.notifications.map((n) =>
-    n.id === notificationId && n.recipientId === uid ? { ...n, read: true } : n
+    n.id === notificationId &&
+    (n.recipientId === uid || (includeAdminBroadcast && n.recipientId === 'admins'))
+      ? { ...n, read: true }
+      : n
   );
 
   try {
@@ -2777,12 +2859,19 @@ export async function markNotificationRead(uid: string, notificationId: string):
   notifyLocalListeners();
 }
 
-export async function markAllNotificationsRead(uid: string): Promise<void> {
+export async function markAllNotificationsRead(
+  uid: string,
+  includeAdminBroadcast = false
+): Promise<void> {
   const unread = memoryState.notifications.filter(
-    (n) => n.recipientId === uid && !n.read
+    (n) =>
+      (n.recipientId === uid || (includeAdminBroadcast && n.recipientId === 'admins')) &&
+      !n.read
   );
   memoryState.notifications = memoryState.notifications.map((n) =>
-    n.recipientId === uid ? { ...n, read: true } : n
+    n.recipientId === uid || (includeAdminBroadcast && n.recipientId === 'admins')
+      ? { ...n, read: true }
+      : n
   );
 
   for (const n of unread) {
@@ -2794,6 +2883,99 @@ export async function markAllNotificationsRead(uid: string): Promise<void> {
   }
 
   notifyLocalListeners();
+}
+
+export async function sendPartnerAlertFromAdmin(params: {
+  adminUser: UserProfile;
+  request: ServiceRequest;
+  customNote?: string;
+  notificationIdToMarkRead?: string;
+}): Promise<{ notification: AppNotification; whatsappUrl: string }> {
+  const { adminUser, request, customNote, notificationIdToMarkRead } = params;
+  if (adminUser.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  const serviceTitle =
+    memoryState.services.find((s) => s.id === request.verticalId)?.shortTitle ||
+    memoryState.services.find((s) => s.id === request.verticalId)?.title ||
+    request.verticalId;
+
+  const now = new Date().toISOString();
+  const notifId = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-alert`;
+  const trimmedNote = customNote?.trim() || '';
+  const bodyParts = [
+    `[Admin MS-Bukata] Demande #${request.id} (${serviceTitle}) à ${request.niameyZone}.`,
+    `Client : ${request.clientName} (+${request.clientPhone}), urgence ${request.urgency.toUpperCase()}.`,
+  ];
+  if (trimmedNote) {
+    bodyParts.push(`Note : ${trimmedNote}`);
+  } else {
+    bodyParts.push('Merci de confirmer votre prise en charge rapidement.');
+  }
+
+  const alertNotif: AppNotification = {
+    id: notifId,
+    recipientId: request.partnerId,
+    senderId: adminUser.uid,
+    requestId: request.id,
+    title: `Alerte Admin · Demande #${request.id} (${request.niameyZone})`.slice(0, 120),
+    message: bodyParts.join(' ').slice(0, 500),
+    whatsappPhone: (request.clientPhone || '').slice(0, 20),
+    whatsappPreFilledText: `Bonjour ${request.clientName}, ici ${request.partnerBusinessName} via MS-Bukata concernant votre demande #${request.id}.`.slice(0, 500),
+    read: false,
+    createdAt: now,
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'notifications', notifId), alertNotif);
+    if (notificationIdToMarkRead) {
+      batch.update(doc(db, 'notifications', notificationIdToMarkRead), { read: true });
+    }
+    await batch.commit();
+  } catch (e) {
+    handleFirestoreError(e, OperationType.WRITE, `notifications/${notifId}`);
+  }
+
+  if (notificationIdToMarkRead) {
+    memoryState.notifications = memoryState.notifications.map((n) =>
+      n.id === notificationIdToMarkRead ? { ...n, read: true } : n
+    );
+  }
+  memoryState.notifications.unshift(alertNotif);
+  notifyLocalListeners();
+
+  await recordAuditLog({
+    actor: adminUser,
+    action: 'ALERT_PARTNER_REQUEST',
+    targetCollection: 'partners',
+    targetId: request.partnerId,
+    details: `Alerte envoyée au prestataire ${request.partnerBusinessName} pour la demande #${request.id}.`,
+  });
+
+  await createLogEntry({
+    action: 'ALERTE_PRESTATAIRE_ADMIN',
+    actorUid: adminUser.uid,
+    actorName: adminUser.fullName,
+    actorRole: adminUser.role,
+    targetCollection: 'requests',
+    targetId: request.id,
+    details: `L’administrateur a alerté ${request.partnerBusinessName} pour la demande #${request.id}${trimmedNote ? ` (${trimmedNote.slice(0, 120)})` : ''}.`,
+    metadata: {
+      requestId: request.id,
+      partnerId: request.partnerId,
+      notificationId: notifId,
+    },
+  });
+
+  const whatsappUrl = getAdminToPartnerNewRequestAlertWhatsAppUrl(
+    request,
+    serviceTitle,
+    trimmedNote
+  );
+
+  return { notification: alertNotif, whatsappUrl };
 }
 
 // =============================================================================
@@ -3222,3 +3404,203 @@ export async function updateUserPassword(params: {
   notifyLocalListeners();
   return updatedUser;
 }
+
+const VALID_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function validateDeliverableRecoveryEmail(rawEmail: string): string {
+  const cleanEmail = rawEmail.trim().toLowerCase();
+  if (!cleanEmail || !VALID_EMAIL_REGEX.test(cleanEmail) || cleanEmail.length > 120) {
+    throw new Error('Veuillez saisir une adresse e-mail valide (ex: nom@gmail.com).');
+  }
+  if (cleanEmail.endsWith('@bukata.app')) {
+    throw new Error(
+      'L’adresse technique @bukata.app ne possède pas de boîte mail. Saisissez une véritable adresse e-mail de récupération.'
+    );
+  }
+  return cleanEmail;
+}
+
+export async function updateSelfRecoveryEmail(
+  user: UserProfile,
+  recoveryEmail: string
+): Promise<UserProfile> {
+  if (!auth.currentUser || auth.currentUser.uid !== user.uid) {
+    throw new Error('Session expirée : veuillez vous reconnecter.');
+  }
+  const cleanEmail = validateDeliverableRecoveryEmail(recoveryEmail);
+  try {
+    await updateDoc(doc(db, 'users', user.uid), {
+      recoveryEmail: cleanEmail,
+    });
+  } catch (e) {
+    handleFirestoreError(e, OperationType.UPDATE, `users/${user.uid}`);
+  }
+
+  const updatedUser: UserProfile = {
+    ...user,
+    recoveryEmail: cleanEmail,
+  };
+  const idx = memoryState.users.findIndex((u) => u.uid === user.uid);
+  if (idx >= 0) {
+    memoryState.users[idx] = updatedUser;
+  } else {
+    memoryState.users.push(updatedUser);
+  }
+  localStorage.setItem('msbukata_session', JSON.stringify(updatedUser));
+  notifyLocalListeners();
+  return updatedUser;
+}
+
+export async function saveUserRecoveryEmailByAdmin(params: {
+  adminUser: UserProfile;
+  targetUid: string;
+  targetRole: 'client' | 'partner';
+  targetName: string;
+  targetPhone: string;
+  recoveryEmail: string;
+}): Promise<string> {
+  const { adminUser, targetUid, targetRole, targetName, targetPhone, recoveryEmail } = params;
+  if (adminUser.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  const cleanEmail = validateDeliverableRecoveryEmail(recoveryEmail);
+  const normPhone = normalizeNigerPhone(targetPhone || '22790000000');
+
+  try {
+    const userRef = doc(db, 'users', targetUid);
+    const snap = await getDoc(userRef);
+    if (snap.exists()) {
+      await updateDoc(userRef, { recoveryEmail: cleanEmail });
+      const existingData = snap.data() as UserProfile;
+      const updatedUser: UserProfile = { ...existingData, recoveryEmail: cleanEmail };
+      const idx = memoryState.users.findIndex((u) => u.uid === targetUid);
+      if (idx >= 0) memoryState.users[idx] = updatedUser;
+      else memoryState.users.push(updatedUser);
+    } else {
+      const createdUser: UserProfile = {
+        uid: targetUid,
+        phone: normPhone,
+        syntheticEmail: phoneToSyntheticEmail(normPhone),
+        recoveryEmail: cleanEmail,
+        fullName: (targetName || 'Utilisateur MS-Bukata').trim().slice(0, 100),
+        role: targetRole,
+        createdAt: new Date().toISOString(),
+      };
+      await setDoc(userRef, createdUser);
+      memoryState.users.push(createdUser);
+    }
+  } catch (e) {
+    handleFirestoreError(e, OperationType.UPDATE, `users/${targetUid}`);
+  }
+
+  notifyLocalListeners();
+  return cleanEmail;
+}
+
+export async function adminSendUserPasswordResetEmail(params: {
+  adminUser: UserProfile;
+  targetUid: string;
+  targetRole: 'client' | 'partner';
+  targetName: string;
+  targetPhone: string;
+  recoveryEmail: string;
+}): Promise<{ emailSentTo: string; whatsappUrl: string }> {
+  const { adminUser, targetUid, targetRole, targetName, targetPhone, recoveryEmail } = params;
+  if (adminUser.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  const cleanEmail = await saveUserRecoveryEmailByAdmin({
+    adminUser,
+    targetUid,
+    targetRole,
+    targetName,
+    targetPhone,
+    recoveryEmail,
+  });
+
+  try {
+    await sendPasswordResetEmail(auth, cleanEmail);
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'auth/user-not-found') {
+      throw new Error(
+        `L'adresse "${cleanEmail}" a bien été enregistrée comme e-mail de récupération, mais aucun compte Firebase Auth n'utilise cet e-mail comme identifiant de connexion (compte créé par téléphone @bukata.app).`
+      );
+    }
+    if (code === 'auth/invalid-email') {
+      throw new Error('Adresse e-mail invalide.');
+    }
+    if (code === 'auth/too-many-requests') {
+      throw new Error('Trop de demandes d’envoi. Veuillez patienter quelques minutes.');
+    }
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error(
+        'La réinitialisation par e-mail n’est pas activée dans Firebase Authentication.'
+      );
+    }
+    throw new Error(
+      err instanceof Error
+        ? err.message
+        : 'Impossible d’envoyer l’e-mail de réinitialisation via Firebase.'
+    );
+  }
+
+  const now = new Date().toISOString();
+  const notifId = `notif-pwd-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const roleLabel = targetRole === 'partner' ? 'partenaire' : 'client';
+  const notifDoc: AppNotification = stripUndefined<AppNotification>({
+    id: notifId,
+    recipientId: targetUid,
+    senderId: auth.currentUser.uid,
+    title: 'Réinitialisation de mot de passe',
+    message: `L’administration MS-Bukata a envoyé un lien de réinitialisation de mot de passe à ${cleanEmail}. Consultez votre boîte mail (et vos spams).`.slice(
+      0,
+      500
+    ),
+    whatsappPhone: normalizeNigerPhone(targetPhone).slice(0, 20),
+    read: false,
+    createdAt: now,
+  });
+
+  try {
+    await setDoc(doc(db, 'notifications', notifId), notifDoc);
+    memoryState.notifications.unshift(notifDoc);
+  } catch (e) {
+    console.warn('Notification in-app réinitialisation non enregistrée :', e);
+  }
+
+  await recordAuditLog({
+    actor: adminUser,
+    action: 'RESET_USER_PASSWORD_EMAIL',
+    targetCollection: 'users',
+    targetId: targetUid,
+    details: `E-mail de réinitialisation envoyé à ${cleanEmail} pour le ${roleLabel} "${targetName}".`.slice(
+      0,
+      500
+    ),
+  });
+
+  await createLogEntry({
+    action: 'REINITIALISATION_MOT_DE_PASSE_EMAIL',
+    actorUid: auth.currentUser.uid,
+    actorName: adminUser.fullName,
+    actorRole: 'admin',
+    targetCollection: 'users',
+    targetId: targetUid,
+    details: `Lien de réinitialisation envoyé à ${cleanEmail} (${roleLabel} : ${targetName}).`.slice(
+      0,
+      500
+    ),
+    metadata: { targetRole, emailSentTo: cleanEmail },
+  });
+
+  notifyLocalListeners();
+
+  return {
+    emailSentTo: cleanEmail,
+    whatsappUrl: getAdminToUserPasswordResetWhatsAppUrl(targetPhone, targetName, cleanEmail),
+  };
+}
+

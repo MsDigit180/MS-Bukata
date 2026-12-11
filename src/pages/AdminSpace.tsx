@@ -1,16 +1,22 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  Bell,
+  BellRing,
+  CheckCheck,
   CheckCircle2,
   Database,
   FolderTree,
   KeyRound,
+  Mail,
   MessageCircle,
   Pencil,
   Plus,
   RefreshCw,
   Scale,
   Search,
+  Send,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -36,6 +42,7 @@ import { useTheme } from '../context/ThemeContext';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import { D3CategoryComparisonChart } from '../components/D3CategoryComparisonChart';
 import {
+  adminSendUserPasswordResetEmail,
   createAdminByAdmin,
   createPartnerByAdmin,
   createServiceCategory,
@@ -53,6 +60,7 @@ import {
   getDisputesForUser,
   getHoursElapsedSinceStart,
   getLastInitError,
+  getNotificationsForUser,
   getRequestsForUser,
   getReviewsForClient,
   getServiceCategories,
@@ -62,15 +70,21 @@ import {
   inspectFirestoreCollectionsStatus,
   isRequestOverdue48h,
   issue48hWarningToPartner,
+  markAllNotificationsRead,
   markAllPartnerCommissionsPaidByAdmin,
   markCommissionPaidByAdmin,
+  markNotificationRead,
   promoteUserToAdmin,
   resolveDisputeByAdmin,
   revokeAdminByAdmin,
+  saveUserRecoveryEmailByAdmin,
+  sendPartnerAlertFromAdmin,
   subscribeAdmins,
   subscribeAuditLogs,
   subscribeLogs,
+  subscribeNotificationsForUser,
   subscribePartners,
+  subscribeRequestsForUser,
   subscribeServiceCategories,
   subscribeServices,
   subscribeUsers,
@@ -84,6 +98,7 @@ import {
 } from '../services/dataService';
 import {
   AdminRecord,
+  AppNotification,
   AuditLog,
   FirestoreLog,
   CommissionSettings,
@@ -103,7 +118,11 @@ import {
   VerticalId,
 } from '../types/models';
 import { formatNigerPhoneDisplay } from '../services/firebaseClient';
-import { getAdminToPartnerReminderWhatsAppUrl } from '../utils/whatsapp';
+import { playPartnerAlertChime } from '../services/fcmService';
+import {
+  getAdminToPartnerNewRequestAlertWhatsAppUrl,
+  getAdminToPartnerReminderWhatsAppUrl,
+} from '../utils/whatsapp';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
   DEFAULT_SERVICE_CATEGORIES,
@@ -117,6 +136,7 @@ import {
 
 type AdminTab =
   | 'dashboard'
+  | 'notifications'
   | 'partners'
   | 'admins'
   | 'clients'
@@ -136,16 +156,38 @@ const textareaBaseClass =
 export const AdminSpace: React.FC = () => {
   const { currentUser } = useAuth();
   const { isDark } = useTheme();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [showPasswordModal, setShowPasswordModal] = useState(false);
 
   const effectiveAdmin = currentUser as UserProfile;
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<AdminTab>(() =>
+    searchParams.get('tab') === 'notifications' ? 'notifications' : 'dashboard'
+  );
   const [partners, setPartners] = useState<
     Array<PartnerProfile & { stats: PartnerAggregatedStats }>
   >([]);
   const [admins, setAdmins] = useState<AdminRecord[]>(() => getAllAdmins());
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
+  const [adminNotifications, setAdminNotifications] = useState<AppNotification[]>(() =>
+    effectiveAdmin?.uid ? getNotificationsForUser(effectiveAdmin.uid, true) : []
+  );
+  const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
+  const [alertTarget, setAlertTarget] = useState<{
+    req: ServiceRequest;
+    notifId?: string;
+  } | null>(null);
+  const [alertCustomNote, setAlertCustomNote] = useState('');
+  const [sendingPartnerAlert, setSendingPartnerAlert] = useState(false);
+  const [busyAlertReqId, setBusyAlertReqId] = useState<string | null>(null);
+  const [lastSentAlert, setLastSentAlert] = useState<{
+    partnerName: string;
+    reqId: string;
+    whatsappUrl: string;
+  } | null>(null);
+  const knownAdminNotifIdsRef = useRef<Set<string>>(new Set());
+  const notifStreamInitRef = useRef(false);
+
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [zonesDocs, setZonesDocs] = useState<NiameyZoneDoc[]>(() => getZones());
   const [inspectingClient, setInspectingClient] = useState<UserProfile | null>(null);
@@ -168,6 +210,7 @@ export const AdminSpace: React.FC = () => {
   const [newBusinessName, setNewBusinessName] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newTempPassword, setNewTempPassword] = useState('');
+  const [newPartnerRecoveryEmail, setNewPartnerRecoveryEmail] = useState('');
   const [newCommissionRate, setNewCommissionRate] = useState('12');
   const [newPriceLabel, setNewPriceLabel] = useState('');
   const [newBasePrice, setNewBasePrice] = useState('15000');
@@ -187,6 +230,7 @@ export const AdminSpace: React.FC = () => {
   const [editPartnerFullName, setEditPartnerFullName] = useState('');
   const [editPartnerBusinessName, setEditPartnerBusinessName] = useState('');
   const [editPartnerPhone, setEditPartnerPhone] = useState('');
+  const [editPartnerRecoveryEmail, setEditPartnerRecoveryEmail] = useState('');
   const [editPartnerVerticalId, setEditPartnerVerticalId] = useState<VerticalId>('it_services');
   const [editPartnerStatus, setEditPartnerStatus] = useState<PartnerStatus>('actif');
   const [editPartnerIsExclusive, setEditPartnerIsExclusive] = useState(false);
@@ -198,6 +242,26 @@ export const AdminSpace: React.FC = () => {
   const [editPartnerZones, setEditPartnerZones] = useState<string[]>([]);
   const [editPartnerWarningCount, setEditPartnerWarningCount] = useState(0);
   const [savingPartnerEdit, setSavingPartnerEdit] = useState(false);
+
+  // Réinitialisation mot de passe Client / Partenaire (par e-mail de récupération)
+  const [resetTarget, setResetTarget] = useState<{
+    uid: string;
+    role: 'client' | 'partner';
+    fullName: string;
+    businessName?: string;
+    phone: string;
+    syntheticEmail?: string;
+    recoveryEmail?: string;
+  } | null>(null);
+  const [resetEmailInput, setResetEmailInput] = useState('');
+  const [resetSending, setResetSending] = useState(false);
+  const [resetSavingEmailOnly, setResetSavingEmailOnly] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetResult, setResetResult] = useState<{
+    emailSentTo: string;
+    whatsappUrl: string;
+    savedOnly?: boolean;
+  } | null>(null);
 
   // Gestion Comptes Administrateurs
   const [showCreateAdminModal, setShowCreateAdminModal] = useState(false);
@@ -536,6 +600,9 @@ export const AdminSpace: React.FC = () => {
     setPartners(getAllPartnersForAdmin());
     setAdmins(getAllAdmins());
     setRequests(getRequestsForUser(effectiveAdmin, { pageSize: 100 }));
+    if (effectiveAdmin?.uid) {
+      setAdminNotifications(getNotificationsForUser(effectiveAdmin.uid, true));
+    }
     setUsers(getAllUsers());
     setDisputes(getDisputesForUser(effectiveAdmin));
     setAuditLogs(getAuditLogs());
@@ -546,6 +613,12 @@ export const AdminSpace: React.FC = () => {
     setTutRateInput(String(currentGrid.tutoring.defaultRate));
     setElecDefaultInput(String(currentGrid.electrical.defaultRate));
   };
+
+  useEffect(() => {
+    if (searchParams.get('tab') === 'notifications') {
+      setActiveTab('notifications');
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     loadAdminData();
@@ -562,6 +635,34 @@ export const AdminSpace: React.FC = () => {
     const unsubUsers = subscribeUsers((list) => setUsers(list));
     const unsubPartners = subscribePartners((list) => setPartners(list));
     const unsubZones = subscribeZones((list) => setZonesDocs(list));
+    const unsubRequests =
+      effectiveAdmin?.role === 'admin'
+        ? subscribeRequestsForUser(effectiveAdmin, (reqs) => setRequests(reqs))
+        : () => {};
+    const unsubNotifs =
+      effectiveAdmin?.uid && effectiveAdmin.role === 'admin'
+        ? subscribeNotificationsForUser(
+            effectiveAdmin.uid,
+            (notifs) => {
+              if (!notifStreamInitRef.current) {
+                knownAdminNotifIdsRef.current = new Set(notifs.map((n) => n.id));
+                notifStreamInitRef.current = true;
+              } else {
+                const hasNewUnread = notifs.some(
+                  (n) => !knownAdminNotifIdsRef.current.has(n.id) && !n.read
+                );
+                for (const n of notifs) {
+                  knownAdminNotifIdsRef.current.add(n.id);
+                }
+                if (hasNewUnread) {
+                  playPartnerAlertChime();
+                }
+              }
+              setAdminNotifications(notifs);
+            },
+            true
+          )
+        : () => {};
 
     const handler = () => {
       loadAdminData();
@@ -581,9 +682,11 @@ export const AdminSpace: React.FC = () => {
       unsubUsers();
       unsubPartners();
       unsubZones();
+      unsubRequests();
+      unsubNotifs();
       window.removeEventListener('bukata-db-updated', handler);
     };
-  }, []);
+  }, [effectiveAdmin?.uid]);
 
   const allVerticalStats = services.map((srv) => {
     const vReqs = requests.filter((r) => r.verticalId === srv.id);
@@ -637,6 +740,97 @@ export const AdminSpace: React.FC = () => {
 
   const overdue48hList = requests.filter((r) => isRequestOverdue48h(r));
 
+  const unreadAdminNotifications = useMemo(
+    () => adminNotifications.filter((n) => !n.read),
+    [adminNotifications]
+  );
+
+  const displayedAdminNotifications = useMemo(
+    () =>
+      notifFilter === 'unread' ? unreadAdminNotifications : adminNotifications,
+    [adminNotifications, unreadAdminNotifications, notifFilter]
+  );
+
+  const alertedRequestIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const log of traceabilityLogs) {
+      if (log.action === 'ALERTE_PRESTATAIRE_ADMIN' && log.targetId) {
+        ids.add(log.targetId);
+      }
+    }
+    return ids;
+  }, [traceabilityLogs]);
+
+  const handleQuickAlertPartner = async (req: ServiceRequest, notifId?: string) => {
+    if (!effectiveAdmin || busyAlertReqId) return;
+    setBanner(null);
+    setBusyAlertReqId(req.id);
+    try {
+      const res = await sendPartnerAlertFromAdmin({
+        adminUser: effectiveAdmin,
+        request: req,
+        notificationIdToMarkRead: notifId,
+      });
+      setLastSentAlert({
+        partnerName: req.partnerBusinessName,
+        reqId: req.id,
+        whatsappUrl: res.whatsappUrl,
+      });
+      setBanner({
+        type: 'success',
+        text: `Alerte envoyée sur l’espace prestataire de "${req.partnerBusinessName}" pour la demande #${req.id}.`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Impossible d’envoyer l’alerte au prestataire.',
+      });
+    } finally {
+      setBusyAlertReqId(null);
+    }
+  };
+
+  const handleSubmitCustomAlert = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!effectiveAdmin || !alertTarget || sendingPartnerAlert) return;
+    setBanner(null);
+    setSendingPartnerAlert(true);
+    try {
+      const res = await sendPartnerAlertFromAdmin({
+        adminUser: effectiveAdmin,
+        request: alertTarget.req,
+        customNote: alertCustomNote,
+        notificationIdToMarkRead: alertTarget.notifId,
+      });
+      setLastSentAlert({
+        partnerName: alertTarget.req.partnerBusinessName,
+        reqId: alertTarget.req.id,
+        whatsappUrl: res.whatsappUrl,
+      });
+      setBanner({
+        type: 'success',
+        text: `Alerte personnalisée envoyée à "${alertTarget.req.partnerBusinessName}" pour la demande #${alertTarget.req.id}.`,
+      });
+      setAlertTarget(null);
+      setAlertCustomNote('');
+      loadAdminData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Impossible d’envoyer l’alerte au prestataire.',
+      });
+    } finally {
+      setSendingPartnerAlert(false);
+    }
+  };
+
   const getServiceShortTitle = (verticalId: VerticalId): string => {
     return (
       services.find((s) => s.id === verticalId)?.shortTitle ||
@@ -662,6 +856,7 @@ export const AdminSpace: React.FC = () => {
         businessName: newBusinessName,
         phone: newPhone,
         tempPassword: newTempPassword,
+        recoveryEmail: newPartnerRecoveryEmail,
         verticalId: newPartnerVerticalId,
         indicativePriceLabel: newPriceLabel,
         basePriceFcfa: parseInt(newBasePrice || '15000', 10),
@@ -678,6 +873,7 @@ export const AdminSpace: React.FC = () => {
       setNewBusinessName('');
       setNewPhone('');
       setNewTempPassword('');
+      setNewPartnerRecoveryEmail('');
       setNewPriceLabel('');
       setNewBio('');
       setNewIsExclusive(false);
@@ -696,10 +892,12 @@ export const AdminSpace: React.FC = () => {
   };
 
   const openEditPartnerModal = (p: PartnerProfile & { stats: PartnerAggregatedStats }) => {
+    const linkedUser = users.find((u) => u.uid === p.uid);
     setEditingPartner(p);
     setEditPartnerFullName(p.fullName || '');
     setEditPartnerBusinessName(p.businessName || '');
     setEditPartnerPhone(p.phone || '');
+    setEditPartnerRecoveryEmail(linkedUser?.recoveryEmail || '');
     setEditPartnerVerticalId(p.verticalId);
     setEditPartnerStatus(p.status);
     setEditPartnerIsExclusive(Boolean(p.isExclusive));
@@ -734,6 +932,7 @@ export const AdminSpace: React.FC = () => {
         fullName: editPartnerFullName,
         businessName: editPartnerBusinessName,
         phone: editPartnerPhone,
+        recoveryEmail: editPartnerRecoveryEmail,
         verticalId: editPartnerVerticalId,
         status: editPartnerStatus,
         isExclusive: editPartnerIsExclusive,
@@ -745,6 +944,16 @@ export const AdminSpace: React.FC = () => {
         customCommissionRate: parsedCommission,
         warningCount: editPartnerWarningCount,
       });
+      if (editPartnerRecoveryEmail.trim() && !users.some((u) => u.uid === editingPartner.uid)) {
+        await saveUserRecoveryEmailByAdmin({
+          adminUser: effectiveAdmin,
+          targetUid: editingPartner.uid,
+          targetRole: 'partner',
+          targetName: editPartnerFullName || updated.fullName,
+          targetPhone: editPartnerPhone || updated.phone,
+          recoveryEmail: editPartnerRecoveryEmail,
+        });
+      }
       setEditingPartner(null);
       setBanner({
         type: 'success',
@@ -758,6 +967,95 @@ export const AdminSpace: React.FC = () => {
       });
     } finally {
       setSavingPartnerEdit(false);
+    }
+  };
+
+  const openResetPasswordModal = (target: {
+    uid: string;
+    role: 'client' | 'partner';
+    fullName: string;
+    businessName?: string;
+    phone: string;
+    syntheticEmail?: string;
+    recoveryEmail?: string;
+  }) => {
+    const candidateEmail =
+      target.recoveryEmail?.trim() ||
+      (target.syntheticEmail && !target.syntheticEmail.toLowerCase().endsWith('@bukata.app')
+        ? target.syntheticEmail
+        : '');
+    setResetTarget(target);
+    setResetEmailInput(candidateEmail);
+    setResetError(null);
+    setResetResult(null);
+  };
+
+  const handleSaveRecoveryEmailOnly = async () => {
+    if (!resetTarget || resetSavingEmailOnly || resetSending) return;
+    setResetError(null);
+    setResetResult(null);
+    setResetSavingEmailOnly(true);
+    try {
+      const savedEmail = await saveUserRecoveryEmailByAdmin({
+        adminUser: effectiveAdmin,
+        targetUid: resetTarget.uid,
+        targetRole: resetTarget.role,
+        targetName: resetTarget.businessName || resetTarget.fullName,
+        targetPhone: resetTarget.phone,
+        recoveryEmail: resetEmailInput,
+      });
+      setResetTarget((prev) => (prev ? { ...prev, recoveryEmail: savedEmail } : null));
+      setInspectingClient((prev) =>
+        prev && prev.uid === resetTarget.uid ? { ...prev, recoveryEmail: savedEmail } : prev
+      );
+      setResetResult({
+        emailSentTo: savedEmail,
+        whatsappUrl: '',
+        savedOnly: true,
+      });
+      loadAdminData();
+    } catch (err) {
+      setResetError(
+        err instanceof Error ? err.message : 'Impossible d’enregistrer l’e-mail de récupération.'
+      );
+    } finally {
+      setResetSavingEmailOnly(false);
+    }
+  };
+
+  const handleSendPasswordResetEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget || resetSending) return;
+    setResetError(null);
+    setResetResult(null);
+    setResetSending(true);
+    try {
+      const result = await adminSendUserPasswordResetEmail({
+        adminUser: effectiveAdmin,
+        targetUid: resetTarget.uid,
+        targetRole: resetTarget.role,
+        targetName: resetTarget.businessName || resetTarget.fullName,
+        targetPhone: resetTarget.phone,
+        recoveryEmail: resetEmailInput,
+      });
+      setResetTarget((prev) => (prev ? { ...prev, recoveryEmail: result.emailSentTo } : null));
+      setInspectingClient((prev) =>
+        prev && prev.uid === resetTarget.uid ? { ...prev, recoveryEmail: result.emailSentTo } : prev
+      );
+      setResetResult(result);
+      setBanner({
+        type: 'success',
+        text: `Lien de réinitialisation envoyé à ${result.emailSentTo} pour ${resetTarget.businessName || resetTarget.fullName}.`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setResetError(
+        err instanceof Error
+          ? err.message
+          : 'Impossible d’envoyer l’e-mail de réinitialisation.'
+      );
+    } finally {
+      setResetSending(false);
     }
   };
 
@@ -1086,6 +1384,12 @@ export const AdminSpace: React.FC = () => {
             {(
               [
                 ['dashboard', 'Vue d’ensemble'],
+                [
+                  'notifications',
+                  unreadAdminNotifications.length > 0
+                    ? `Notifications (${unreadAdminNotifications.length})`
+                    : `Notifications (${adminNotifications.length})`,
+                ],
                 ['partners', `Partenaires (${partners.length})`],
                 ['admins', `Admins (${admins.length})`],
                 ['clients', `Clients (${users.filter((u) => u.role === 'client').length})`],
@@ -1098,14 +1402,30 @@ export const AdminSpace: React.FC = () => {
               <button
                 key={tabKey}
                 type="button"
-                onClick={() => setActiveTab(tabKey)}
-                className={`min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                onClick={() => {
+                  setActiveTab(tabKey);
+                  if (searchParams.get('tab')) {
+                    setSearchParams({});
+                  }
+                }}
+                className={`min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
                   activeTab === tabKey
                     ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : tabKey === 'notifications' && unreadAdminNotifications.length > 0
+                    ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 hover:bg-amber-500/25'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
-                {tabLabel}
+                {tabKey === 'notifications' && (
+                  <Bell
+                    className={`w-3.5 h-3.5 ${
+                      unreadAdminNotifications.length > 0
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : ''
+                    }`}
+                  />
+                )}
+                <span>{tabLabel}</span>
               </button>
             ))}
           </div>
@@ -1179,19 +1499,370 @@ export const AdminSpace: React.FC = () => {
 
       {banner && (
         <div
-          className={`p-4 rounded-xl border flex items-center gap-2.5 text-sm font-medium ${
+          className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm font-medium ${
             banner.type === 'success'
               ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-200'
               : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-900 dark:text-red-200'
           }`}
         >
-          {banner.type === 'success' ? (
-            <CheckCircle2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-          ) : (
-            <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0" />
+          <div className="flex items-center gap-2.5">
+            {banner.type === 'success' ? (
+              <CheckCircle2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0" />
+            )}
+            <span>{banner.text}</span>
+          </div>
+          {lastSentAlert && banner.type === 'success' && (
+            <a
+              href={lastSentAlert.whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>Alerter aussi via WhatsApp ({lastSentAlert.partnerName})</span>
+            </a>
           )}
-          <span>{banner.text}</span>
         </div>
+      )}
+
+      {/* Bannière temps réel des nouvelles demandes non lues */}
+      {unreadAdminNotifications.length > 0 && activeTab !== 'notifications' && (
+        <section className="rounded-2xl border-2 border-[#0C74C9]/40 dark:border-sky-700 bg-[#EBF4FF] dark:bg-sky-950/40 p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[#0C74C9] text-white flex items-center justify-center shrink-0">
+                <BellRing className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {unreadAdminNotifications.length} nouvelle{unreadAdminNotifications.length > 1 ? 's' : ''} notification{unreadAdminNotifications.length > 1 ? 's' : ''} de demande client
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Alertez directement le prestataire concerné depuis l’administration (plateforme + WhatsApp).
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveTab('notifications')}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                Ouvrir les notifications ({unreadAdminNotifications.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => void markAllNotificationsRead(effectiveAdmin.uid, true)}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                Tout marquer lu
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {unreadAdminNotifications.slice(0, 3).map((notif) => {
+              const linkedReq = notif.requestId
+                ? requests.find((r) => r.id === notif.requestId)
+                : undefined;
+              const isAlerted = Boolean(linkedReq && alertedRequestIds.has(linkedReq.id));
+              return (
+                <div
+                  key={notif.id}
+                  className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center flex-wrap gap-2">
+                      <span className="font-bold text-slate-900 dark:text-slate-100">
+                        {notif.title}
+                      </span>
+                      {linkedReq && (
+                        <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold">
+                          Prestataire : {linkedReq.partnerBusinessName}
+                        </span>
+                      )}
+                      {isAlerted && (
+                        <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-semibold">
+                          Prestataire alerté
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {notif.message}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center flex-wrap gap-2 shrink-0">
+                    {linkedReq && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busyAlertReqId === linkedReq.id}
+                          onClick={() => void handleQuickAlertPartner(linkedReq, notif.id)}
+                          className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#FF9800] hover:bg-[#F59E0B] text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>
+                            {busyAlertReqId === linkedReq.id
+                              ? 'Envoi...'
+                              : 'Alerter le prestataire'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAlertTarget({ req: linkedReq, notifId: notif.id });
+                            setAlertCustomNote('');
+                          }}
+                          className="min-h-[38px] px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                          Avec message
+                        </button>
+                        <a
+                          href={getAdminToPartnerNewRequestAlertWhatsAppUrl(
+                            linkedReq,
+                            getServiceShortTitle(linkedReq.verticalId)
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          <span>WhatsApp</span>
+                        </a>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void markNotificationRead(effectiveAdmin.uid, notif.id, true)
+                      }
+                      className="min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium cursor-pointer whitespace-nowrap"
+                    >
+                      Lu
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Onglet Notifications & Alertes Prestataires */}
+      {activeTab === 'notifications' && (
+        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#0C74C9] text-white flex items-center justify-center shrink-0">
+                <BellRing className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                  Notifications des demandes de service ({adminNotifications.length})
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Recevez chaque nouvelle demande client en temps réel et alertez immédiatement le prestataire concerné (sur son espace partenaire + WhatsApp).
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center flex-wrap gap-2">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs">
+                <button
+                  type="button"
+                  onClick={() => setNotifFilter('all')}
+                  className={`min-h-[34px] px-3 py-1 rounded-lg font-semibold cursor-pointer whitespace-nowrap ${
+                    notifFilter === 'all'
+                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Toutes ({adminNotifications.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNotifFilter('unread')}
+                  className={`min-h-[34px] px-3 py-1 rounded-lg font-semibold cursor-pointer whitespace-nowrap ${
+                    notifFilter === 'unread'
+                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Non lues ({unreadAdminNotifications.length})
+                </button>
+              </div>
+
+              {unreadAdminNotifications.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void markAllNotificationsRead(effectiveAdmin.uid, true)}
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <CheckCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span>Tout marquer comme lu</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-200 dark:divide-slate-800">
+            {displayedAdminNotifications.length === 0 ? (
+              <div className="py-12 text-center space-y-2">
+                <Bell className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {notifFilter === 'unread'
+                    ? 'Aucune notification non lue pour le moment.'
+                    : 'Aucune notification de demande de service reçue pour le moment.'}
+                </p>
+              </div>
+            ) : (
+              displayedAdminNotifications.map((notif) => {
+                const linkedReq = notif.requestId
+                  ? requests.find((r) => r.id === notif.requestId)
+                  : undefined;
+                const isAlerted = Boolean(linkedReq && alertedRequestIds.has(linkedReq.id));
+
+                return (
+                  <div
+                    key={notif.id}
+                    className={`py-4 px-3 rounded-xl my-1 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs ${
+                      notif.read
+                        ? 'bg-transparent'
+                        : 'bg-[#EBF4FF]/70 dark:bg-sky-950/30 border border-[#0C74C9]/20 dark:border-sky-800/60'
+                    }`}
+                  >
+                    <div className="space-y-1.5 min-w-0 max-w-3xl">
+                      <div className="flex items-center flex-wrap gap-2">
+                        {!notif.read && (
+                          <span className="w-2 h-2 rounded-full bg-[#FF9800] shrink-0" />
+                        )}
+                        <span className="font-bold text-sm text-slate-900 dark:text-slate-100">
+                          {notif.title}
+                        </span>
+                        <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {new Date(notif.createdAt).toLocaleDateString('fr-FR')}{' '}
+                          {new Date(notif.createdAt).toLocaleTimeString('fr-FR', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                        {linkedReq && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                              linkedReq.status === 'terminee'
+                                ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                                : linkedReq.status === 'en_cours'
+                                ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300'
+                                : linkedReq.status === 'acceptee'
+                                ? 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300'
+                                : linkedReq.status === 'annulee' || linkedReq.status === 'refusee'
+                                ? 'bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300'
+                                : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                            }`}
+                          >
+                            {linkedReq.status.toUpperCase()}
+                          </span>
+                        )}
+                        {isAlerted && (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300">
+                            Prestataire alerté
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                        {notif.message}
+                      </p>
+
+                      {linkedReq && (
+                        <div className="flex items-center flex-wrap gap-3 text-[11px] text-slate-600 dark:text-slate-400">
+                          <span>
+                            <strong>Client :</strong> {linkedReq.clientName} (
+                            <span className="font-mono tabular-nums">
+                              +{linkedReq.clientPhone}
+                            </span>
+                            )
+                          </span>
+                          <span>·</span>
+                          <span>
+                            <strong>Prestataire :</strong> {linkedReq.partnerBusinessName} (
+                            <span className="font-mono tabular-nums">
+                              +{linkedReq.partnerPhone}
+                            </span>
+                            )
+                          </span>
+                          <span>·</span>
+                          <span>
+                            <strong>Zone :</strong> {linkedReq.niameyZone}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center flex-wrap gap-2 shrink-0">
+                      {linkedReq && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busyAlertReqId === linkedReq.id}
+                            onClick={() => void handleQuickAlertPartner(linkedReq, notif.id)}
+                            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#FF9800] hover:bg-[#F59E0B] text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>
+                              {busyAlertReqId === linkedReq.id
+                                ? 'Envoi...'
+                                : 'Alerter le prestataire'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAlertTarget({ req: linkedReq, notifId: notif.id });
+                              setAlertCustomNote('');
+                            }}
+                            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-semibold cursor-pointer whitespace-nowrap"
+                          >
+                            Alerte + note
+                          </button>
+
+                          <a
+                            href={getAdminToPartnerNewRequestAlertWhatsAppUrl(
+                              linkedReq,
+                              getServiceShortTitle(linkedReq.verticalId)
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>WhatsApp</span>
+                          </a>
+                        </>
+                      )}
+
+                      {!notif.read && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void markNotificationRead(effectiveAdmin.uid, notif.id, true)
+                          }
+                          className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                          Marquer lu
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
       )}
 
       {/* Onglet 1 : Dashboard */}
@@ -1505,16 +2176,47 @@ export const AdminSpace: React.FC = () => {
                       <p className="text-xs text-slate-600 dark:text-slate-400">
                         {p.bio || 'Aucune biographie renseignée.'}
                       </p>
+                      {(() => {
+                        const linkedPartnerUser = users.find((u) => u.uid === p.uid);
+                        return (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            E-mail de récupération :{' '}
+                            <span className="font-mono text-slate-700 dark:text-slate-300">
+                              {linkedPartnerUser?.recoveryEmail || 'Non renseigné'}
+                            </span>
+                          </p>
+                        );
+                      })()}
                     </div>
 
                     <div className="flex items-center flex-wrap gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() => openEditPartnerModal(p)}
-                        className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-lg flex items-center gap-1 cursor-pointer"
+                        className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-lg flex items-center gap-1 cursor-pointer whitespace-nowrap"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                         <span>Modifier</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const linkedPartnerUser = users.find((u) => u.uid === p.uid);
+                          openResetPasswordModal({
+                            uid: String(p.uid),
+                            role: 'partner',
+                            fullName: p.fullName || p.businessName,
+                            businessName: p.businessName,
+                            phone: p.phone,
+                            syntheticEmail: linkedPartnerUser?.syntheticEmail,
+                            recoveryEmail: linkedPartnerUser?.recoveryEmail,
+                          });
+                        }}
+                        className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-sky-800 dark:text-sky-300 bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 border border-sky-200 dark:border-sky-800 rounded-lg flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        <span>Réinitialiser MDP</span>
                       </button>
 
                       {p.status !== 'actif' && (
@@ -1946,7 +2648,7 @@ export const AdminSpace: React.FC = () => {
                             : 'Session active'}
                         </p>
                       </div>
-                      <div className="shrink-0 flex items-center gap-3">
+                      <div className="shrink-0 flex items-center flex-wrap gap-2">
                         <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 px-3 py-1.5 rounded-lg text-right">
                           <p className="font-bold text-slate-900 dark:text-slate-100">
                             {clientReqs.length} demande(s)
@@ -1955,8 +2657,25 @@ export const AdminSpace: React.FC = () => {
                         </div>
                         <button
                           type="button"
+                          onClick={() =>
+                            openResetPasswordModal({
+                              uid: client.uid,
+                              role: 'client',
+                              fullName: client.fullName,
+                              phone: client.phone,
+                              syntheticEmail: client.syntheticEmail,
+                              recoveryEmail: client.recoveryEmail,
+                            })
+                          }
+                          className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-sky-800 dark:text-sky-300 bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 border border-sky-200 dark:border-sky-800 rounded-lg flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          <span>Réinitialiser MDP</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setInspectingClient(client)}
-                          className="min-h-[38px] px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-lg cursor-pointer"
+                          className="min-h-[38px] px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-lg cursor-pointer whitespace-nowrap"
                         >
                           Voir profil &amp; avis
                         </button>
@@ -2194,61 +2913,103 @@ export const AdminSpace: React.FC = () => {
                   Aucune demande de prestation enregistrée.
                 </p>
               ) : (
-                requests.map((req) => (
-                  <div
-                    key={req.id}
-                    className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                  >
-                    <div className="space-y-1 max-w-2xl">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-slate-900 dark:text-slate-100">
-                          #{req.id} · {req.verticalId}
-                        </span>
-                        <span className="text-slate-400">·</span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full font-semibold ${
-                            req.status === 'terminee'
-                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
-                              : req.status === 'en_cours'
-                              ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300'
-                              : req.status === 'acceptee'
-                              ? 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300'
-                              : req.status === 'annulee'
-                              ? 'bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300'
-                              : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
-                          }`}
-                        >
-                          {req.status.toUpperCase()}
-                        </span>
-                        <span className="text-slate-400">·</span>
-                        <span className="bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded text-slate-700 dark:text-slate-300">
-                          {req.niameyZone}
-                        </span>
+                requests.map((req) => {
+                  const isAlerted = alertedRequestIds.has(req.id);
+                  return (
+                    <div
+                      key={req.id}
+                      className="py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="space-y-1 max-w-2xl">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-slate-900 dark:text-slate-100">
+                            #{req.id} · {getServiceShortTitle(req.verticalId)}
+                          </span>
+                          <span className="text-slate-400">·</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-semibold ${
+                              req.status === 'terminee'
+                                ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                                : req.status === 'en_cours'
+                                ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300'
+                                : req.status === 'acceptee'
+                                ? 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300'
+                                : req.status === 'annulee' || req.status === 'refusee'
+                                ? 'bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300'
+                                : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                            }`}
+                          >
+                            {req.status.toUpperCase()}
+                          </span>
+                          <span className="text-slate-400">·</span>
+                          <span className="bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded text-slate-700 dark:text-slate-300">
+                            {req.niameyZone}
+                          </span>
+                          {isAlerted && (
+                            <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-semibold">
+                              Prestataire alerté
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-slate-700 dark:text-slate-300">
+                          <strong>Client :</strong> {req.clientName} (+{req.clientPhone}) →{' '}
+                          <strong>Partenaire :</strong> {req.partnerBusinessName} (+{req.partnerPhone})
+                        </p>
+                        <p className="text-slate-500 dark:text-slate-400 italic">
+                          &quot;{req.description}&quot;
+                        </p>
                       </div>
-                      <p className="text-slate-700 dark:text-slate-300">
-                        <strong>Client :</strong> {req.clientName} (+{req.clientPhone}) →{' '}
-                        <strong>Partenaire :</strong> {req.partnerBusinessName}
-                      </p>
-                      <p className="text-slate-500 dark:text-slate-400 italic">
-                        &quot;{req.description}&quot;
-                      </p>
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
+                        <div className="text-left sm:text-right space-y-1">
+                          <p className="font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                            {req.declaredAmount
+                              ? `${req.declaredAmount.toLocaleString('fr-FR')} FCFA`
+                              : 'Non chiffré'}
+                          </p>
+                          <p className="text-[10px] text-slate-400 dark:text-slate-500 tabular-nums">
+                            {new Date(req.createdAt).toLocaleDateString('fr-FR')}{' '}
+                            {new Date(req.createdAt).toLocaleTimeString('fr-FR', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </p>
+                        </div>
+
+                        {(req.status === 'en_attente' ||
+                          req.status === 'acceptee' ||
+                          req.status === 'en_cours') && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busyAlertReqId === req.id}
+                              onClick={() => void handleQuickAlertPartner(req)}
+                              className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#FF9800] hover:bg-[#F59E0B] text-white font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>
+                                {busyAlertReqId === req.id
+                                  ? 'Envoi...'
+                                  : 'Alerter prestataire'}
+                              </span>
+                            </button>
+                            <a
+                              href={getAdminToPartnerNewRequestAlertWhatsAppUrl(
+                                req,
+                                getServiceShortTitle(req.verticalId)
+                              )}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>WhatsApp</span>
+                            </a>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                    <div className="shrink-0 text-right space-y-1">
-                      <p className="font-mono font-bold text-slate-900 dark:text-slate-100">
-                        {req.declaredAmount
-                          ? `${req.declaredAmount.toLocaleString('fr-FR')} FCFA`
-                          : 'Non chiffré'}
-                      </p>
-                      <p className="text-[10px] text-slate-400 dark:text-slate-500">
-                        {new Date(req.createdAt).toLocaleDateString('fr-FR')}{' '}
-                        {new Date(req.createdAt).toLocaleTimeString('fr-FR', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </p>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -2521,6 +3282,19 @@ export const AdminSpace: React.FC = () => {
                 </div>
               </div>
 
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Adresse e-mail de récupération (pour réinitialisation MDP)
+                </label>
+                <input
+                  type="email"
+                  placeholder="partenaire@gmail.com"
+                  value={newPartnerRecoveryEmail}
+                  onChange={(e) => setNewPartnerRecoveryEmail(e.target.value)}
+                  className={inputBaseClass}
+                />
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -2780,6 +3554,19 @@ export const AdminSpace: React.FC = () => {
                     <option value="suspendu">Suspendu</option>
                   </select>
                 </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Adresse e-mail de récupération (pour réinitialisation MDP)
+                </label>
+                <input
+                  type="email"
+                  placeholder="partenaire@gmail.com"
+                  value={editPartnerRecoveryEmail}
+                  onChange={(e) => setEditPartnerRecoveryEmail(e.target.value)}
+                  className={inputBaseClass}
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -3355,7 +4142,24 @@ export const AdminSpace: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex justify-end pt-3 border-t border-slate-200 dark:border-slate-800">
+            <div className="flex items-center justify-between flex-wrap gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() =>
+                  openResetPasswordModal({
+                    uid: inspectingClient.uid,
+                    role: 'client',
+                    fullName: inspectingClient.fullName,
+                    phone: inspectingClient.phone,
+                    syntheticEmail: inspectingClient.syntheticEmail,
+                    recoveryEmail: inspectingClient.recoveryEmail,
+                  })
+                }
+                className="min-h-[40px] px-4 py-2 bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-300 font-semibold rounded-xl text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Réinitialiser le mot de passe par e-mail</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setInspectingClient(null)}
@@ -3612,6 +4416,245 @@ export const AdminSpace: React.FC = () => {
                 >
                   {editingCategory ? 'Enregistrer' : 'Créer la catégorie'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modale d'alerte personnalisée au prestataire */}
+      {alertTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  Alerter {alertTarget.req.partnerBusinessName}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Demande #{alertTarget.req.id} · {alertTarget.req.clientName} ({alertTarget.req.niameyZone})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAlertTarget(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitCustomAlert} className="space-y-3.5 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
+                <p className="font-semibold text-slate-800 dark:text-slate-200">
+                  {getServiceShortTitle(alertTarget.req.verticalId)} · Urgence {alertTarget.req.urgency.toUpperCase()}
+                </p>
+                <p className="text-slate-600 dark:text-slate-400 italic">
+                  &quot;{alertTarget.req.description}&quot;
+                </p>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Message complémentaire pour le prestataire (optionnel)
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={250}
+                  placeholder="Ex: Merci de contacter le client dans les 15 prochaines minutes pour confirmer votre passage."
+                  value={alertCustomNote}
+                  onChange={(e) => setAlertCustomNote(e.target.value)}
+                  className={textareaBaseClass}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <a
+                  href={getAdminToPartnerNewRequestAlertWhatsAppUrl(
+                    alertTarget.req,
+                    getServiceShortTitle(alertTarget.req.verticalId),
+                    alertCustomNote
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[40px] px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg inline-flex items-center gap-1.5"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>WhatsApp direct</span>
+                </a>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAlertTarget(null)}
+                    className="min-h-[40px] px-3 py-2 text-slate-600 dark:text-slate-400 cursor-pointer"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={sendingPartnerAlert}
+                    className="min-h-[40px] px-4 py-2 bg-[#FF9800] hover:bg-[#F59E0B] text-white font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>
+                      {sendingPartnerAlert ? 'Envoi...' : 'Envoyer l’alerte'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modale de réinitialisation de mot de passe Client / Partenaire */}
+      {resetTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-start gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0">
+                  <KeyRound className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="text-[11px] font-semibold text-sky-700 dark:text-sky-400">
+                    Réinitialisation mot de passe ({resetTarget.role === 'partner' ? 'Partenaire' : 'Client'})
+                  </p>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    {resetTarget.businessName || resetTarget.fullName}
+                  </h3>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    +{resetTarget.phone}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResetTarget(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 text-xs space-y-1">
+              <p className="text-slate-600 dark:text-slate-300">
+                Identifiant Auth actuel :{' '}
+                <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                  {resetTarget.syntheticEmail || `${resetTarget.phone}@bukata.app`}
+                </span>
+              </p>
+              <p className="text-slate-600 dark:text-slate-300">
+                E-mail de récupération enregistré :{' '}
+                <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                  {resetTarget.recoveryEmail || 'Non renseigné'}
+                </span>
+              </p>
+            </div>
+
+            {(!resetTarget.syntheticEmail ||
+              resetTarget.syntheticEmail.toLowerCase().endsWith('@bukata.app')) && (
+              <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 p-3 text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  Si ce compte a été créé uniquement avec un numéro de téléphone (@bukata.app), l’e-mail
+                  saisi sera sauvegardé dans son dossier Firestore. L’envoi du lien Firebase côté client
+                  fonctionne uniquement si cette adresse correspond à son e-mail Firebase Auth (ex.
+                  compte Google ou e-mail réel).
+                </span>
+              </div>
+            )}
+
+            {resetError && (
+              <div className="rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 p-3 text-xs text-rose-800 dark:text-rose-200 leading-relaxed">
+                {resetError}
+              </div>
+            )}
+
+            {resetResult && (
+              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 p-3.5 text-xs text-emerald-900 dark:text-emerald-200 space-y-2.5">
+                <div className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">
+                      {resetResult.savedOnly
+                        ? 'Adresse e-mail de récupération enregistrée !'
+                        : 'Lien de réinitialisation envoyé !'}
+                    </p>
+                    <p className="text-[11px] mt-0.5">
+                      {resetResult.savedOnly ? (
+                        <>
+                          Adresse enregistrée :{' '}
+                          <span className="font-mono font-semibold">{resetResult.emailSentTo}</span>
+                        </>
+                      ) : (
+                        <>
+                          E-mail ciblé :{' '}
+                          <span className="font-mono font-semibold">{resetResult.emailSentTo}</span>.
+                          Une notification in-app et une entrée d’audit ont été créées.
+                        </>
+                      )}
+                    </p>
+                  </div>
+                </div>
+                {resetResult.whatsappUrl && (
+                  <a
+                    href={resetResult.whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[38px] px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg inline-flex items-center gap-1.5"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    <span>Notifier sur WhatsApp</span>
+                  </a>
+                )}
+              </div>
+            )}
+
+            <form onSubmit={handleSendPasswordResetEmail} className="space-y-3.5 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5 text-sky-600" />
+                  <span>Adresse e-mail de récupération / réinitialisation *</span>
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="client.ou.partenaire@gmail.com"
+                  value={resetEmailInput}
+                  onChange={(e) => setResetEmailInput(e.target.value)}
+                  className={inputBaseClass}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  disabled={resetSavingEmailOnly || resetSending || !resetEmailInput.trim()}
+                  onClick={handleSaveRecoveryEmailOnly}
+                  className="min-h-[38px] px-3 py-1.5 border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold rounded-lg cursor-pointer disabled:opacity-50"
+                >
+                  {resetSavingEmailOnly ? 'Enreg...' : 'Enregistrer l’e-mail'}
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setResetTarget(null)}
+                    className="min-h-[38px] px-3 py-2 text-slate-600 dark:text-slate-400 cursor-pointer"
+                  >
+                    Fermer
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={resetSending || resetSavingEmailOnly}
+                    className="min-h-[38px] px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{resetSending ? 'Envoi...' : 'Envoyer le lien'}</span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>

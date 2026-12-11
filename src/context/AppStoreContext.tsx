@@ -437,8 +437,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     // Synchroniser la demande avec Firestore si un partenaire actif correspond
     const firstSvc = servicesCatalog.find((s) => s.id === items[0].serviceId);
-    const partners = getVisiblePartnersForClient(firstSvc?.verticalId);
+    const matchingPartners = getVisiblePartnersForClient(firstSvc?.verticalId);
+    const partners =
+      matchingPartners.length > 0 ? matchingPartners : getVisiblePartnersForClient();
     if (partners.length > 0) {
+      const targetPartner = partners[0];
       const summaryText = items
         .map((i) => `${i.title} (x${i.quantity})`)
         .join(', ');
@@ -446,8 +449,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       try {
         await createServiceRequest({
           client: currentUser,
-          partnerId: partners[0].uid,
-          verticalId: partners[0].verticalId,
+          partnerId: targetPartner.uid,
+          verticalId: firstSvc?.verticalId || targetPartner.verticalId,
           description: desc.length >= 10 ? desc : `Demande de service : ${summaryText}`,
           urgency: params.urgency,
           niameyZone: params.location || NIAMEY_ZONES[0],

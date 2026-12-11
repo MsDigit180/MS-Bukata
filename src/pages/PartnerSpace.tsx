@@ -45,12 +45,15 @@ import {
   fetchPartnerWorkspaceFromFirestore,
   getCommissionSettings,
   getHoursElapsedSinceStart,
+  getNotificationsForUser,
   getPartnerById,
   getRequestsForUser,
   getReviewsForPartner,
   getServices,
   getZones,
   isRequestOverdue48h,
+  markNotificationRead,
+  subscribeNotificationsForUser,
   subscribePartners,
   subscribeRequestsForUser,
   subscribeReviews,
@@ -71,6 +74,7 @@ import {
   syncExistingFcmTokenIfPermitted,
 } from '../services/fcmService';
 import {
+  AppNotification,
   NIAMEY_ZONES,
   NiameyZoneDoc,
   PartnerAggregatedStats,
@@ -286,8 +290,13 @@ export const PartnerSpace: React.FC = () => {
   const [pushStatus, setPushStatus] = useState<PushStatusSummary | null>(null);
   const [pushBusy, setPushBusy] = useState(false);
   const [incomingAlertReq, setIncomingAlertReq] = useState<ServiceRequest | null>(null);
+  const [partnerNotifications, setPartnerNotifications] = useState<AppNotification[]>(() =>
+    effectivePartnerUid ? getNotificationsForUser(effectivePartnerUid) : []
+  );
   const knownRequestIdsRef = useRef<Set<string>>(new Set());
   const requestsStreamInitializedRef = useRef(false);
+  const knownPartnerNotifIdsRef = useRef<Set<string>>(new Set());
+  const partnerNotifInitRef = useRef(false);
 
   const syncFromMemoryCache = useCallback(() => {
     if (!effectivePartnerUid || !currentUser || currentUser.role !== 'partner') {
@@ -390,6 +399,34 @@ export const PartnerSpace: React.FC = () => {
       setZonesCatalog(zList);
     });
 
+    const unsubNotifs = subscribeNotificationsForUser(effectivePartnerUid, (notifs) => {
+      if (!partnerNotifInitRef.current) {
+        knownPartnerNotifIdsRef.current = new Set(notifs.map((n) => n.id));
+        partnerNotifInitRef.current = true;
+      } else {
+        const newlyUnreadAdminAlerts = notifs.filter(
+          (n) =>
+            !knownPartnerNotifIdsRef.current.has(n.id) &&
+            !n.read &&
+            n.title.startsWith('Alerte Admin')
+        );
+        for (const n of notifs) {
+          knownPartnerNotifIdsRef.current.add(n.id);
+        }
+        if (newlyUnreadAdminAlerts.length > 0) {
+          const newest = newlyUnreadAdminAlerts[0];
+          playPartnerAlertChime();
+          void showPartnerNativeNotification({
+            title: newest.title,
+            body: newest.message,
+            requestId: newest.requestId,
+            url: '/partenaire',
+          });
+        }
+      }
+      setPartnerNotifications(notifs);
+    });
+
     // Synchronisation FCM & écoute des messages foreground
     void (async () => {
       await syncExistingFcmTokenIfPermitted(currentUser);
@@ -421,6 +458,7 @@ export const PartnerSpace: React.FC = () => {
       unsubReviews();
       unsubServices();
       unsubZones();
+      unsubNotifs();
       unsubForegroundFcm();
       window.removeEventListener('bukata-db-updated', handleCacheUpdate);
     };
@@ -964,6 +1002,61 @@ export const PartnerSpace: React.FC = () => {
           </div>
         </div>
       </header>
+
+      {/* Alertes prioritaires envoyées par l'Administration MS-Bukata */}
+      {partnerNotifications.some((n) => !n.read && n.title.startsWith('Alerte')) && (
+        <div
+          role="status"
+          className="rounded-2xl border-2 border-[#FF9800] bg-amber-50 dark:bg-amber-950/40 p-4 space-y-2.5 shadow-sm"
+        >
+          {partnerNotifications
+            .filter((n) => !n.read && n.title.startsWith('Alerte'))
+            .slice(0, 3)
+            .map((notif) => (
+              <div
+                key={notif.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-[#FF9800] text-white flex items-center justify-center shrink-0">
+                    <ShieldAlert className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <p className="font-display font-bold text-sm text-[#1E293B] dark:text-amber-100">
+                      {notif.title}
+                    </p>
+                    <p className="text-[#1E293B] dark:text-amber-200 leading-relaxed">
+                      {notif.message}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('requests');
+                      setStatusFilter('all');
+                      if (notif.requestId) {
+                        setSearchQuery(notif.requestId);
+                      }
+                      void markNotificationRead(effectivePartnerUid, notif.id);
+                    }}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#FF9800] hover:bg-[#F59E0B] text-white font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    Voir la demande
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void markNotificationRead(effectivePartnerUid, notif.id)}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-[#1E293B] dark:text-amber-200 font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    Marquer lu
+                  </button>
+                </div>
+              </div>
+            ))}
+        </div>
+      )}
 
       {/* Alerte Push Temps Réel lors de l'arrivée d'une nouvelle demande assignée */}
       {incomingAlertReq && (
@@ -1942,12 +2035,27 @@ export const PartnerSpace: React.FC = () => {
               </div>
 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-                <p className="text-[11px] text-[#64748B] dark:text-slate-400">
-                  Téléphone enregistré :{' '}
-                  <span className="font-mono font-semibold text-[#1E293B] dark:text-slate-200">
-                    {formatNigerPhoneDisplay(partnerData.phone)}
-                  </span>
-                </p>
+                <div className="space-y-1 text-[11px] text-[#64748B] dark:text-slate-400">
+                  <p>
+                    Téléphone enregistré :{' '}
+                    <span className="font-mono font-semibold text-[#1E293B] dark:text-slate-200">
+                      {formatNigerPhoneDisplay(partnerData.phone)}
+                    </span>
+                  </p>
+                  <p>
+                    E-mail de récupération :{' '}
+                    <span className="font-mono font-semibold text-[#1E293B] dark:text-slate-200">
+                      {currentUser?.recoveryEmail || 'Non renseigné'}
+                    </span>{' '}
+                    <button
+                      type="button"
+                      onClick={() => setShowPasswordModal(true)}
+                      className="ml-1 text-[#0C74C9] dark:text-sky-400 font-semibold hover:underline cursor-pointer"
+                    >
+                      {currentUser?.recoveryEmail ? 'Modifier' : 'Ajouter'}
+                    </button>
+                  </p>
+                </div>
                 <button
                   type="submit"
                   disabled={isSavingProfile}
