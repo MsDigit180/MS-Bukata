@@ -112,7 +112,9 @@ export const LoginPage: React.FC = () => {
     try {
       if (mode === 'login') {
         const user = await loginWithPhone(phone, password);
-        routeByUserRole(user);
+        if (user && user.mustChangePassword !== true) {
+          routeByUserRole(user);
+        }
       } else {
         const user = await registerClient({
           phone,
@@ -632,27 +634,29 @@ export const LoginPage: React.FC = () => {
               </button>
             </div>
             <p className="text-xs text-[#64748B] leading-relaxed">
-              Entrez votre adresse e-mail de récupération associée à votre compte pour recevoir un
-              lien sécurisé. Si votre compte utilise uniquement un numéro de téléphone ou si vous
-              attendez un accès rapide, demandez un mot de passe temporaire aléatoire à
-              l’administration MS-Bukata.
+              Saisissez votre numéro de téléphone (<span className="font-mono">+227</span>) ou votre
+              adresse e-mail de récupération. Un mot de passe temporaire aléatoire (
+              <span className="font-mono">Buka-XXXXXXXX</span>, valable 24h) sera envoyé{' '}
+              <strong>directement par e-mail</strong> pour vous connecter sur{' '}
+              <span className="font-mono">/connexion</span>.
             </p>
 
             {resetSuccess ? (
               <div className="p-4 bg-[#EBF4FF] border border-[#0C74C9]/20 rounded-2xl space-y-2 text-xs text-[#1E293B]">
                 <p className="font-bold text-[#0C74C9]">
-                  E-mail de réinitialisation envoyé !
+                  Mot de passe temporaire envoyé !
                 </p>
                 <p>
-                  Un lien vient d’être envoyé à{' '}
+                  Votre mot de passe temporaire (<span className="font-mono font-semibold">Buka-...</span>) vient d’être envoyé par e-mail à{' '}
                   <strong className="font-mono bg-white px-2 py-0.5 rounded-md text-[#0C74C9] font-bold">
                     {resetSentEmail}
                   </strong>
                   .
                 </p>
                 <p className="text-[11px] text-[#64748B]">
-                  Consultez votre boîte de réception (ainsi que vos spams) pour choisir un nouveau
-                  mot de passe.
+                  Consultez votre boîte de réception (et vos spams), puis connectez-vous ici avec ce
+                  mot de passe temporaire : il vous sera immédiatement demandé de créer votre nouveau
+                  mot de passe personnel.
                 </p>
               </div>
             ) : (
@@ -682,14 +686,14 @@ export const LoginPage: React.FC = () => {
                 )}
                 <div>
                   <label className="block text-xs font-semibold text-[#1E293B] mb-1">
-                    Adresse e-mail de récupération
+                    Téléphone (+227) ou adresse e-mail du compte
                   </label>
                   <input
-                    type="email"
+                    type="text"
                     required
                     value={resetInput}
                     onChange={(e) => setResetInput(e.target.value)}
-                    placeholder="exemple@gmail.com"
+                    placeholder="96 11 22 33 ou exemple@gmail.com"
                     className="w-full min-h-[42px] px-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9]"
                   />
                 </div>
@@ -706,7 +710,7 @@ export const LoginPage: React.FC = () => {
                     disabled={resetLoading}
                     className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#0C74C9] hover:bg-[#0072CE] rounded-xl cursor-pointer disabled:opacity-50"
                   >
-                    {resetLoading ? 'Envoi...' : 'Envoyer le lien'}
+                    {resetLoading ? 'Envoi...' : 'Recevoir mon mot de passe temporaire'}
                   </button>
                 </div>
               </form>

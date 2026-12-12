@@ -2,13 +2,13 @@ import {
   EmailAuthProvider,
   createUserWithEmailAndPassword,
   reauthenticateWithCredential,
-  sendPasswordResetEmail,
   signOut as firebaseSignOut,
   updatePassword,
 } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocFromServer,
@@ -61,9 +61,14 @@ import {
   secondaryPartnerAuth,
 } from './firebaseClient';
 import {
+  clearPasswordResetDirectoryForUser,
+  issueTempPasswordAndSendEmail,
+  sendTransactionalEmail,
+  syncPasswordResetDirectoryForUser,
+} from './emailActions';
+import {
   getAdminToPartnerNewRequestAlertText,
   getAdminToPartnerNewRequestAlertWhatsAppUrl,
-  getAdminToUserPasswordResetWhatsAppUrl,
 } from '../utils/whatsapp';
 
 function stripUndefined<T extends object>(obj: T): T {
@@ -666,6 +671,21 @@ export async function initFirestoreConfiguration(
       }
 
       await refreshAllMemoryCacheFromFirestore();
+
+      if (isAdminUser && memoryState.users.length > 0) {
+        Promise.all(
+          memoryState.users.map((u) =>
+            syncPasswordResetDirectoryForUser({
+              uid: u.uid,
+              phone: u.phone,
+              syntheticEmail: u.syntheticEmail,
+              recoveryEmail: u.recoveryEmail,
+              fullName: u.fullName,
+              role: u.role,
+            })
+          )
+        ).catch(() => {});
+      }
     } catch (err) {
       lastInitError = err instanceof Error ? err.message : String(err);
       console.warn('Initialisation configuration Firestore :', err);
@@ -1690,6 +1710,15 @@ export async function createPartnerByAdmin(params: {
     metadata: { businessName, verticalId, initialStatus, phone: normalizedPhone },
   });
 
+  await syncPasswordResetDirectoryForUser({
+    uid: newUserDoc.uid,
+    phone: newUserDoc.phone,
+    syntheticEmail: newUserDoc.syntheticEmail,
+    recoveryEmail: newUserDoc.recoveryEmail,
+    fullName: newUserDoc.fullName,
+    role: newUserDoc.role,
+  }).catch(() => {});
+
   memoryState.users.push(newUserDoc);
   memoryState.partners.unshift(newPartnerDoc);
   notifyLocalListeners();
@@ -1864,6 +1893,18 @@ export async function updatePartnerByAdmin(
     targetId: partnerId,
     details: `Compte partenaire "${updatedPartner.businessName}" mis à jour (${updatedPartner.status}, commission: ${cleanCommission ?? 'défaut'}%).`,
   });
+
+  const syncedUser = memoryState.users.find((u) => u.uid === partnerId);
+  if (syncedUser) {
+    await syncPasswordResetDirectoryForUser({
+      uid: syncedUser.uid,
+      phone: syncedUser.phone,
+      syntheticEmail: syncedUser.syntheticEmail,
+      recoveryEmail: syncedUser.recoveryEmail,
+      fullName: syncedUser.fullName,
+      role: syncedUser.role,
+    }).catch(() => {});
+  }
 
   memoryState.partners[idx] = updatedPartner;
   notifyLocalListeners();
@@ -3122,6 +3163,15 @@ export async function createAdminByAdmin(params: {
     metadata: { adminId: newUid, email: displayEmail, phone: normalizedPhone },
   });
 
+  await syncPasswordResetDirectoryForUser({
+    uid: newUserDoc.uid,
+    phone: newUserDoc.phone,
+    syntheticEmail: newUserDoc.syntheticEmail,
+    recoveryEmail: newUserDoc.recoveryEmail,
+    fullName: newUserDoc.fullName,
+    role: newUserDoc.role,
+  }).catch(() => {});
+
   memoryState.users = [newUserDoc, ...memoryState.users.filter((u) => u.uid !== newUid)];
   memoryState.admins = [newAdminDoc, ...memoryState.admins.filter((a) => a.uid !== newUid)];
   notifyLocalListeners();
@@ -3258,6 +3308,18 @@ export async function updateAdminByAdmin(
     details: `Compte administrateur "${updatedAdmin.fullName}" mis à jour.`,
   });
 
+  const syncedAdminUser = memoryState.users.find((u) => u.uid === adminId);
+  if (syncedAdminUser) {
+    await syncPasswordResetDirectoryForUser({
+      uid: syncedAdminUser.uid,
+      phone: syncedAdminUser.phone,
+      syntheticEmail: syncedAdminUser.syntheticEmail,
+      recoveryEmail: syncedAdminUser.recoveryEmail,
+      fullName: syncedAdminUser.fullName,
+      role: syncedAdminUser.role,
+    }).catch(() => {});
+  }
+
   memoryState.admins[idx] = updatedAdmin;
   notifyLocalListeners();
   return updatedAdmin;
@@ -3374,6 +3436,15 @@ export async function registerNewClientProfile(params: {
     details: `Nouveau compte client enregistré (${newUser.phone}, quartier: ${newUser.niameyZone || 'N/A'}).`,
   });
 
+  await syncPasswordResetDirectoryForUser({
+    uid: newUser.uid,
+    phone: newUser.phone,
+    syntheticEmail: newUser.syntheticEmail,
+    recoveryEmail: newUser.recoveryEmail,
+    fullName: newUser.fullName,
+    role: newUser.role,
+  }).catch(() => {});
+
   return newUser;
 }
 
@@ -3448,6 +3519,15 @@ export async function updateSelfRecoveryEmail(
   } else {
     memoryState.users.push(updatedUser);
   }
+  await syncPasswordResetDirectoryForUser({
+    uid: updatedUser.uid,
+    phone: updatedUser.phone,
+    syntheticEmail: updatedUser.syntheticEmail,
+    recoveryEmail: updatedUser.recoveryEmail,
+    fullName: updatedUser.fullName,
+    role: updatedUser.role,
+  }).catch(() => {});
+
   localStorage.setItem('msbukata_session', JSON.stringify(updatedUser));
   notifyLocalListeners();
   return updatedUser;
@@ -3496,114 +3576,20 @@ export async function saveUserRecoveryEmailByAdmin(params: {
     handleFirestoreError(e, OperationType.UPDATE, `users/${targetUid}`);
   }
 
+  const syncedUser = memoryState.users.find((u) => u.uid === targetUid);
+  if (syncedUser) {
+    await syncPasswordResetDirectoryForUser({
+      uid: syncedUser.uid,
+      phone: syncedUser.phone,
+      syntheticEmail: syncedUser.syntheticEmail,
+      recoveryEmail: syncedUser.recoveryEmail,
+      fullName: syncedUser.fullName,
+      role: syncedUser.role,
+    }).catch(() => {});
+  }
+
   notifyLocalListeners();
   return cleanEmail;
-}
-
-export async function adminSendUserPasswordResetEmail(params: {
-  adminUser: UserProfile;
-  targetUid: string;
-  targetRole: 'client' | 'partner';
-  targetName: string;
-  targetPhone: string;
-  recoveryEmail: string;
-}): Promise<{ emailSentTo: string; whatsappUrl: string }> {
-  const { adminUser, targetUid, targetRole, targetName, targetPhone, recoveryEmail } = params;
-  if (adminUser.role !== 'admin' || !auth.currentUser) {
-    throw new Error('Accès refusé : réservé à l’administrateur.');
-  }
-
-  const cleanEmail = await saveUserRecoveryEmailByAdmin({
-    adminUser,
-    targetUid,
-    targetRole,
-    targetName,
-    targetPhone,
-    recoveryEmail,
-  });
-
-  try {
-    await sendPasswordResetEmail(auth, cleanEmail);
-  } catch (err: unknown) {
-    const code = (err as { code?: string })?.code;
-    if (code === 'auth/user-not-found') {
-      throw new Error(
-        `L'adresse "${cleanEmail}" a bien été enregistrée comme e-mail de récupération, mais aucun compte Firebase Auth n'utilise cet e-mail comme identifiant de connexion (compte créé par téléphone @bukata.app).`
-      );
-    }
-    if (code === 'auth/invalid-email') {
-      throw new Error('Adresse e-mail invalide.');
-    }
-    if (code === 'auth/too-many-requests') {
-      throw new Error('Trop de demandes d’envoi. Veuillez patienter quelques minutes.');
-    }
-    if (code === 'auth/operation-not-allowed') {
-      throw new Error(
-        'La réinitialisation par e-mail n’est pas activée dans Firebase Authentication.'
-      );
-    }
-    throw new Error(
-      err instanceof Error
-        ? err.message
-        : 'Impossible d’envoyer l’e-mail de réinitialisation via Firebase.'
-    );
-  }
-
-  const now = new Date().toISOString();
-  const notifId = `notif-pwd-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const roleLabel = targetRole === 'partner' ? 'partenaire' : 'client';
-  const notifDoc: AppNotification = stripUndefined<AppNotification>({
-    id: notifId,
-    recipientId: targetUid,
-    senderId: auth.currentUser.uid,
-    title: 'Réinitialisation de mot de passe',
-    message: `L’administration MS-Bukata a envoyé un lien de réinitialisation de mot de passe à ${cleanEmail}. Consultez votre boîte mail (et vos spams).`.slice(
-      0,
-      500
-    ),
-    whatsappPhone: normalizeNigerPhone(targetPhone).slice(0, 20),
-    read: false,
-    createdAt: now,
-  });
-
-  try {
-    await setDoc(doc(db, 'notifications', notifId), notifDoc);
-    memoryState.notifications.unshift(notifDoc);
-  } catch (e) {
-    console.warn('Notification in-app réinitialisation non enregistrée :', e);
-  }
-
-  await recordAuditLog({
-    actor: adminUser,
-    action: 'RESET_USER_PASSWORD_EMAIL',
-    targetCollection: 'users',
-    targetId: targetUid,
-    details: `E-mail de réinitialisation envoyé à ${cleanEmail} pour le ${roleLabel} "${targetName}".`.slice(
-      0,
-      500
-    ),
-  });
-
-  await createLogEntry({
-    action: 'REINITIALISATION_MOT_DE_PASSE_EMAIL',
-    actorUid: auth.currentUser.uid,
-    actorName: adminUser.fullName,
-    actorRole: 'admin',
-    targetCollection: 'users',
-    targetId: targetUid,
-    details: `Lien de réinitialisation envoyé à ${cleanEmail} (${roleLabel} : ${targetName}).`.slice(
-      0,
-      500
-    ),
-    metadata: { targetRole, emailSentTo: cleanEmail },
-  });
-
-  notifyLocalListeners();
-
-  return {
-    emailSentTo: cleanEmail,
-    whatsappUrl: getAdminToUserPasswordResetWhatsAppUrl(targetPhone, targetName, cleanEmail),
-  };
 }
 
 export interface AdminTempPasswordResult {
@@ -3614,6 +3600,41 @@ export interface AdminTempPasswordResult {
   emailNote: string;
   mailtoUrl: string;
   whatsappUrl: string;
+  messageId?: string;
+}
+
+export async function sendTransactionalEmailByAdmin(params: {
+  adminUser: UserProfile;
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+}): Promise<{ success: boolean; messageId: string; to: string }> {
+  const { adminUser, to, subject, text, html } = params;
+  if (adminUser.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  const cleanTo = validateDeliverableRecoveryEmail(to);
+  const result = await sendTransactionalEmail({
+    to: cleanTo,
+    subject,
+    text,
+    html,
+  });
+
+  await recordAuditLog({
+    actor: adminUser,
+    action: 'SEND_TRANSACTIONAL_EMAIL',
+    targetCollection: 'notifications',
+    targetId: result.messageId || cleanTo,
+    details: `E-mail transactionnel envoyé via relais Brevo à ${cleanTo} : "${subject.trim()}".`.slice(
+      0,
+      500
+    ),
+  });
+
+  return result;
 }
 
 export async function adminIssueTempPasswordByAdmin(params: {
@@ -3630,52 +3651,17 @@ export async function adminIssueTempPasswordByAdmin(params: {
   }
 
   const cleanEmail = validateDeliverableRecoveryEmail(recoveryEmail);
-  const idToken = await auth.currentUser.getIdToken();
+  const appBaseUrl =
+    typeof window !== 'undefined' ? window.location.origin : 'https://swift-chord-3smzh.web.app';
 
-  let response: globalThis.Response;
-  try {
-    response = await fetch('/api/admin/issue-temp-password', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
-      body: JSON.stringify({
-        targetUid,
-        targetRole,
-        targetName,
-        targetPhone,
-        recoveryEmail: cleanEmail,
-      }),
-    });
-  } catch {
-    throw new Error(
-      'Impossible de joindre le serveur API (/api/admin/issue-temp-password). Vérifiez votre connexion ou rechargez la page.'
-    );
-  }
-
-  const rawBody = await response.text().catch(() => '');
-  let payload: Partial<AdminTempPasswordResult> & { error?: string; code?: string } = {};
-  if (rawBody) {
-    try {
-      payload = JSON.parse(rawBody) as Partial<AdminTempPasswordResult> & {
-        error?: string;
-        code?: string;
-      };
-    } catch {
-      payload = {};
-    }
-  }
-
-  if (!response.ok) {
-    const fallbackMsg =
-      response.status === 404 || response.status === 405
-        ? `Le serveur API n’a pas répondu sur cette URL (HTTP ${response.status}). Utilisez l’URL de développement ou redéployez le serveur.`
-        : `Impossible de générer le mot de passe temporaire sur le serveur (HTTP ${response.status}).`;
-    const err = new Error(payload.error || fallbackMsg) as Error & { code?: string };
-    if (payload.code) err.code = payload.code;
-    throw err;
-  }
+  const result = await issueTempPasswordAndSendEmail({
+    targetUid,
+    targetRole,
+    targetName,
+    targetPhone,
+    recoveryEmail: cleanEmail,
+    appBaseUrl,
+  });
 
   const userIdx = memoryState.users.findIndex((u) => u.uid === targetUid);
   if (userIdx >= 0) {
@@ -3685,17 +3671,10 @@ export async function adminIssueTempPasswordByAdmin(params: {
       mustChangePassword: true,
     };
   }
+  await refreshAllMemoryCacheFromFirestore().catch(() => {});
   notifyLocalListeners();
 
-  return {
-    tempPassword: payload.tempPassword || '',
-    loginIdentifier: payload.loginIdentifier || targetPhone,
-    emailSentTo: payload.emailSentTo || cleanEmail,
-    emailDispatched: Boolean(payload.emailDispatched),
-    emailNote: payload.emailNote || '',
-    mailtoUrl: payload.mailtoUrl || '',
-    whatsappUrl: payload.whatsappUrl || '',
-  };
+  return result;
 }
 
 export async function completeForcedPasswordChange(params: {
@@ -3743,15 +3722,33 @@ export async function completeForcedPasswordChange(params: {
   try {
     await updateDoc(doc(db, 'users', user.uid), {
       mustChangePassword: false,
+      tempPasswordHash: deleteField(),
+      tempPasswordExpiresAt: deleteField(),
     });
   } catch (e) {
     handleFirestoreError(e, OperationType.UPDATE, `users/${user.uid}`);
   }
 
+  const {
+    tempPasswordHash: _ignoredHash,
+    tempPasswordExpiresAt: _ignoredExp,
+    ...restUser
+  } = user;
+
   const updatedUser: UserProfile = {
-    ...user,
+    ...restUser,
     mustChangePassword: false,
   };
+
+  await clearPasswordResetDirectoryForUser({
+    uid: updatedUser.uid,
+    phone: updatedUser.phone,
+    syntheticEmail: updatedUser.syntheticEmail,
+    recoveryEmail: updatedUser.recoveryEmail,
+    fullName: updatedUser.fullName,
+    role: updatedUser.role,
+  }).catch(() => {});
+
   const idx = memoryState.users.findIndex((u) => u.uid === user.uid);
   if (idx >= 0) {
     memoryState.users[idx] = updatedUser;

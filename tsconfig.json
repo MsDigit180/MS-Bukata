@@ -24,5 +24,6 @@
     },
     "allowImportingTsExtensions": true,
     "noEmit": true
-  }
+  },
+  "exclude": ["functions", "dist", "dev-dist", "node_modules"]
 }

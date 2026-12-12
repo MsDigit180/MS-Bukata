@@ -5,7 +5,7 @@ import { MobileAppShell } from './components/mobile/MobileAppShell';
 import { RoleGuard } from './components/RoleGuard';
 import { ForcePasswordChangeGate } from './components/ForcePasswordChangeGate';
 import { AppStoreProvider } from './context/AppStoreContext';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { LanguageProvider } from './context/LanguageContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ClientSpace } from './pages/ClientSpace';
@@ -45,6 +45,111 @@ const ArchitectureDocsPage = lazyImportWithRetry(() =>
   }))
 );
 
+const AppRoutes: React.FC = () => {
+  const { currentUser, pendingTempReset, isAuthReady } = useAuth();
+
+  const mustForcePasswordChange =
+    (isAuthReady && currentUser?.mustChangePassword === true) ||
+    pendingTempReset !== null;
+
+  if (mustForcePasswordChange) {
+    return (
+      <div className="min-h-screen bg-[#EEF2F6] dark:bg-slate-950">
+        <ForcePasswordChangeGate />
+      </div>
+    );
+  }
+
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-[#EEF2F6] text-xs text-[#64748B] font-medium">
+          Chargement de MS-Bukata...
+        </div>
+      }
+    >
+      <Routes>
+        {/* Shell PWA Mobile-First principal */}
+        <Route path="/" element={<MobileAppShell />} />
+        <Route path="/accueil" element={<MobileAppShell />} />
+        <Route path="/reservations" element={<MobileAppShell />} />
+        <Route path="/offres" element={<MobileAppShell />} />
+
+        {/* Routes secondaires & espaces métiers */}
+        <Route
+          path="/services"
+          element={
+            <MobileAppShell>
+              <ServicesCatalogPage />
+            </MobileAppShell>
+          }
+        />
+        <Route path="/filieres" element={<Navigate to="/services" replace />} />
+        <Route
+          path="/cgu"
+          element={
+            <Layout>
+              <TermsPage />
+            </Layout>
+          }
+        />
+        <Route path="/connexion" element={<LoginPage />} />
+        <Route
+          path="/offline"
+          element={
+            <Layout>
+              <OfflinePage />
+            </Layout>
+          }
+        />
+
+        <Route
+          path="/client"
+          element={
+            <MobileAppShell>
+              <RoleGuard allowedRoles={['client']}>
+                <ClientSpace />
+              </RoleGuard>
+            </MobileAppShell>
+          }
+        />
+        <Route
+          path="/partenaire"
+          element={
+            <Layout>
+              <RoleGuard allowedRoles={['partner']}>
+                <PartnerSpace />
+              </RoleGuard>
+            </Layout>
+          }
+        />
+        <Route
+          path="/admin"
+          element={
+            <Layout>
+              <RoleGuard allowedRoles={['admin']}>
+                <AdminSpace />
+              </RoleGuard>
+            </Layout>
+          }
+        />
+        <Route
+          path="/admin/architecture"
+          element={
+            <Layout>
+              <RoleGuard allowedRoles={['admin']}>
+                <ArchitectureDocsPage />
+              </RoleGuard>
+            </Layout>
+          }
+        />
+
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
+  );
+};
+
 export function App() {
   return (
     <BrowserRouter>
@@ -52,93 +157,7 @@ export function App() {
         <ThemeProvider>
           <LanguageProvider>
             <AppStoreProvider>
-              <ForcePasswordChangeGate />
-              <Suspense
-                fallback={
-                  <div className="min-h-screen flex items-center justify-center bg-[#EEF2F6] text-xs text-[#64748B] font-medium">
-                    Chargement de MS-Bukata...
-                  </div>
-                }
-              >
-                <Routes>
-                  {/* Shell PWA Mobile-First principal */}
-                  <Route path="/" element={<MobileAppShell />} />
-                  <Route path="/accueil" element={<MobileAppShell />} />
-                  <Route path="/reservations" element={<MobileAppShell />} />
-                  <Route path="/offres" element={<MobileAppShell />} />
-
-                  {/* Routes secondaires & espaces métiers */}
-                  <Route
-                    path="/services"
-                    element={
-                      <MobileAppShell>
-                        <ServicesCatalogPage />
-                      </MobileAppShell>
-                    }
-                  />
-                  <Route path="/filieres" element={<Navigate to="/services" replace />} />
-                  <Route
-                    path="/cgu"
-                    element={
-                      <Layout>
-                        <TermsPage />
-                      </Layout>
-                    }
-                  />
-                  <Route path="/connexion" element={<LoginPage />} />
-                  <Route
-                    path="/offline"
-                    element={
-                      <Layout>
-                        <OfflinePage />
-                      </Layout>
-                    }
-                  />
-
-                  <Route
-                    path="/client"
-                    element={
-                      <MobileAppShell>
-                        <RoleGuard allowedRoles={['client']}>
-                          <ClientSpace />
-                        </RoleGuard>
-                      </MobileAppShell>
-                    }
-                  />
-                  <Route
-                    path="/partenaire"
-                    element={
-                      <Layout>
-                        <RoleGuard allowedRoles={['partner']}>
-                          <PartnerSpace />
-                        </RoleGuard>
-                      </Layout>
-                    }
-                  />
-                  <Route
-                    path="/admin"
-                    element={
-                      <Layout>
-                        <RoleGuard allowedRoles={['admin']}>
-                          <AdminSpace />
-                        </RoleGuard>
-                      </Layout>
-                    }
-                  />
-                  <Route
-                    path="/admin/architecture"
-                    element={
-                      <Layout>
-                        <RoleGuard allowedRoles={['admin']}>
-                          <ArchitectureDocsPage />
-                        </RoleGuard>
-                      </Layout>
-                    }
-                  />
-
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
-              </Suspense>
+              <AppRoutes />
             </AppStoreProvider>
           </LanguageProvider>
         </ThemeProvider>

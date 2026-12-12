@@ -14,6 +14,8 @@
         "niameyZone": { "type": "string", "maxLength": 100 },
         "gpsLocation": { "type": "object" },
         "mustChangePassword": { "type": "boolean" },
+        "tempPasswordHash": { "type": "string", "maxLength": 128 },
+        "tempPasswordExpiresAt": { "type": "string", "format": "date-time", "maxLength": 64 },
         "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["uid", "phone", "syntheticEmail", "fullName", "role", "createdAt"]
@@ -259,6 +261,26 @@
         "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["id", "action", "actorUid", "actorName", "actorRole", "targetCollection", "targetId", "details", "createdAt"]
+    },
+    "PasswordReset": {
+      "title": "PasswordReset",
+      "description": "SHA-256 temporary password reset lookup and expiration tracking (24h TTL) keyed by identifier hash.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "syntheticEmail": { "type": "string", "maxLength": 120 },
+        "recoveryEmail": { "type": "string", "maxLength": 120 },
+        "fullName": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["client", "partner", "admin"] },
+        "tempPasswordHash": { "type": "string", "maxLength": 128 },
+        "tempPasswordExpiresAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "mustChangePassword": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "uid", "phone", "syntheticEmail", "fullName", "role", "mustChangePassword", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -317,6 +339,10 @@
     "/logs/{logId}": {
       "schema": { "$ref": "#/entities/Log" },
       "description": "Immutable audit and traceability logs collection for critical system, admin, and partner actions."
+    },
+    "/passwordResets/{resetId}": {
+      "schema": { "$ref": "#/entities/PasswordReset" },
+      "description": "SHA-256 temporary password reset lookup and 24h expiration records keyed by identifier hash."
     }
   }
 }

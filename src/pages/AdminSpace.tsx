@@ -44,8 +44,12 @@ import { useTheme } from '../context/ThemeContext';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import { D3CategoryComparisonChart } from '../components/D3CategoryComparisonChart';
 import {
+  getRelayConfig,
+  resetRelayUrlOverride,
+  saveRelayUrlOverride,
+} from '../services/emailActions';
+import {
   adminIssueTempPasswordByAdmin,
-  adminSendUserPasswordResetEmail,
   AdminTempPasswordResult,
   createAdminByAdmin,
   createPartnerByAdmin,
@@ -83,6 +87,7 @@ import {
   revokeAdminByAdmin,
   saveUserRecoveryEmailByAdmin,
   sendPartnerAlertFromAdmin,
+  sendTransactionalEmailByAdmin,
   subscribeAdmins,
   subscribeAuditLogs,
   subscribeLogs,
@@ -192,6 +197,17 @@ export const AdminSpace: React.FC = () => {
   const knownAdminNotifIdsRef = useRef<Set<string>>(new Set());
   const notifStreamInitRef = useRef(false);
 
+  // Envoi d'e-mail transactionnel Brevo (Cloud Function v2)
+  const [txEmailTo, setTxEmailTo] = useState('');
+  const [txEmailSubject, setTxEmailSubject] = useState('');
+  const [txEmailMessage, setTxEmailMessage] = useState('');
+  const [txEmailSending, setTxEmailSending] = useState(false);
+  const [txEmailError, setTxEmailError] = useState<string | null>(null);
+  const [txEmailSuccess, setTxEmailSuccess] = useState<string | null>(null);
+  const [showRelayConfig, setShowRelayConfig] = useState(false);
+  const [relayUrlInput, setRelayUrlInput] = useState(() => getRelayConfig().relayUrl);
+  const [relaySecretInput, setRelaySecretInput] = useState(() => getRelayConfig().relaySecret);
+
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [zonesDocs, setZonesDocs] = useState<NiameyZoneDoc[]>(() => getZones());
   const [inspectingClient, setInspectingClient] = useState<UserProfile | null>(null);
@@ -265,7 +281,6 @@ export const AdminSpace: React.FC = () => {
   const [resetResult, setResetResult] = useState<
     | ({ kind: 'temp_password' } & AdminTempPasswordResult)
     | { kind: 'saved_only'; emailSentTo: string; whatsappUrl: string }
-    | { kind: 'link_sent'; emailSentTo: string; whatsappUrl: string }
     | null
   >(null);
 
@@ -1030,6 +1045,40 @@ export const AdminSpace: React.FC = () => {
     }
   };
 
+  const handleSendTransactionalEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (txEmailSending) return;
+    setTxEmailError(null);
+    setTxEmailSuccess(null);
+    setTxEmailSending(true);
+    try {
+      const escapedBody = txEmailMessage
+        .trim()
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\n/g, '<br />');
+      const res = await sendTransactionalEmailByAdmin({
+        adminUser: effectiveAdmin,
+        to: txEmailTo,
+        subject: txEmailSubject,
+        text: txEmailMessage,
+        html: `<div style="font-family:Arial,sans-serif;max-width:540px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;color:#1e293b;"><h2 style="margin:0 0 12px;color:#0c74c9;">MS-Bukata — Niamey</h2><p style="font-size:14px;line-height:1.6;">${escapedBody}</p></div>`,
+      });
+      setTxEmailSuccess(`E-mail envoyé avec succès à ${res.to} (ID : ${res.messageId}).`);
+      setTxEmailSubject('');
+      setTxEmailMessage('');
+    } catch (err) {
+      setTxEmailError(
+        err instanceof Error
+          ? err.message
+          : 'Impossible d’envoyer l’e-mail via Brevo SMTP.'
+      );
+    } finally {
+      setTxEmailSending(false);
+    }
+  };
+
   const handleSendTempPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetTarget || resetSending) return;
@@ -1068,44 +1117,6 @@ export const AdminSpace: React.FC = () => {
         err instanceof Error
           ? err.message
           : 'Impossible de générer le mot de passe temporaire.'
-      );
-    } finally {
-      setResetSending(false);
-    }
-  };
-
-  const handleSendPasswordResetEmail = async () => {
-    if (!resetTarget || resetSending) return;
-    setResetError(null);
-    setResetResult(null);
-    setResetSending(true);
-    try {
-      const result = await adminSendUserPasswordResetEmail({
-        adminUser: effectiveAdmin,
-        targetUid: resetTarget.uid,
-        targetRole: resetTarget.role,
-        targetName: resetTarget.businessName || resetTarget.fullName,
-        targetPhone: resetTarget.phone,
-        recoveryEmail: resetEmailInput,
-      });
-      setResetTarget((prev) => (prev ? { ...prev, recoveryEmail: result.emailSentTo } : null));
-      setInspectingClient((prev) =>
-        prev && prev.uid === resetTarget.uid ? { ...prev, recoveryEmail: result.emailSentTo } : prev
-      );
-      setResetResult({
-        kind: 'link_sent',
-        ...result,
-      });
-      setBanner({
-        type: 'success',
-        text: `Lien de réinitialisation Firebase envoyé à ${result.emailSentTo}.`,
-      });
-      loadAdminData();
-    } catch (err) {
-      setResetError(
-        err instanceof Error
-          ? err.message
-          : 'Impossible d’envoyer le lien de réinitialisation.'
       );
     } finally {
       setResetSending(false);
@@ -1914,6 +1925,171 @@ export const AdminSpace: React.FC = () => {
                 );
               })
             )}
+          </div>
+
+          {/* Formulaire d'envoi d'e-mail transactionnel via Cloud Function v2 & Brevo SMTP */}
+          <div className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0">
+                  <Mail className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Envoyer un e-mail transactionnel (Brevo via Google Apps Script)
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Envoi direct via votre relais Google Apps Script connecté à Brevo SMTP (plan gratuit Spark).
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRelayConfig((v) => !v)}
+                className="min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700"
+              >
+                {showRelayConfig ? 'Masquer config relais' : 'Configurer URL relais'}
+              </button>
+            </div>
+
+            {showRelayConfig && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-3.5 space-y-2.5 text-xs">
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Dans Google Apps Script, vérifiez que le déploiement Web App est réglé sur{' '}
+                  <strong>« Exécuter en tant que : Moi »</strong> et{' '}
+                  <strong>« Qui a accès : Tout le monde » (Anyone)</strong>. Sinon, Google renvoie une erreur HTTP 401 bloquée par le navigateur.
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                  <div className="md:col-span-2">
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      URL Web App (/exec)
+                    </label>
+                    <input
+                      type="url"
+                      value={relayUrlInput}
+                      onChange={(e) => setRelayUrlInput(e.target.value)}
+                      placeholder="https://script.google.com/macros/s/.../exec"
+                      className={inputBaseClass}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Secret relais
+                    </label>
+                    <input
+                      type="text"
+                      value={relaySecretInput}
+                      onChange={(e) => setRelaySecretInput(e.target.value)}
+                      placeholder="bukata-secret-2026"
+                      className={inputBaseClass}
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetRelayUrlOverride();
+                      const defaults = getRelayConfig();
+                      setRelayUrlInput(defaults.relayUrl);
+                      setRelaySecretInput(defaults.relaySecret);
+                      setTxEmailError(null);
+                      setTxEmailSuccess('URL du relais réinitialisée sur la valeur par défaut.');
+                    }}
+                    className="min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-semibold cursor-pointer"
+                  >
+                    Réinitialiser
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTxEmailError(null);
+                      setTxEmailSuccess(null);
+                      try {
+                        const saved = saveRelayUrlOverride(relayUrlInput, relaySecretInput);
+                        setTxEmailSuccess(`URL du relais enregistrée : ${saved}`);
+                      } catch (err) {
+                        setTxEmailError(
+                          err instanceof Error ? err.message : 'URL de relais invalide.'
+                        );
+                      }
+                    }}
+                    className="min-h-[34px] px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold cursor-pointer"
+                  >
+                    Enregistrer l’URL
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {txEmailError && (
+              <div className="rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 p-3 text-xs text-rose-800 dark:text-rose-200">
+                {txEmailError}
+              </div>
+            )}
+
+            {txEmailSuccess && (
+              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 p-3 text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>{txEmailSuccess}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSendTransactionalEmail} className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Destinataire (e-mail) *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={txEmailTo}
+                  onChange={(e) => setTxEmailTo(e.target.value)}
+                  placeholder="client.ou.partenaire@gmail.com"
+                  className={inputBaseClass}
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Objet *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={200}
+                  value={txEmailSubject}
+                  onChange={(e) => setTxEmailSubject(e.target.value)}
+                  placeholder="Ex : Confirmation de votre dossier MS-Bukata"
+                  className={inputBaseClass}
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Message *
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={txEmailMessage}
+                  onChange={(e) => setTxEmailMessage(e.target.value)}
+                  placeholder="Rédigez le message à transmettre par e-mail..."
+                  className={textareaBaseClass}
+                />
+              </div>
+
+              <div className="md:col-span-2 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={txEmailSending}
+                  className="min-h-[40px] px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{txEmailSending ? 'Envoi en cours...' : 'Envoyer l’e-mail'}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </section>
       )}
@@ -4607,10 +4783,12 @@ export const AdminSpace: React.FC = () => {
             </div>
 
             <div className="rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 p-3 text-[11px] text-sky-900 dark:text-sky-200 leading-relaxed">
-              Génère un <strong>mot de passe temporaire aléatoire</strong> côté serveur, le transmet
-              à l’adresse e-mail ci-dessous, et impose au{' '}
-              {resetTarget.role === 'partner' ? 'partenaire' : 'client'} de saisir son nouveau mot
-              de passe personnel dès sa prochaine connexion.
+              Génère un <strong>mot de passe temporaire aléatoire</strong> (<span className="font-mono">Buka-XXXXXXXX</span>, valable 24h),
+              enregistre son empreinte sécurisée dans Firestore, l’envoie directement via{' '}
+              <strong>Google Apps Script + Brevo</strong> avec l’identifiant et le lien{' '}
+              <span className="font-mono">/connexion</span>, et impose au{' '}
+              {resetTarget.role === 'partner' ? 'partenaire' : 'client'} de créer son nouveau mot
+              de passe personnel dès sa connexion.
             </div>
 
             {resetError && (
@@ -4627,11 +4805,9 @@ export const AdminSpace: React.FC = () => {
                     <p className="font-bold">
                       {resetResult.kind === 'saved_only'
                         ? 'Adresse e-mail de récupération enregistrée !'
-                        : resetResult.kind === 'link_sent'
-                        ? 'Lien de réinitialisation Firebase envoyé !'
-                        : 'Mot de passe temporaire généré avec succès !'}
+                        : 'Mot de passe temporaire généré et envoyé !'}
                     </p>
-                    {resetResult.kind === 'saved_only' || resetResult.kind === 'link_sent' ? (
+                    {resetResult.kind === 'saved_only' ? (
                       <p className="text-[11px]">
                         E-mail ciblé :{' '}
                         <span className="font-mono font-semibold">{resetResult.emailSentTo}</span>
@@ -4735,17 +4911,6 @@ export const AdminSpace: React.FC = () => {
                   >
                     {resetSavingEmailOnly ? 'Enreg...' : 'Sauver e-mail'}
                   </button>
-                  {resetTarget.syntheticEmail &&
-                    !resetTarget.syntheticEmail.toLowerCase().endsWith('@bukata.app') && (
-                      <button
-                        type="button"
-                        disabled={resetSending || resetSavingEmailOnly || !resetEmailInput.trim()}
-                        onClick={handleSendPasswordResetEmail}
-                        className="min-h-[36px] px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold rounded-lg cursor-pointer disabled:opacity-50"
-                      >
-                        Lien Firebase
-                      </button>
-                    )}
                 </div>
 
                 <div className="flex items-center gap-2">

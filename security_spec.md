@@ -39,6 +39,11 @@
 8. **FCM Push Tokens (`fcmTokens/{tokenId}`)**:
    - Strictly isolated by owner (`userId == request.auth.uid`) or verified admin; no user can read, list, hijack, or delete another user's FCM device token.
 
+9. **Password Resets (`passwordResets/{resetId}`)**:
+   - Keyed strictly by 64-char SHA-256 hex identifier hash; `list` queries are restricted to verified admins (`isAdmin()`), preventing enumeration.
+   - `create` and `delete` are restricted to verified admins or the signed-in owner (`uid == request.auth.uid` with `mustChangePassword == false`).
+   - Unauthenticated `update` is tightly restricted to setting `tempPasswordHash` (64-char SHA-256 hex), `tempPasswordExpiresAt`, `mustChangePassword == true`, and `updatedAt` while locking `uid`, `role`, `phone`, `syntheticEmail`, `recoveryEmail`, and `fullName` immutable.
+
 ## 2. The "Dirty Dozen" Adversarial Payloads
 
 1. **Role Escalation on Signup (`/users/attacker1`)**:
@@ -65,3 +70,5 @@
     Client tries to update `status: 'resolu_client'` and `adminResolutionNote` -> `PERMISSION_DENIED`.
 12. **Audit Log Tampering (`/auditLogs/log1`)**:
     Even an admin or user attempts to `update` or `delete` an audit log entry -> `PERMISSION_DENIED`.
+13. **Password Reset Hijack / Enumeration (`/passwordResets`)**:
+    Non-admin client attempting `list` on `/passwordResets`, or unauthenticated caller attempting to modify `recoveryEmail`, `uid`, or `role` on `/passwordResets/{hash}` -> `PERMISSION_DENIED`.

@@ -65,7 +65,11 @@ service cloud.firestore {
     // =========================================================================
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'phone', 'syntheticEmail', 'fullName', 'role', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'phone', 'syntheticEmail', 'recoveryEmail', 'fullName', 'role', 'niameyZone', 'gpsLocation', 'mustChangePassword', 'createdAt']) &&
+        data.keys().hasOnly([
+          'uid', 'phone', 'syntheticEmail', 'recoveryEmail', 'fullName', 'role',
+          'niameyZone', 'gpsLocation', 'mustChangePassword', 'tempPasswordHash',
+          'tempPasswordExpiresAt', 'createdAt'
+        ]) &&
         isValidId(data.uid) &&
         data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 20 &&
         data.syntheticEmail is string && data.syntheticEmail.size() >= 3 && data.syntheticEmail.size() <= 120 &&
@@ -75,7 +79,33 @@ service cloud.firestore {
         isOptionalString(data, 'niameyZone', 100) &&
         (!('gpsLocation' in data) || data.gpsLocation == null || isValidGps(data.gpsLocation)) &&
         (!('mustChangePassword' in data) || data.mustChangePassword == null || data.mustChangePassword is bool) &&
+        isOptionalString(data, 'tempPasswordHash', 128) &&
+        isOptionalString(data, 'tempPasswordExpiresAt', 64) &&
         data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidPasswordReset(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'phone', 'syntheticEmail', 'fullName', 'role',
+          'mustChangePassword', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'phone', 'syntheticEmail', 'recoveryEmail', 'fullName', 'role',
+          'tempPasswordHash', 'tempPasswordExpiresAt', 'mustChangePassword',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id.matches('^[a-f0-9]{64}$') &&
+        isValidId(data.uid) &&
+        data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 20 &&
+        data.syntheticEmail is string && data.syntheticEmail.size() >= 3 && data.syntheticEmail.size() <= 120 &&
+        isOptionalString(data, 'recoveryEmail', 120) &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.role in ['client', 'partner', 'admin'] &&
+        isOptionalString(data, 'tempPasswordHash', 128) &&
+        isOptionalString(data, 'tempPasswordExpiresAt', 64) &&
+        data.mustChangePassword is bool &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
     function isValidAdminDoc(data) {
@@ -368,8 +398,13 @@ service cloud.firestore {
          incoming().uid == existing().uid &&
          incoming().role == existing().role &&
          incoming().createdAt == existing().createdAt &&
-         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'niameyZone', 'recoveryEmail', 'gpsLocation', 'phone', 'mustChangePassword']) &&
-         (!('mustChangePassword' in incoming().diff(existing()).affectedKeys()) || incoming().mustChangePassword == false))
+         incoming().diff(existing()).affectedKeys().hasOnly([
+           'fullName', 'niameyZone', 'recoveryEmail', 'gpsLocation', 'phone',
+           'mustChangePassword', 'tempPasswordHash', 'tempPasswordExpiresAt'
+         ]) &&
+         (!('mustChangePassword' in incoming().diff(existing()).affectedKeys()) || incoming().mustChangePassword == false) &&
+         (!('tempPasswordHash' in incoming().diff(existing()).affectedKeys()) || !('tempPasswordHash' in incoming()) || incoming().tempPasswordHash == null) &&
+         (!('tempPasswordExpiresAt' in incoming().diff(existing()).affectedKeys()) || !('tempPasswordExpiresAt' in incoming()) || incoming().tempPasswordExpiresAt == null))
       );
 
       allow delete: if isAdmin() && isValidId(userId);
@@ -681,6 +716,56 @@ service cloud.firestore {
         (incoming().actorUid == request.auth.uid || isAdmin());
 
       allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 14. PASSWORD RESETS COLLECTION (passwordResets/{resetId})
+    // =========================================================================
+    match /passwordResets/{resetId} {
+      allow get: if isValidId(resetId) && resetId.matches('^[a-f0-9]{64}$');
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() && isValidId(resetId) && isValidPasswordReset(incoming()) &&
+        incoming().id == resetId &&
+        (
+          isAdmin() ||
+          (incoming().uid == request.auth.uid && incoming().mustChangePassword == false)
+        );
+
+      allow update: if isValidId(resetId) && isValidPasswordReset(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (isSignedIn() &&
+           existing().uid == request.auth.uid &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'phone', 'syntheticEmail', 'recoveryEmail', 'fullName',
+             'mustChangePassword', 'tempPasswordHash', 'tempPasswordExpiresAt', 'updatedAt'
+           ]) &&
+           (!('mustChangePassword' in incoming().diff(existing()).affectedKeys()) || incoming().mustChangePassword == false) &&
+           (!('tempPasswordHash' in incoming().diff(existing()).affectedKeys()) || !('tempPasswordHash' in incoming()) || incoming().tempPasswordHash == null) &&
+           (!('tempPasswordExpiresAt' in incoming().diff(existing()).affectedKeys()) || !('tempPasswordExpiresAt' in incoming()) || incoming().tempPasswordExpiresAt == null)) ||
+          (existing().recoveryEmail is string &&
+           existing().recoveryEmail.size() >= 3 &&
+           incoming().phone == existing().phone &&
+           incoming().syntheticEmail == existing().syntheticEmail &&
+           incoming().recoveryEmail == existing().recoveryEmail &&
+           incoming().fullName == existing().fullName &&
+           incoming().mustChangePassword == true &&
+           incoming().tempPasswordHash is string &&
+           incoming().tempPasswordHash.matches('^[a-f0-9]{64}$') &&
+           incoming().tempPasswordExpiresAt is string &&
+           incoming().tempPasswordExpiresAt.size() >= 10 &&
+           incoming().tempPasswordExpiresAt.size() <= 64 &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'tempPasswordHash', 'tempPasswordExpiresAt', 'mustChangePassword', 'updatedAt'
+           ]))
+        );
+
+      allow delete: if isAdmin() && isValidId(resetId);
     }
   }
 }

@@ -8,8 +8,9 @@ import {
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
+  updatePassword,
 } from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { deleteField, doc, getDoc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
 import {
   completeForcedPasswordChange as completeForcedPasswordChangeService,
   fetchUserProfileFromFirestore,
@@ -20,26 +21,49 @@ import {
   updateUserPassword,
 } from '../services/dataService';
 import {
+  checkActivePasswordResetFlag,
+  clearPasswordResetDirectoryForUser,
+  requestPasswordResetViaRelay,
+  syncPasswordResetDirectoryForUser,
+  verifyTempPasswordInFirestore,
+} from '../services/emailActions';
+import {
   auth,
   db,
   normalizeNigerPhone,
   phoneToSyntheticEmail,
   testConnection,
 } from '../services/firebaseClient';
-import { PartnerAggregatedStats, PartnerProfile, UserProfile } from '../types/models';
+import {
+  PartnerAggregatedStats,
+  PartnerProfile,
+  PasswordResetRecord,
+  UserProfile,
+} from '../types/models';
+
+export interface PendingTempResetChallenge {
+  record: PasswordResetRecord;
+  tempPassword: string;
+}
 
 interface AuthContextValue {
   currentUser: UserProfile | null;
   firebaseUser: FirebaseUser | null;
   partnerProfile: (PartnerProfile & { stats: PartnerAggregatedStats }) | null;
+  pendingTempReset: PendingTempResetChallenge | null;
   isAuthReady: boolean;
   loginWithGoogle: () => Promise<UserProfile | null>;
-  loginWithPhone: (phone: string, password: string) => Promise<UserProfile>;
+  loginWithPhone: (phoneOrEmail: string, password: string) => Promise<UserProfile | null>;
   changePassword: (oldPassword: string, newPassword: string) => Promise<void>;
   completeForcedPasswordChange: (
     newPassword: string,
     currentTempPassword?: string
-  ) => Promise<void>;
+  ) => Promise<UserProfile>;
+  completePendingTempPasswordReset: (params: {
+    newPassword: string;
+    oldPassword?: string;
+  }) => Promise<UserProfile>;
+  cancelPendingTempReset: () => void;
   resetPassword: (phoneOrEmail: string) => Promise<string>;
   registerClient: (params: {
     phone: string;
@@ -55,30 +79,72 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+function sanitizeProfileFromFirestore(
+  raw: UserProfile & { password?: string },
+  fbUser: FirebaseUser,
+  isBootstrappedAdmin: boolean
+): UserProfile {
+  return {
+    uid: raw.uid || fbUser.uid,
+    phone:
+      raw.phone ||
+      (fbUser.phoneNumber ? normalizeNigerPhone(fbUser.phoneNumber) : '22790000000'),
+    syntheticEmail: raw.syntheticEmail || fbUser.email || `${fbUser.uid}@bukata.app`,
+    ...(raw.recoveryEmail ? { recoveryEmail: raw.recoveryEmail } : {}),
+    fullName:
+      raw.fullName ||
+      (isBootstrappedAdmin ? 'Administrateur MS-Bukata' : 'Utilisateur MS-Bukata'),
+    role: isBootstrappedAdmin ? 'admin' : raw.role,
+    ...(raw.niameyZone ? { niameyZone: raw.niameyZone } : {}),
+    ...(raw.gpsLocation ? { gpsLocation: raw.gpsLocation } : {}),
+    ...(raw.mustChangePassword === true ? { mustChangePassword: true } : {}),
+    ...(raw.tempPasswordHash ? { tempPasswordHash: raw.tempPasswordHash } : {}),
+    ...(raw.tempPasswordExpiresAt
+      ? { tempPasswordExpiresAt: raw.tempPasswordExpiresAt }
+      : {}),
+    createdAt: raw.createdAt || new Date().toISOString(),
+  };
+}
+
+function isProfileTempPasswordActive(profile: UserProfile): boolean {
+  if (profile.mustChangePassword !== true) return false;
+  if (profile.tempPasswordExpiresAt) {
+    const expMs = new Date(profile.tempPasswordExpiresAt).getTime();
+    if (!Number.isNaN(expMs) && expMs <= Date.now()) {
+      return true; // admin flag mustChangePassword still enforces change
+    }
+  }
+  return true;
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [partnerProfile, setPartnerProfile] = useState<
     (PartnerProfile & { stats: PartnerAggregatedStats }) | null
   >(null);
+  const [pendingTempReset, setPendingTempReset] =
+    useState<PendingTempResetChallenge | null>(null);
   const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
   const isRegisteringRef = useRef<boolean>(false);
+  const currentUserRef = useRef<UserProfile | null>(null);
 
-  // Recharge les données de l'espace partenaire si l'utilisateur possède ce rôle
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
   const loadPartnerData = (uid: string) => {
     const partner = getPartnerById(uid);
     setPartnerProfile(partner);
   };
 
   useEffect(() => {
-    // 1. Tester la connexion serveur Firestore
     testConnection().then(() => {
       if (!auth.currentUser) {
         refreshAllMemoryCacheFromFirestore();
       }
     });
 
-    // Vérifier d'abord s'il existe une session locale persistée
     const savedSessionRaw = localStorage.getItem('msbukata_session');
     if (savedSessionRaw) {
       try {
@@ -94,8 +160,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    // 2. Écouter la session Firebase Auth réelle et persistante
-    const unsubscribe = onAuthStateChanged(auth, async (fbUser: FirebaseUser | null) => {
+    let unsubscribeUserDoc: (() => void) | null = null;
+
+    const unsubscribeAuth = onAuthStateChanged(auth, async (fbUser: FirebaseUser | null) => {
+      if (unsubscribeUserDoc) {
+        unsubscribeUserDoc();
+        unsubscribeUserDoc = null;
+      }
+
       setFirebaseUser(fbUser);
 
       if (fbUser) {
@@ -104,7 +176,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return;
         }
         try {
-          // Recharger le document utilisateur depuis Firestore users/{uid}
           const userDocRef = doc(db, 'users', fbUser.uid);
           const snap = await getDoc(userDocRef);
           const isBootstrappedAdmin =
@@ -113,29 +184,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           let profile: UserProfile;
           if (snap.exists()) {
             const raw = snap.data() as UserProfile & { password?: string };
-            profile = {
-              uid: raw.uid || fbUser.uid,
-              phone: raw.phone || (fbUser.phoneNumber ? normalizeNigerPhone(fbUser.phoneNumber) : '22790000000'),
-              syntheticEmail: raw.syntheticEmail || fbUser.email || `${fbUser.uid}@bukata.app`,
-              ...(raw.recoveryEmail ? { recoveryEmail: raw.recoveryEmail } : {}),
-              fullName: raw.fullName || (isBootstrappedAdmin ? 'Administrateur MS-Bukata' : 'Utilisateur MS-Bukata'),
-              role: isBootstrappedAdmin ? 'admin' : raw.role,
-              ...(raw.niameyZone ? { niameyZone: raw.niameyZone } : {}),
-              ...(raw.gpsLocation ? { gpsLocation: raw.gpsLocation } : {}),
-              ...(raw.mustChangePassword === true ? { mustChangePassword: true } : {}),
-              createdAt: raw.createdAt || new Date().toISOString(),
-            };
+            profile = sanitizeProfileFromFirestore(raw, fbUser, isBootstrappedAdmin);
             if (isBootstrappedAdmin && (raw.role !== 'admin' || 'password' in raw)) {
               await setDoc(userDocRef, profile);
             }
           } else {
-            // Création automatique du profil lors de la première connexion
             profile = {
               uid: fbUser.uid,
-              phone: fbUser.phoneNumber ? normalizeNigerPhone(fbUser.phoneNumber) : '22790000000',
+              phone: fbUser.phoneNumber
+                ? normalizeNigerPhone(fbUser.phoneNumber)
+                : '22790000000',
               syntheticEmail: fbUser.email || `${fbUser.uid}@bukata.app`,
               ...(fbUser.email ? { recoveryEmail: fbUser.email } : {}),
-              fullName: isBootstrappedAdmin ? 'Administrateur MS-Bukata' : (fbUser.displayName || 'Utilisateur MS-Bukata'),
+              fullName: isBootstrappedAdmin
+                ? 'Administrateur MS-Bukata'
+                : fbUser.displayName || 'Utilisateur MS-Bukata',
               role: isBootstrappedAdmin ? 'admin' : 'client',
               niameyZone: 'Plateau (Commune I)',
               createdAt: new Date().toISOString(),
@@ -148,14 +211,63 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
           }
 
+          if (profile.mustChangePassword !== true) {
+            const hasPendingLookupReset = await checkActivePasswordResetFlag(
+              profile.recoveryEmail || profile.syntheticEmail || profile.phone
+            ).catch(() => false);
+            if (hasPendingLookupReset) {
+              profile = { ...profile, mustChangePassword: true };
+            }
+          }
+
+          setPendingTempReset(null);
           setCurrentUser(profile);
           localStorage.setItem('msbukata_session', JSON.stringify(profile));
+
+          syncPasswordResetDirectoryForUser({
+            uid: profile.uid,
+            phone: profile.phone,
+            syntheticEmail: profile.syntheticEmail,
+            recoveryEmail: profile.recoveryEmail,
+            fullName: profile.fullName,
+            role: profile.role,
+          }).catch(() => {});
+
           await initFirestoreConfiguration(profile);
           if (profile.role === 'partner') {
             loadPartnerData(profile.uid);
           } else {
             setPartnerProfile(null);
           }
+
+          // Surveillance temps réel sur users/{uid} pour bloquer immédiatement la session si mustChangePassword passe à true
+          unsubscribeUserDoc = onSnapshot(
+            userDocRef,
+            (liveSnap) => {
+              if (!liveSnap.exists()) return;
+              const liveRaw = liveSnap.data() as UserProfile & { password?: string };
+              const liveProfile = sanitizeProfileFromFirestore(
+                liveRaw,
+                fbUser,
+                isBootstrappedAdmin
+              );
+              setCurrentUser((prev) => {
+                const keepLookupFlag =
+                  prev?.mustChangePassword === true &&
+                  liveProfile.mustChangePassword !== true &&
+                  prev?.uid === liveProfile.uid &&
+                  !('mustChangePassword' in liveRaw);
+                const merged = keepLookupFlag
+                  ? { ...liveProfile, mustChangePassword: true }
+                  : liveProfile;
+                localStorage.setItem('msbukata_session', JSON.stringify(merged));
+                return merged;
+              });
+            },
+            () => {
+              // Ignorer erreurs transitoires d'abonnement
+            }
+          );
         } catch (err) {
           console.warn('Erreur chargement profil Firestore :', err);
         }
@@ -169,14 +281,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     const handleDbUpdate = () => {
-      if (currentUser?.role === 'partner') {
-        loadPartnerData(currentUser.uid);
+      if (currentUserRef.current?.role === 'partner') {
+        loadPartnerData(currentUserRef.current.uid);
       }
     };
     window.addEventListener('bukata-db-updated', handleDbUpdate);
 
     return () => {
-      unsubscribe();
+      if (unsubscribeUserDoc) unsubscribeUserDoc();
+      unsubscribeAuth();
       window.removeEventListener('bukata-db-updated', handleDbUpdate);
     };
   }, []);
@@ -191,9 +304,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const currentHost =
         typeof window !== 'undefined' ? window.location.hostname : 'ce domaine';
       if (code === 'auth/unauthorized-domain') {
-        throw new Error(
-          `AUTH_UNAUTHORIZED_DOMAIN:${currentHost}`
-        );
+        throw new Error(`AUTH_UNAUTHORIZED_DOMAIN:${currentHost}`);
       }
       if (code === 'auth/popup-blocked') {
         throw new Error(
@@ -209,9 +320,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         );
       }
       throw new Error(
-        authErr instanceof Error
-          ? authErr.message
-          : 'Erreur lors de la connexion avec Google.'
+        authErr instanceof Error ? authErr.message : 'Erreur lors de la connexion avec Google.'
       );
     }
 
@@ -223,23 +332,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     if (snap.exists()) {
       const raw = snap.data() as UserProfile & { password?: string };
-      const profile: UserProfile = {
-        uid: raw.uid || cred.user.uid,
-        phone: raw.phone || (cred.user.phoneNumber ? normalizeNigerPhone(cred.user.phoneNumber) : '22790000000'),
-        syntheticEmail: raw.syntheticEmail || cred.user.email || `${cred.user.uid}@bukata.app`,
-        ...(raw.recoveryEmail ? { recoveryEmail: raw.recoveryEmail } : {}),
-        fullName: raw.fullName || (isBootstrappedAdmin ? 'Administrateur MS-Bukata' : 'Utilisateur MS-Bukata'),
-        role: isBootstrappedAdmin ? 'admin' : raw.role,
-        ...(raw.niameyZone ? { niameyZone: raw.niameyZone } : {}),
-        ...(raw.gpsLocation ? { gpsLocation: raw.gpsLocation } : {}),
-        ...(raw.mustChangePassword === true ? { mustChangePassword: true } : {}),
-        createdAt: raw.createdAt || new Date().toISOString(),
-      };
+      let profile = sanitizeProfileFromFirestore(raw, cred.user, isBootstrappedAdmin);
       if (isBootstrappedAdmin && (raw.role !== 'admin' || 'password' in raw)) {
         await setDoc(userDocRef, profile);
       }
+      if (profile.mustChangePassword !== true) {
+        const hasPendingLookupReset = await checkActivePasswordResetFlag(
+          profile.recoveryEmail || profile.syntheticEmail || profile.phone
+        ).catch(() => false);
+        if (hasPendingLookupReset) {
+          profile = { ...profile, mustChangePassword: true };
+        }
+      }
+      setPendingTempReset(null);
       setCurrentUser(profile);
       localStorage.setItem('msbukata_session', JSON.stringify(profile));
+      syncPasswordResetDirectoryForUser({
+        uid: profile.uid,
+        phone: profile.phone,
+        syntheticEmail: profile.syntheticEmail,
+        recoveryEmail: profile.recoveryEmail,
+        fullName: profile.fullName,
+        role: profile.role,
+      }).catch(() => {});
       await initFirestoreConfiguration(profile);
       if (profile.role === 'partner') loadPartnerData(profile.uid);
       return profile;
@@ -249,25 +364,90 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       phone: '22790000000',
       syntheticEmail: cred.user.email || `${cred.user.uid}@bukata.app`,
       ...(cred.user.email ? { recoveryEmail: cred.user.email } : {}),
-      fullName: isBootstrappedAdmin ? 'Administrateur MS-Bukata' : (cred.user.displayName || 'Client Google'),
+      fullName: isBootstrappedAdmin
+        ? 'Administrateur MS-Bukata'
+        : cred.user.displayName || 'Client Google',
       role: isBootstrappedAdmin ? 'admin' : 'client',
       niameyZone: 'Plateau (Commune I)',
       createdAt: new Date().toISOString(),
     };
 
     await setDoc(userDocRef, newProfile);
+    setPendingTempReset(null);
     setCurrentUser(newProfile);
     localStorage.setItem('msbukata_session', JSON.stringify(newProfile));
+    syncPasswordResetDirectoryForUser({
+      uid: newProfile.uid,
+      phone: newProfile.phone,
+      syntheticEmail: newProfile.syntheticEmail,
+      recoveryEmail: newProfile.recoveryEmail,
+      fullName: newProfile.fullName,
+      role: newProfile.role,
+    }).catch(() => {});
     await initFirestoreConfiguration(newProfile);
     return newProfile;
   };
 
-  const loginWithPhone = async (phoneOrEmail: string, password: string): Promise<UserProfile> => {
+  const finalizeSignedInProfile = async (
+    fbUser: FirebaseUser,
+    fallbackAuthEmail: string,
+    cleanInput: string
+  ): Promise<UserProfile> => {
+    let profile = await fetchUserProfileFromFirestore(fbUser.uid);
+    const isBootstrappedAdmin = (fbUser.email || '').toLowerCase() === 'mslawali85@gmail.com';
+
+    if (!profile) {
+      profile = {
+        uid: fbUser.uid,
+        phone: fbUser.phoneNumber ? normalizeNigerPhone(fbUser.phoneNumber) : '22790000000',
+        syntheticEmail: fbUser.email || fallbackAuthEmail,
+        ...(fbUser.email ? { recoveryEmail: fbUser.email } : {}),
+        fullName: isBootstrappedAdmin
+          ? 'Administrateur MS-Bukata'
+          : fbUser.displayName || 'Utilisateur MS-Bukata',
+        role: isBootstrappedAdmin ? 'admin' : 'client',
+        niameyZone: 'Plateau (Commune I)',
+        createdAt: new Date().toISOString(),
+      };
+      await setDoc(doc(db, 'users', fbUser.uid), profile);
+    } else if (isBootstrappedAdmin && profile.role !== 'admin') {
+      profile = { ...profile, role: 'admin' };
+      await setDoc(doc(db, 'users', fbUser.uid), profile);
+    }
+
+    if (profile.mustChangePassword !== true) {
+      const hasLookupReset = await checkActivePasswordResetFlag(cleanInput).catch(() => false);
+      if (hasLookupReset) {
+        profile = { ...profile, mustChangePassword: true };
+      }
+    }
+
+    setPendingTempReset(null);
+    setCurrentUser(profile);
+    localStorage.setItem('msbukata_session', JSON.stringify(profile));
+    syncPasswordResetDirectoryForUser({
+      uid: profile.uid,
+      phone: profile.phone,
+      syntheticEmail: profile.syntheticEmail,
+      recoveryEmail: profile.recoveryEmail,
+      fullName: profile.fullName,
+      role: profile.role,
+    }).catch(() => {});
+    await initFirestoreConfiguration(profile);
+    if (profile.role === 'partner') loadPartnerData(profile.uid);
+    return profile;
+  };
+
+  const loginWithPhone = async (
+    phoneOrEmail: string,
+    password: string
+  ): Promise<UserProfile | null> => {
     const cleanInput = phoneOrEmail.trim();
+    const cleanPassword = password.trim();
     if (!cleanInput) {
       throw new Error('Veuillez renseigner votre numéro de téléphone ou votre e-mail.');
     }
-    if (!password || password.trim().length === 0) {
+    if (!cleanPassword) {
       throw new Error('Veuillez renseigner un mot de passe.');
     }
 
@@ -276,36 +456,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ? cleanInput.toLowerCase()
       : phoneToSyntheticEmail(normalizeNigerPhone(cleanInput));
 
+    // Vérifier d'abord si l'identifiant saisit un mot de passe temporaire actif enregistré dans Firestore
+    const tempCheck = await verifyTempPasswordInFirestore(cleanInput, cleanPassword).catch(() => ({
+      matched: false,
+      expired: false,
+      hasActiveTempReset: false,
+      record: undefined,
+    }));
+
     try {
-      const cred = await signInWithEmailAndPassword(auth, authEmail, password.trim());
-      let profile = await fetchUserProfileFromFirestore(cred.user.uid);
-      const isBootstrappedAdmin =
-        (cred.user.email || '').toLowerCase() === 'mslawali85@gmail.com';
-
-      if (!profile) {
-        profile = {
-          uid: cred.user.uid,
-          phone: cred.user.phoneNumber ? normalizeNigerPhone(cred.user.phoneNumber) : '22790000000',
-          syntheticEmail: cred.user.email || authEmail,
-          ...(cred.user.email ? { recoveryEmail: cred.user.email } : {}),
-          fullName: isBootstrappedAdmin ? 'Administrateur MS-Bukata' : (cred.user.displayName || 'Utilisateur MS-Bukata'),
-          role: isBootstrappedAdmin ? 'admin' : 'client',
-          niameyZone: 'Plateau (Commune I)',
-          createdAt: new Date().toISOString(),
-        };
-        await setDoc(doc(db, 'users', cred.user.uid), profile);
-      } else if (isBootstrappedAdmin && profile.role !== 'admin') {
-        profile = { ...profile, role: 'admin' };
-        await setDoc(doc(db, 'users', cred.user.uid), profile);
-      }
-
-      setCurrentUser(profile);
-      localStorage.setItem('msbukata_session', JSON.stringify(profile));
-      await initFirestoreConfiguration(profile);
-      if (profile.role === 'partner') loadPartnerData(profile.uid);
-      return profile;
+      const targetEmail = tempCheck.record?.syntheticEmail || authEmail;
+      const cred = await signInWithEmailAndPassword(auth, targetEmail, cleanPassword);
+      return await finalizeSignedInProfile(cred.user, targetEmail, cleanInput);
     } catch (authError: unknown) {
       const errorCode = (authError as { code?: string })?.code;
+
+      if (tempCheck.expired) {
+        throw new Error(
+          'Ce mot de passe temporaire a expiré (validité 24h). Demandez un nouveau mot de passe temporaire via « Mot de passe oublié ? ».'
+        );
+      }
+
+      if (tempCheck.matched && tempCheck.record) {
+        // Si l'utilisateur s'est connecté avec son e-mail de récupération mais que son Auth email est différent
+        if (tempCheck.record.syntheticEmail.toLowerCase() !== authEmail) {
+          try {
+            const cred = await signInWithEmailAndPassword(
+              auth,
+              tempCheck.record.syntheticEmail,
+              cleanPassword
+            );
+            return await finalizeSignedInProfile(
+              cred.user,
+              tempCheck.record.syntheticEmail,
+              cleanInput
+            );
+          } catch {
+            // Poursuite vers l'écran obligatoire de création du nouveau mot de passe
+          }
+        }
+
+        setPendingTempReset({
+          record: tempCheck.record,
+          tempPassword: cleanPassword,
+        });
+        return null;
+      }
+
       if (
         errorCode === 'auth/wrong-password' ||
         errorCode === 'auth/invalid-credential' ||
@@ -355,7 +552,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const code = (authErr as { code?: string })?.code;
         if (code === 'auth/email-already-in-use') {
           isRegisteringRef.current = false;
-          return await loginWithPhone(params.phone, params.password);
+          const loggedIn = await loginWithPhone(params.phone, params.password);
+          if (!loggedIn) {
+            throw new Error(
+              'Mot de passe temporaire détecté : veuillez définir votre nouveau mot de passe personnel.'
+            );
+          }
+          return loggedIn;
         }
         if (code === 'auth/operation-not-allowed') {
           throw new Error('AUTH_EMAIL_PASSWORD_DISABLED');
@@ -364,7 +567,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           throw new Error('Le mot de passe doit comporter au moins 6 caractères.');
         }
         if (code === 'auth/invalid-email') {
-          throw new Error('Numéro de téléphone invalide. Saisissez un numéro à 8 chiffres (ex: 96 11 22 33).');
+          throw new Error(
+            'Numéro de téléphone invalide. Saisissez un numéro à 8 chiffres (ex: 96 11 22 33).'
+          );
         }
         throw new Error(
           authErr instanceof Error
@@ -407,7 +612,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const completeForcedPasswordChange = async (
     newPassword: string,
     currentTempPassword?: string
-  ): Promise<void> => {
+  ): Promise<UserProfile> => {
     if (!currentUser) {
       throw new Error('Vous devez être connecté pour définir votre mot de passe.');
     }
@@ -416,51 +621,133 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       newPassword,
       currentTempPassword,
     });
+    setPendingTempReset(null);
     setCurrentUser(updated);
+    return updated;
+  };
+
+  const completePendingTempPasswordReset = async (params: {
+    newPassword: string;
+    oldPassword?: string;
+  }): Promise<UserProfile> => {
+    if (!pendingTempReset) {
+      throw new Error('Aucune réinitialisation temporaire active.');
+    }
+
+    const cleanNew = params.newPassword.trim();
+    if (cleanNew.length < 6) {
+      throw new Error('Votre nouveau mot de passe doit comporter au moins 6 caractères.');
+    }
+
+    const target = pendingTempReset.record;
+    const authEmail = target.syntheticEmail.trim().toLowerCase();
+
+    if (auth.currentUser && auth.currentUser.uid === target.uid) {
+      await updatePassword(auth.currentUser, cleanNew);
+    } else if (params.oldPassword && params.oldPassword.trim().length > 0) {
+      try {
+        const cred = await signInWithEmailAndPassword(
+          auth,
+          authEmail,
+          params.oldPassword.trim()
+        );
+        await updatePassword(cred.user, cleanNew);
+      } catch {
+        throw new Error(
+          'L’ancien mot de passe saisi ne correspond pas au compte Firebase Auth.'
+        );
+      }
+    } else {
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, authEmail, cleanNew);
+        if (cred.user.uid !== target.uid) {
+          await cred.user.delete().catch(() => {});
+          throw new Error(
+            'Ce compte nécessite une validation avec votre ancien mot de passe ou via Google.'
+          );
+        }
+      } catch (authErr: unknown) {
+        const code = (authErr as { code?: string })?.code;
+        if (code === 'auth/email-already-in-use') {
+          if (!authEmail.endsWith('@bukata.app')) {
+            await sendPasswordResetEmail(auth, authEmail).catch(() => {});
+            const err = new Error(
+              `Mot de passe temporaire vérifié. Sur le plan Firebase Spark, un lien de synchronisation vient d’être envoyé à ${authEmail} pour mettre à jour votre accès Firebase Auth, ou saisissez votre ancien mot de passe ci-dessous.`
+            ) as Error & { code?: string };
+            err.code = 'SPARK_REAUTH_OR_EMAIL_LINK';
+            throw err;
+          }
+          const err = new Error(
+            'Mot de passe temporaire vérifié. Pour mettre à jour votre accès Firebase Auth sur le plan Spark sans Cloud Functions, saisissez votre ancien mot de passe ci-dessous (ou connectez-vous avec Google si votre compte y est lié).'
+          ) as Error & { code?: string };
+          err.code = 'SPARK_NEEDS_OLD_PASSWORD';
+          throw err;
+        }
+        throw new Error(
+          authErr instanceof Error
+            ? authErr.message
+            : 'Impossible de finaliser le nouveau mot de passe.'
+        );
+      }
+    }
+
+    const fbUser = auth.currentUser;
+    if (!fbUser || fbUser.uid !== target.uid) {
+      throw new Error('Session Auth introuvable après mise à jour du mot de passe.');
+    }
+
+    await updateDoc(doc(db, 'users', target.uid), {
+      mustChangePassword: false,
+      tempPasswordHash: deleteField(),
+      tempPasswordExpiresAt: deleteField(),
+    }).catch(() => {});
+
+    await clearPasswordResetDirectoryForUser({
+      uid: target.uid,
+      phone: target.phone,
+      syntheticEmail: target.syntheticEmail,
+      recoveryEmail: target.recoveryEmail,
+      fullName: target.fullName,
+      role: target.role,
+    }).catch(() => {});
+
+    const refreshed = await finalizeSignedInProfile(
+      fbUser,
+      authEmail,
+      target.recoveryEmail || target.phone
+    );
+    const finalProfile: UserProfile = {
+      ...refreshed,
+      mustChangePassword: false,
+    };
+    setPendingTempReset(null);
+    setCurrentUser(finalProfile);
+    localStorage.setItem('msbukata_session', JSON.stringify(finalProfile));
+    return finalProfile;
+  };
+
+  const cancelPendingTempReset = () => {
+    setPendingTempReset(null);
   };
 
   const resetPassword = async (phoneOrEmail: string): Promise<string> => {
-    const input = phoneOrEmail.trim().toLowerCase();
+    const input = phoneOrEmail.trim();
     if (!input) {
-      throw new Error('Veuillez saisir votre adresse e-mail de récupération.');
-    }
-
-    if (!input.includes('@')) {
       throw new Error(
-        'La réinitialisation en autonomie nécessite votre véritable adresse e-mail (ex: nom@gmail.com). Pour un compte créé uniquement par téléphone, contactez l’administration MS-Bukata.'
+        'Veuillez saisir votre numéro de téléphone (+227) ou votre adresse e-mail.'
       );
     }
 
-    if (input.endsWith('@bukata.app')) {
-      throw new Error(
-        'L’identifiant technique @bukata.app ne dispose pas de boîte mail. Saisissez votre véritable adresse e-mail ou contactez l’administration.'
-      );
-    }
-
-    try {
-      await sendPasswordResetEmail(auth, input);
-      return input;
-    } catch (err: unknown) {
-      const code = (err as { code?: string })?.code;
-      if (code === 'auth/user-not-found') {
-        throw new Error(
-          'Aucun compte Firebase Auth ne correspond à cette adresse e-mail. Contactez l’administration MS-Bukata.'
-        );
-      }
-      if (code === 'auth/invalid-email') {
-        throw new Error('Adresse e-mail invalide.');
-      }
-      throw new Error(
-        err instanceof Error
-          ? err.message
-          : 'Impossible d’envoyer les instructions de réinitialisation.'
-      );
-    }
+    return requestPasswordResetViaRelay(
+      input,
+      typeof window !== 'undefined' ? window.location.origin : undefined
+    );
   };
 
   const logout = () => {
     firebaseSignOut(auth).catch(() => {});
     localStorage.removeItem('msbukata_session');
+    setPendingTempReset(null);
     setCurrentUser(null);
     setPartnerProfile(null);
   };
@@ -469,8 +756,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (currentUser) {
       fetchUserProfileFromFirestore(currentUser.uid).then((p) => {
         if (p) {
-          setCurrentUser(p);
-          localStorage.setItem('msbukata_session', JSON.stringify(p));
+          const keepFlag =
+            currentUser.mustChangePassword === true &&
+            p.mustChangePassword !== true &&
+            isProfileTempPasswordActive(currentUser);
+          const merged = keepFlag ? { ...p, mustChangePassword: true } : p;
+          setCurrentUser(merged);
+          localStorage.setItem('msbukata_session', JSON.stringify(merged));
         }
       });
       if (currentUser.role === 'partner') {
@@ -485,11 +777,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         currentUser,
         firebaseUser,
         partnerProfile,
+        pendingTempReset,
         isAuthReady,
         loginWithGoogle,
         loginWithPhone,
         changePassword,
         completeForcedPasswordChange,
+        completePendingTempPasswordReset,
+        cancelPendingTempReset,
         resetPassword,
         registerClient,
         logout,
