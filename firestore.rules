@@ -387,6 +387,7 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
         (isOwner(userId) && incoming().uid == request.auth.uid && (
           incoming().role == 'client' ||
+          (incoming().role == 'partner' && existsAfter(/databases/$(database)/documents/partners/$(userId))) ||
           (isBootstrappedAdmin() && incoming().role == 'admin')
         )) ||
         isAdmin()
@@ -396,15 +397,23 @@ service cloud.firestore {
         isAdmin() ||
         (isOwner(userId) &&
          incoming().uid == existing().uid &&
-         incoming().role == existing().role &&
          incoming().createdAt == existing().createdAt &&
-         incoming().diff(existing()).affectedKeys().hasOnly([
-           'fullName', 'niameyZone', 'recoveryEmail', 'gpsLocation', 'phone',
-           'mustChangePassword', 'tempPasswordHash', 'tempPasswordExpiresAt'
-         ]) &&
-         (!('mustChangePassword' in incoming().diff(existing()).affectedKeys()) || incoming().mustChangePassword == false) &&
-         (!('tempPasswordHash' in incoming().diff(existing()).affectedKeys()) || !('tempPasswordHash' in incoming()) || incoming().tempPasswordHash == null) &&
-         (!('tempPasswordExpiresAt' in incoming().diff(existing()).affectedKeys()) || !('tempPasswordExpiresAt' in incoming()) || incoming().tempPasswordExpiresAt == null))
+         (
+           (incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'niameyZone', 'recoveryEmail', 'gpsLocation', 'phone',
+              'mustChangePassword', 'tempPasswordHash', 'tempPasswordExpiresAt'
+            ]) &&
+            (!('mustChangePassword' in incoming().diff(existing()).affectedKeys()) || incoming().mustChangePassword == false) &&
+            (!('tempPasswordHash' in incoming().diff(existing()).affectedKeys()) || !('tempPasswordHash' in incoming()) || incoming().tempPasswordHash == null) &&
+            (!('tempPasswordExpiresAt' in incoming().diff(existing()).affectedKeys()) || !('tempPasswordExpiresAt' in incoming()) || incoming().tempPasswordExpiresAt == null)) ||
+           (existing().role == 'client' &&
+            incoming().role == 'partner' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'role', 'fullName', 'niameyZone', 'recoveryEmail', 'gpsLocation', 'phone'
+            ]) &&
+            existsAfter(/databases/$(database)/documents/partners/$(userId)))
+         ))
       );
 
       allow delete: if isAdmin() && isValidId(userId);
@@ -433,8 +442,17 @@ service cloud.firestore {
       allow get: if isValidId(partnerId);
       allow list: if true;
 
-      allow create: if isAdmin() && isValidId(partnerId) && isValidPartner(incoming()) &&
-        incoming().uid == partnerId;
+      allow create: if isSignedIn() && isValidId(partnerId) && isValidPartner(incoming()) &&
+        incoming().uid == partnerId && (
+          isAdmin() ||
+          (isOwner(partnerId) &&
+           incoming().status == 'en_validation' &&
+           incoming().isExclusive == false &&
+           incoming().warningCount == 0 &&
+           (!('customCommissionRate' in incoming()) || incoming().customCommissionRate == null) &&
+           existsAfter(/databases/$(database)/documents/users/$(partnerId)) &&
+           getAfter(/databases/$(database)/documents/users/$(partnerId)).data.role == 'partner')
+        );
 
       allow update: if isSignedIn() && isValidId(partnerId) && isValidPartner(incoming()) && (
         isAdmin() ||

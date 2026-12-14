@@ -83,6 +83,7 @@ import {
   markCommissionPaidByAdmin,
   markNotificationRead,
   promoteUserToAdmin,
+  repairPartnerAuthLinkByAdmin,
   resolveDisputeByAdmin,
   revokeAdminByAdmin,
   saveUserRecoveryEmailByAdmin,
@@ -242,6 +243,14 @@ export const AdminSpace: React.FC = () => {
   ]);
   const [newPartnerVerticalId, setNewPartnerVerticalId] = useState<VerticalId>('it_services');
   const [newInitialStatus, setNewInitialStatus] = useState<PartnerStatus>('actif');
+  const [creatingPartner, setCreatingPartner] = useState(false);
+  const [createPartnerError, setCreatePartnerError] = useState<string | null>(null);
+  const [repairPartnerTarget, setRepairPartnerTarget] = useState<
+    (PartnerProfile & { stats: PartnerAggregatedStats }) | null
+  >(null);
+  const [repairPassword, setRepairPassword] = useState('');
+  const [repairingPartner, setRepairingPartner] = useState(false);
+  const [repairError, setRepairError] = useState<string | null>(null);
 
   // Édition Partenaire
   const [editingPartner, setEditingPartner] = useState<
@@ -869,7 +878,14 @@ export const AdminSpace: React.FC = () => {
 
   const handleCreatePartner = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creatingPartner) return;
     setBanner(null);
+    setCreatePartnerError(null);
+    if (newTempPassword.trim().length < 6) {
+      setCreatePartnerError('Le mot de passe doit contenir au moins 6 caractères.');
+      return;
+    }
+    setCreatingPartner(true);
     try {
       const created = await createPartnerByAdmin({
         adminUser: effectiveAdmin,
@@ -899,16 +915,49 @@ export const AdminSpace: React.FC = () => {
       setNewBio('');
       setNewIsExclusive(false);
       setNewSelectedZones([availableZones[0] || NIAMEY_ZONES[0]]);
+      setCreatePartnerError(null);
       setBanner({
         type: 'success',
-        text: `Partenaire "${created.businessName}" créé sur Firebase sans déconnecter l’admin.`,
+        text: `Partenaire "${created.businessName}" créé avec accès Firebase Auth actif (UID: ${created.uid}).`,
       });
       loadAdminData();
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur lors de la création du partenaire.';
+      setCreatePartnerError(msg);
       setBanner({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Erreur',
+        text: msg,
       });
+    } finally {
+      setCreatingPartner(false);
+    }
+  };
+
+  const handleRepairPartnerAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!repairPartnerTarget || repairingPartner) return;
+    setRepairError(null);
+    setBanner(null);
+    setRepairingPartner(true);
+    try {
+      const migrated = await repairPartnerAuthLinkByAdmin({
+        adminUser: effectiveAdmin,
+        oldPartnerId: repairPartnerTarget.uid,
+        password: repairPassword,
+      });
+      setRepairPartnerTarget(null);
+      setRepairPassword('');
+      setBanner({
+        type: 'success',
+        text: `Accès partenaire réparé et lié à Firebase Auth pour "${migrated.businessName}".`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setRepairError(
+        err instanceof Error ? err.message : 'Impossible de lier le compte Auth du partenaire.'
+      );
+    } finally {
+      setRepairingPartner(false);
     }
   };
 
@@ -2276,7 +2325,10 @@ export const AdminSpace: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => setShowCreatePartnerModal(true)}
+              onClick={() => {
+                setCreatePartnerError(null);
+                setShowCreatePartnerModal(true);
+              }}
               className="min-h-[42px] px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl flex items-center gap-2 cursor-pointer shrink-0"
             >
               <UserPlus className="w-4 h-4" />
@@ -2385,6 +2437,11 @@ export const AdminSpace: React.FC = () => {
                             {p.warningCount}/3 avert.
                           </span>
                         )}
+                        {String(p.uid).startsWith('partner-') && (
+                          <span className="px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-[10px] font-semibold">
+                            Accès Auth non lié
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center flex-wrap gap-2 text-[11px] text-slate-600 dark:text-slate-400">
@@ -2419,6 +2476,20 @@ export const AdminSpace: React.FC = () => {
                     </div>
 
                     <div className="flex items-center flex-wrap gap-2 shrink-0">
+                      {String(p.uid).startsWith('partner-') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRepairError(null);
+                            setRepairPassword('');
+                            setRepairPartnerTarget(p);
+                          }}
+                          className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-amber-900 dark:text-amber-200 bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/50 dark:hover:bg-amber-900/80 border border-amber-300 dark:border-amber-700 rounded-lg flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          <span>Lier l’accès Auth</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => openEditPartnerModal(p)}
@@ -3453,6 +3524,11 @@ export const AdminSpace: React.FC = () => {
             </h3>
 
             <form onSubmit={handleCreatePartner} className="mt-4 space-y-3.5 text-xs">
+              {createPartnerError && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 font-medium">
+                  {createPartnerError}
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -3498,11 +3574,12 @@ export const AdminSpace: React.FC = () => {
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Mot de passe *
+                    Mot de passe (min. 6 caractères) *
                   </label>
                   <input
                     type="text"
                     required
+                    minLength={6}
                     placeholder="Partenaire2026!"
                     value={newTempPassword}
                     onChange={(e) => setNewTempPassword(e.target.value)}
@@ -3668,17 +3745,72 @@ export const AdminSpace: React.FC = () => {
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setShowCreatePartnerModal(false)}
+                  onClick={() => {
+                    setCreatePartnerError(null);
+                    setShowCreatePartnerModal(false);
+                  }}
                   className="min-h-[40px] px-4 py-2 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[40px] px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
+                  disabled={creatingPartner}
+                  className="min-h-[40px] px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Créer le partenaire</span>
+                  <span>{creatingPartner ? 'Création...' : 'Créer le partenaire'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Réparation Lien Auth Partenaire */}
+      {repairPartnerTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl space-y-4">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+              Lier l’accès Firebase Auth · {repairPartnerTarget.businessName}
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Ce profil partenaire (<span className="font-mono">+{repairPartnerTarget.phone}</span>) avait un identifiant technique non lié à Firebase Auth. Définissez son mot de passe (min. 6 caractères) pour créer ou associer son véritable compte de connexion partenaire.
+            </p>
+            {repairError && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 font-medium">
+                {repairError}
+              </div>
+            )}
+            <form onSubmit={handleRepairPartnerAuth} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Mot de passe de connexion (min. 6 caractères) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={6}
+                  value={repairPassword}
+                  onChange={(e) => setRepairPassword(e.target.value)}
+                  placeholder="Partenaire2026!"
+                  className={`${inputBaseClass} font-mono`}
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setRepairPartnerTarget(null)}
+                  className="min-h-[38px] px-4 py-2 text-slate-600 dark:text-slate-400 cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={repairingPartner}
+                  className="min-h-[38px] px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-semibold rounded-lg cursor-pointer disabled:opacity-50"
+                >
+                  {repairingPartner ? 'Liaison...' : 'Lier et activer le compte'}
                 </button>
               </div>
             </form>

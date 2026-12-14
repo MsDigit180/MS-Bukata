@@ -3,6 +3,7 @@ import {
   Auth,
   browserLocalPersistence,
   getAuth,
+  inMemoryPersistence,
   setPersistence,
 } from 'firebase/auth';
 import {
@@ -78,6 +79,9 @@ export const secondaryPartnerApp: FirebaseApp =
   existingApps.find((a: FirebaseApp) => a.name === 'SecondaryPartnerCreator') ||
   initializeApp(firebaseConfig, 'SecondaryPartnerCreator');
 export const secondaryPartnerAuth: Auth = getAuth(secondaryPartnerApp);
+setPersistence(secondaryPartnerAuth, inMemoryPersistence).catch((err) => {
+  console.warn('Secondary Auth persistence warning:', err);
+});
 
 export function handleFirestoreError(
   error: unknown,

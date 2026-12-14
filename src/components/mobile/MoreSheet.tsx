@@ -176,7 +176,16 @@ export const MoreSheet: React.FC = () => {
       bgClass: 'bg-[#EBF4FF]',
       onClick: () => {
         setIsMoreOpen(false);
-        navigate(currentUser?.role === 'partner' ? '/partenaire' : '/connexion');
+        if (currentUser?.role === 'partner') {
+          navigate('/partenaire');
+        } else {
+          navigate('/connexion', {
+            state: {
+              accountType: 'partner',
+              mode: currentUser?.role === 'client' ? 'register' : undefined,
+            },
+          });
+        }
       },
     },
     {

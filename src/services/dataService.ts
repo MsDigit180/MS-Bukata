@@ -1,7 +1,10 @@
 import {
   EmailAuthProvider,
   createUserWithEmailAndPassword,
+  inMemoryPersistence,
   reauthenticateWithCredential,
+  setPersistence,
+  signInWithEmailAndPassword,
   signOut as firebaseSignOut,
   updatePassword,
 } from 'firebase/auth';
@@ -1609,6 +1612,97 @@ export function subscribePartners(
   );
 }
 
+async function resolveOrCreatePartnerAuthUid(params: {
+  normalizedPhone: string;
+  syntheticEmail: string;
+  password: string;
+}): Promise<string> {
+  const cleanPassword = params.password.trim();
+  if (cleanPassword.length < 6) {
+    throw new Error(
+      'Le mot de passe du partenaire doit comporter au moins 6 caractères pour activer sa connexion.'
+    );
+  }
+
+  await setPersistence(secondaryPartnerAuth, inMemoryPersistence).catch(() => {});
+
+  try {
+    const cred = await createUserWithEmailAndPassword(
+      secondaryPartnerAuth,
+      params.syntheticEmail,
+      cleanPassword
+    );
+    const uid = cred.user.uid;
+    await firebaseSignOut(secondaryPartnerAuth).catch(() => {});
+    return uid;
+  } catch (authErr: unknown) {
+    const code = (authErr as { code?: string })?.code;
+    if (code === 'auth/email-already-in-use') {
+      // 1. Tenter la connexion sur le compte Auth existant si le mot de passe correspond
+      try {
+        const signInCred = await signInWithEmailAndPassword(
+          secondaryPartnerAuth,
+          params.syntheticEmail,
+          cleanPassword
+        );
+        const existingUid = signInCred.user.uid;
+        await firebaseSignOut(secondaryPartnerAuth).catch(() => {});
+        return existingUid;
+      } catch {
+        // 2. Sinon rechercher l'UID réel déjà enregistré dans Firestore /users pour ce numéro
+        const memMatch = memoryState.users.find(
+          (u) =>
+            (u.phone === params.normalizedPhone ||
+              u.syntheticEmail.toLowerCase() === params.syntheticEmail.toLowerCase()) &&
+            !u.uid.startsWith('partner-') &&
+            !u.uid.startsWith('admin-')
+        );
+        if (memMatch) {
+          return memMatch.uid;
+        }
+
+        try {
+          const snap = await getDocsFromServer(
+            query(collection(db, 'users'), where('phone', '==', params.normalizedPhone))
+          );
+          const realUserDoc = snap.docs
+            .map((d) => d.data() as UserProfile)
+            .find((u) => !u.uid.startsWith('partner-') && !u.uid.startsWith('admin-'));
+          if (realUserDoc) {
+            return realUserDoc.uid;
+          }
+        } catch {
+          // ignore lookup failure and return clear actionable error below
+        }
+
+        throw new Error(
+          `Un compte Firebase Auth existe déjà pour le numéro +${params.normalizedPhone} avec un autre mot de passe. Saisissez le mot de passe actuel de ce compte pour le lier automatiquement.`
+        );
+      }
+    }
+
+    if (code === 'auth/weak-password') {
+      throw new Error('Le mot de passe doit contenir au moins 6 caractères.');
+    }
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error(
+        'Le fournisseur « Adresse e-mail / Mot de passe » doit être activé dans Firebase Authentication.'
+      );
+    }
+    if (code === 'auth/invalid-email') {
+      throw new Error(
+        'Numéro de téléphone invalide. Saisissez un numéro nigérien à 8 chiffres (ex: 96 11 22 33).'
+      );
+    }
+
+    throw new Error(
+      authErr instanceof Error
+        ? `Impossible de créer l’accès Firebase Auth du partenaire : ${authErr.message}`
+        : 'Impossible de créer l’accès Firebase Auth du partenaire.'
+    );
+  }
+}
+
 export async function createPartnerByAdmin(params: {
   adminUser: UserProfile;
   fullName: string;
@@ -1649,25 +1743,40 @@ export async function createPartnerByAdmin(params: {
   }
 
   const normalizedPhone = normalizeNigerPhone(phone);
+  if (normalizedPhone.length < 11) {
+    throw new Error('Veuillez saisir un numéro nigérien valide à 8 chiffres (ex: 96 11 22 33).');
+  }
   const syntheticEmail = phoneToSyntheticEmail(normalizedPhone);
   const cleanRecoveryEmail = recoveryEmail?.trim() ? recoveryEmail.trim().slice(0, 120) : undefined;
   if (cleanRecoveryEmail && cleanRecoveryEmail.toLowerCase().endsWith('@bukata.app')) {
     throw new Error('L’adresse e-mail de récupération ne peut pas utiliser le domaine technique @bukata.app.');
   }
 
-  let newUid = `partner-${String(verticalId).slice(0, 8)}-${Date.now().toString().slice(-6)}`;
-  try {
-    if (tempPassword.trim().length >= 6) {
-      const cred = await createUserWithEmailAndPassword(
-        secondaryPartnerAuth,
-        syntheticEmail,
-        tempPassword.trim()
-      );
-      newUid = cred.user.uid;
-      await firebaseSignOut(secondaryPartnerAuth).catch(() => {});
-    }
-  } catch (authErr) {
-    console.warn('Création Auth secondaire partenaire (fallback UID Firestore) :', authErr);
+  const newUid = await resolveOrCreatePartnerAuthUid({
+    normalizedPhone,
+    syntheticEmail,
+    password: tempPassword,
+  });
+
+  // Vérifier qu'une fiche partenaire n'existe pas déjà pour cet UID
+  const existingPartnerSnap = await getDocFromServer(doc(db, 'partners', newUid)).catch(() =>
+    getDoc(doc(db, 'partners', newUid))
+  );
+  if (existingPartnerSnap.exists()) {
+    throw new Error(
+      'Ce numéro est déjà associé à une fiche partenaire existante. Modifiez-la directement dans la liste.'
+    );
+  }
+
+  const existingUserSnap = await getDocFromServer(doc(db, 'users', newUid)).catch(() =>
+    getDoc(doc(db, 'users', newUid))
+  );
+  const existingUserData = existingUserSnap.exists()
+    ? (existingUserSnap.data() as UserProfile)
+    : null;
+
+  if (existingUserData?.role === 'admin') {
+    throw new Error('Ce numéro appartient à un compte Administrateur et ne peut pas être converti ici.');
   }
 
   const now = new Date().toISOString();
@@ -1675,11 +1784,11 @@ export async function createPartnerByAdmin(params: {
     uid: newUid,
     phone: normalizedPhone,
     syntheticEmail,
-    recoveryEmail: cleanRecoveryEmail,
+    recoveryEmail: cleanRecoveryEmail || existingUserData?.recoveryEmail,
     fullName: fullName.trim(),
     role: 'partner',
-    niameyZone: zones[0] || 'Plateau (Commune I)',
-    createdAt: now,
+    niameyZone: zones[0] || existingUserData?.niameyZone || 'Plateau (Commune I)',
+    createdAt: existingUserData?.createdAt || now,
   });
 
   const newPartnerDoc: PartnerProfile = stripUndefined<PartnerProfile>({
@@ -1738,10 +1847,103 @@ export async function createPartnerByAdmin(params: {
     role: newUserDoc.role,
   }).catch(() => {});
 
-  memoryState.users.push(newUserDoc);
-  memoryState.partners.unshift(newPartnerDoc);
+  memoryState.users = [newUserDoc, ...memoryState.users.filter((u) => u.uid !== newUid)];
+  memoryState.partners = [
+    newPartnerDoc,
+    ...memoryState.partners.filter((p) => p.uid !== newUid),
+  ];
   notifyLocalListeners();
   return newPartnerDoc;
+}
+
+export async function repairPartnerAuthLinkByAdmin(params: {
+  adminUser: UserProfile;
+  oldPartnerId: string;
+  password: string;
+}): Promise<PartnerProfile> {
+  const { adminUser, oldPartnerId, password } = params;
+  if (adminUser.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Veuillez vous reconnecter en tant qu’administrateur.');
+  }
+
+  const idx = memoryState.partners.findIndex((p) => p.uid === oldPartnerId);
+  if (idx === -1) {
+    throw new Error('Fiche partenaire introuvable.');
+  }
+  const existingPartner = memoryState.partners[idx];
+  const normalizedPhone = normalizeNigerPhone(existingPartner.phone);
+  const syntheticEmail = phoneToSyntheticEmail(normalizedPhone);
+
+  const realUid = await resolveOrCreatePartnerAuthUid({
+    normalizedPhone,
+    syntheticEmail,
+    password,
+  });
+
+  const existingOldUser = memoryState.users.find((u) => u.uid === oldPartnerId);
+  const existingRealUserSnap = await getDocFromServer(doc(db, 'users', realUid)).catch(() =>
+    getDoc(doc(db, 'users', realUid))
+  );
+  const existingRealUser = existingRealUserSnap.exists()
+    ? (existingRealUserSnap.data() as UserProfile)
+    : null;
+
+  if (existingRealUser?.role === 'admin') {
+    throw new Error('Ce numéro correspond à un compte Administrateur.');
+  }
+
+  const now = new Date().toISOString();
+  const migratedPartner: PartnerProfile = {
+    ...existingPartner,
+    uid: realUid,
+    phone: normalizedPhone,
+  };
+
+  const migratedUser: UserProfile = stripUndefined<UserProfile>({
+    uid: realUid,
+    phone: normalizedPhone,
+    syntheticEmail,
+    recoveryEmail: existingOldUser?.recoveryEmail || existingRealUser?.recoveryEmail,
+    fullName: existingPartner.fullName,
+    role: 'partner',
+    niameyZone: existingPartner.zones[0] || existingRealUser?.niameyZone || 'Plateau (Commune I)',
+    createdAt: existingRealUser?.createdAt || existingPartner.createdAt || now,
+  });
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users', realUid), migratedUser);
+    batch.set(doc(db, 'partners', realUid), migratedPartner);
+    if (oldPartnerId !== realUid) {
+      batch.delete(doc(db, 'partners', oldPartnerId));
+      if (oldPartnerId.startsWith('partner-')) {
+        batch.delete(doc(db, 'users', oldPartnerId));
+      }
+    }
+    await batch.commit();
+  } catch (e) {
+    handleFirestoreError(e, OperationType.WRITE, `partners/${realUid}`);
+  }
+
+  await syncPasswordResetDirectoryForUser({
+    uid: migratedUser.uid,
+    phone: migratedUser.phone,
+    syntheticEmail: migratedUser.syntheticEmail,
+    recoveryEmail: migratedUser.recoveryEmail,
+    fullName: migratedUser.fullName,
+    role: 'partner',
+  }).catch(() => {});
+
+  memoryState.users = [
+    migratedUser,
+    ...memoryState.users.filter((u) => u.uid !== realUid && u.uid !== oldPartnerId),
+  ];
+  memoryState.partners = [
+    migratedPartner,
+    ...memoryState.partners.filter((p) => p.uid !== realUid && p.uid !== oldPartnerId),
+  ];
+  notifyLocalListeners();
+  return migratedPartner;
 }
 
 export async function updatePartnerStatusByAdmin(
@@ -3504,7 +3706,8 @@ export async function revokeAdminByAdmin(
 
 export async function fetchUserProfileFromFirestore(uid: string): Promise<UserProfile | null> {
   try {
-    const userSnap = await getDoc(doc(db, 'users', uid));
+    const userRef = doc(db, 'users', uid);
+    const userSnap = await getDocFromServer(userRef).catch(() => getDoc(userRef));
     if (userSnap.exists()) {
       const data = userSnap.data() as UserProfile;
       const idx = memoryState.users.findIndex((u) => u.uid === uid);
@@ -3580,6 +3783,181 @@ export async function registerNewClientProfile(params: {
   }).catch(() => {});
 
   return newUser;
+}
+
+export async function registerNewPartnerAccount(params: {
+  uid: string;
+  phone: string;
+  syntheticEmail?: string;
+  fullName: string;
+  businessName: string;
+  verticalId: VerticalId;
+  niameyZone: string;
+  recoveryEmail?: string;
+  gpsLocation?: { lat: number; lng: number };
+  indicativePriceLabel?: string;
+  basePriceFcfa?: number;
+  bio?: string;
+  availabilityNote?: string;
+}): Promise<UserProfile> {
+  const normPhone = normalizeNigerPhone(params.phone);
+  if (normPhone.length < 8) {
+    throw new Error('Veuillez saisir un numéro de téléphone valide à 8 chiffres.');
+  }
+
+  const cleanFullName = params.fullName.trim().slice(0, 100);
+  const cleanBusinessName = params.businessName.trim().slice(0, 120);
+  if (!cleanFullName) {
+    throw new Error('Veuillez renseigner votre nom et prénom.');
+  }
+  if (!cleanBusinessName) {
+    throw new Error('Veuillez renseigner le nom de votre entreprise ou activité.');
+  }
+
+  const cleanZone = (params.niameyZone || 'Plateau (Commune I)').trim().slice(0, 100);
+  const cleanRecovery = params.recoveryEmail?.trim()
+    ? params.recoveryEmail.trim().slice(0, 120)
+    : undefined;
+  if (cleanRecovery && cleanRecovery.toLowerCase().endsWith('@bukata.app')) {
+    throw new Error('L’adresse e-mail de récupération ne peut pas utiliser @bukata.app.');
+  }
+
+  const resolvedSyntheticEmail = (
+    params.syntheticEmail?.trim() || phoneToSyntheticEmail(normPhone)
+  )
+    .toLowerCase()
+    .slice(0, 120);
+
+  const userRef = doc(db, 'users', params.uid);
+  const partnerRef = doc(db, 'partners', params.uid);
+
+  const [existingUserSnap, existingPartnerSnap] = await Promise.all([
+    getDocFromServer(userRef).catch(() => getDoc(userRef)),
+    getDocFromServer(partnerRef).catch(() => getDoc(partnerRef)),
+  ]);
+
+  const existingUser = existingUserSnap.exists()
+    ? (existingUserSnap.data() as UserProfile)
+    : null;
+
+  if (existingUser?.role === 'admin') {
+    return existingUser;
+  }
+
+  const now = new Date().toISOString();
+  const partnerUser: UserProfile = stripUndefined<UserProfile>({
+    uid: params.uid,
+    phone: normPhone,
+    syntheticEmail: existingUser?.syntheticEmail || resolvedSyntheticEmail,
+    recoveryEmail: cleanRecovery || existingUser?.recoveryEmail,
+    fullName: cleanFullName,
+    role: 'partner',
+    niameyZone: cleanZone,
+    gpsLocation: params.gpsLocation || existingUser?.gpsLocation,
+    createdAt: existingUser?.createdAt || now,
+  });
+
+  let partnerProfileDoc: PartnerProfile;
+
+  if (existingPartnerSnap.exists()) {
+    partnerProfileDoc = normalizePartnerDoc(
+      existingPartnerSnap.id,
+      existingPartnerSnap.data() as Record<string, unknown>
+    );
+    if (existingUser && existingUser.role !== 'partner') {
+      await updateDoc(userRef, {
+        role: 'partner',
+        fullName: cleanFullName,
+        niameyZone: cleanZone,
+        phone: normPhone,
+        ...(cleanRecovery ? { recoveryEmail: cleanRecovery } : {}),
+      });
+    } else if (!existingUser) {
+      await setDoc(userRef, partnerUser);
+    }
+  } else {
+    partnerProfileDoc = stripUndefined<PartnerProfile>({
+      uid: params.uid,
+      fullName: cleanFullName,
+      businessName: cleanBusinessName,
+      phone: normPhone,
+      verticalId: params.verticalId,
+      status: 'en_validation',
+      isExclusive: false,
+      indicativePriceLabel: (params.indicativePriceLabel?.trim() || 'Sur devis').slice(0, 120),
+      basePriceFcfa:
+        typeof params.basePriceFcfa === 'number' && Number.isFinite(params.basePriceFcfa)
+          ? Math.max(0, Math.round(params.basePriceFcfa))
+          : 0,
+      zones: [cleanZone],
+      bio: (
+        params.bio?.trim() ||
+        `${cleanBusinessName} — Prestataire professionnel à ${cleanZone}.`
+      ).slice(0, 600),
+      availabilityNote: (
+        params.availabilityNote?.trim() || 'Disponible à Niamey'
+      ).slice(0, 200),
+      warningCount: 0,
+      antiBypassAcceptedAt: now,
+      createdAt: now,
+    });
+
+    try {
+      const batch = writeBatch(db);
+      if (existingUserSnap.exists()) {
+        const updatePayload: Record<string, unknown> = {
+          role: 'partner',
+          fullName: cleanFullName,
+          niameyZone: cleanZone,
+          phone: normPhone,
+        };
+        if (cleanRecovery) {
+          updatePayload.recoveryEmail = cleanRecovery;
+        }
+        if (params.gpsLocation) {
+          updatePayload.gpsLocation = params.gpsLocation;
+        }
+        batch.update(userRef, updatePayload);
+      } else {
+        batch.set(userRef, partnerUser);
+      }
+      batch.set(partnerRef, partnerProfileDoc);
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `partners/${params.uid}`);
+    }
+  }
+
+  memoryState.users = [
+    partnerUser,
+    ...memoryState.users.filter((u) => u.uid !== partnerUser.uid),
+  ];
+  memoryState.partners = [
+    partnerProfileDoc,
+    ...memoryState.partners.filter((p) => p.uid !== partnerProfileDoc.uid),
+  ];
+  notifyLocalListeners();
+
+  await createLogEntry({
+    action: 'CREATION_COMPTE_PARTENAIRE',
+    actorUid: partnerUser.uid,
+    actorName: partnerUser.fullName,
+    actorRole: 'partner',
+    targetCollection: 'partners',
+    targetId: partnerUser.uid,
+    details: `Compte partenaire "${partnerProfileDoc.businessName}" (${partnerProfileDoc.verticalId}) enregistré en attente de validation.`,
+  });
+
+  await syncPasswordResetDirectoryForUser({
+    uid: partnerUser.uid,
+    phone: partnerUser.phone,
+    syntheticEmail: partnerUser.syntheticEmail,
+    recoveryEmail: partnerUser.recoveryEmail,
+    fullName: partnerUser.fullName,
+    role: 'partner',
+  }).catch(() => {});
+
+  return partnerUser;
 }
 
 export async function updateUserPassword(params: {

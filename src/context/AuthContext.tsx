@@ -10,7 +10,15 @@ import {
   signOut as firebaseSignOut,
   updatePassword,
 } from 'firebase/auth';
-import { deleteField, doc, getDoc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
+import {
+  deleteField,
+  doc,
+  getDoc,
+  getDocFromServer,
+  onSnapshot,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
 import {
   completeForcedPasswordChange as completeForcedPasswordChangeService,
   fetchUserProfileFromFirestore,
@@ -18,6 +26,7 @@ import {
   initFirestoreConfiguration,
   refreshAllMemoryCacheFromFirestore,
   registerNewClientProfile,
+  registerNewPartnerAccount,
   updateUserPassword,
 } from '../services/dataService';
 import {
@@ -39,11 +48,27 @@ import {
   PartnerProfile,
   PasswordResetRecord,
   UserProfile,
+  VerticalId,
 } from '../types/models';
 
 export interface PendingTempResetChallenge {
   record: PasswordResetRecord;
   tempPassword: string;
+}
+
+export interface RegisterPartnerParams {
+  phone: string;
+  password: string;
+  fullName: string;
+  businessName: string;
+  verticalId: VerticalId;
+  niameyZone: string;
+  recoveryEmail?: string;
+  gpsLocation?: { lat: number; lng: number };
+  indicativePriceLabel?: string;
+  basePriceFcfa?: number;
+  bio?: string;
+  availabilityNote?: string;
 }
 
 interface AuthContextValue {
@@ -73,6 +98,13 @@ interface AuthContextValue {
     niameyZone: string;
     gpsLocation?: { lat: number; lng: number };
   }) => Promise<UserProfile>;
+  registerPartner: (params: RegisterPartnerParams) => Promise<UserProfile>;
+  upgradeCurrentUserToPartner: (
+    params: Omit<RegisterPartnerParams, 'password' | 'phone'> & { phone?: string }
+  ) => Promise<UserProfile>;
+  registerPartnerWithGoogle: (
+    params: Omit<RegisterPartnerParams, 'password'>
+  ) => Promise<UserProfile | null>;
   logout: () => void;
   refreshUserState: () => void;
 }
@@ -177,7 +209,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         try {
           const userDocRef = doc(db, 'users', fbUser.uid);
-          const snap = await getDoc(userDocRef);
+          const snap = await getDocFromServer(userDocRef).catch(() => getDoc(userDocRef));
           const isBootstrappedAdmin =
             (fbUser.email || '').toLowerCase() === 'mslawali85@gmail.com';
 
@@ -189,19 +221,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               await setDoc(userDocRef, profile);
             }
           } else {
+            const partnerSnap = await getDocFromServer(doc(db, 'partners', fbUser.uid)).catch(() =>
+              getDoc(doc(db, 'partners', fbUser.uid))
+            );
+            const partnerData = partnerSnap.exists()
+              ? (partnerSnap.data() as Partial<PartnerProfile>)
+              : null;
+
             profile = {
               uid: fbUser.uid,
-              phone: fbUser.phoneNumber
-                ? normalizeNigerPhone(fbUser.phoneNumber)
-                : '22790000000',
+              phone:
+                partnerData?.phone ||
+                (fbUser.phoneNumber ? normalizeNigerPhone(fbUser.phoneNumber) : '22790000000'),
               syntheticEmail: fbUser.email || `${fbUser.uid}@bukata.app`,
               ...(fbUser.email ? { recoveryEmail: fbUser.email } : {}),
               fullName: isBootstrappedAdmin
                 ? 'Administrateur MS-Bukata'
-                : fbUser.displayName || 'Utilisateur MS-Bukata',
-              role: isBootstrappedAdmin ? 'admin' : 'client',
-              niameyZone: 'Plateau (Commune I)',
-              createdAt: new Date().toISOString(),
+                : partnerData?.fullName || fbUser.displayName || 'Utilisateur MS-Bukata',
+              role: isBootstrappedAdmin ? 'admin' : partnerData ? 'partner' : 'client',
+              niameyZone: partnerData?.zones?.[0] || 'Plateau (Commune I)',
+              createdAt: partnerData?.createdAt || new Date().toISOString(),
             };
 
             try {
@@ -240,7 +279,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setPartnerProfile(null);
           }
 
-          // Surveillance temps réel sur users/{uid} pour bloquer immédiatement la session si mustChangePassword passe à true
+          // Surveillance temps réel sur users/{uid} pour synchroniser le rôle et mustChangePassword
           unsubscribeUserDoc = onSnapshot(
             userDocRef,
             (liveSnap) => {
@@ -251,18 +290,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 fbUser,
                 isBootstrappedAdmin
               );
-              setCurrentUser((prev) => {
-                const keepLookupFlag =
-                  prev?.mustChangePassword === true &&
-                  liveProfile.mustChangePassword !== true &&
-                  prev?.uid === liveProfile.uid &&
-                  !('mustChangePassword' in liveRaw);
-                const merged = keepLookupFlag
-                  ? { ...liveProfile, mustChangePassword: true }
-                  : liveProfile;
-                localStorage.setItem('msbukata_session', JSON.stringify(merged));
-                return merged;
-              });
+              const prev = currentUserRef.current;
+              const keepLookupFlag =
+                prev?.mustChangePassword === true &&
+                liveProfile.mustChangePassword !== true &&
+                prev?.uid === liveProfile.uid &&
+                !('mustChangePassword' in liveRaw);
+              const merged = keepLookupFlag
+                ? { ...liveProfile, mustChangePassword: true }
+                : liveProfile;
+
+              localStorage.setItem('msbukata_session', JSON.stringify(merged));
+              setCurrentUser(merged);
+
+              if (merged.role === 'partner') {
+                if (prev?.role !== 'partner') {
+                  initFirestoreConfiguration(merged)
+                    .then(() => loadPartnerData(merged.uid))
+                    .catch(() => loadPartnerData(merged.uid));
+                } else {
+                  loadPartnerData(merged.uid);
+                }
+              } else {
+                setPartnerProfile(null);
+              }
             },
             () => {
               // Ignorer erreurs transitoires d'abonnement
@@ -325,7 +376,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     const userDocRef = doc(db, 'users', cred.user.uid);
-    const snap = await getDoc(userDocRef);
+    const snap = await getDocFromServer(userDocRef).catch(() => getDoc(userDocRef));
 
     const isBootstrappedAdmin =
       (cred.user.email || '').toLowerCase() === 'mslawali85@gmail.com';
@@ -356,20 +407,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         role: profile.role,
       }).catch(() => {});
       await initFirestoreConfiguration(profile);
-      if (profile.role === 'partner') loadPartnerData(profile.uid);
+      if (profile.role === 'partner') {
+        loadPartnerData(profile.uid);
+      } else {
+        setPartnerProfile(null);
+      }
       return profile;
     }
+
+    const partnerSnap = await getDocFromServer(doc(db, 'partners', cred.user.uid)).catch(() =>
+      getDoc(doc(db, 'partners', cred.user.uid))
+    );
+    const partnerData = partnerSnap.exists()
+      ? (partnerSnap.data() as Partial<PartnerProfile>)
+      : null;
+
     const newProfile: UserProfile = {
       uid: cred.user.uid,
-      phone: '22790000000',
+      phone: partnerData?.phone || '22790000000',
       syntheticEmail: cred.user.email || `${cred.user.uid}@bukata.app`,
       ...(cred.user.email ? { recoveryEmail: cred.user.email } : {}),
       fullName: isBootstrappedAdmin
         ? 'Administrateur MS-Bukata'
-        : cred.user.displayName || 'Client Google',
-      role: isBootstrappedAdmin ? 'admin' : 'client',
-      niameyZone: 'Plateau (Commune I)',
-      createdAt: new Date().toISOString(),
+        : partnerData?.fullName || cred.user.displayName || 'Client Google',
+      role: isBootstrappedAdmin ? 'admin' : partnerData ? 'partner' : 'client',
+      niameyZone: partnerData?.zones?.[0] || 'Plateau (Commune I)',
+      createdAt: partnerData?.createdAt || new Date().toISOString(),
     };
 
     await setDoc(userDocRef, newProfile);
@@ -385,7 +448,87 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       role: newProfile.role,
     }).catch(() => {});
     await initFirestoreConfiguration(newProfile);
+    if (newProfile.role === 'partner') {
+      loadPartnerData(newProfile.uid);
+    } else {
+      setPartnerProfile(null);
+    }
     return newProfile;
+  };
+
+  const registerPartnerWithGoogle = async (
+    params: Omit<RegisterPartnerParams, 'password'>
+  ): Promise<UserProfile | null> => {
+    const provider = new GoogleAuthProvider();
+    isRegisteringRef.current = true;
+    try {
+      let cred;
+      try {
+        cred = await signInWithPopup(auth, provider);
+      } catch (authErr: unknown) {
+        const code = (authErr as { code?: string })?.code;
+        const currentHost =
+          typeof window !== 'undefined' ? window.location.hostname : 'ce domaine';
+        if (code === 'auth/unauthorized-domain') {
+          throw new Error(`AUTH_UNAUTHORIZED_DOMAIN:${currentHost}`);
+        }
+        if (code === 'auth/popup-blocked') {
+          throw new Error(
+            'La fenêtre de connexion Google a été bloquée par votre navigateur. Autorisez les pop-ups pour ce site puis réessayez.'
+          );
+        }
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          throw new Error('Connexion Google annulée.');
+        }
+        if (code === 'auth/operation-not-allowed') {
+          throw new Error(
+            'La connexion Google doit être activée dans Firebase Console (Authentication > Sign-in method > Google).'
+          );
+        }
+        throw new Error(
+          authErr instanceof Error ? authErr.message : 'Erreur lors de la connexion avec Google.'
+        );
+      }
+
+      const isBootstrappedAdmin =
+        (cred.user.email || '').toLowerCase() === 'mslawali85@gmail.com';
+      if (isBootstrappedAdmin) {
+        isRegisteringRef.current = false;
+        return await finalizeSignedInProfile(
+          cred.user,
+          cred.user.email || `${cred.user.uid}@bukata.app`,
+          cred.user.email || ''
+        );
+      }
+
+      const normPhone = normalizeNigerPhone(params.phone);
+      const profile = await registerNewPartnerAccount({
+        uid: cred.user.uid,
+        phone: normPhone,
+        syntheticEmail: cred.user.email || phoneToSyntheticEmail(normPhone),
+        fullName: params.fullName || cred.user.displayName || 'Partenaire MS-Bukata',
+        businessName: params.businessName,
+        verticalId: params.verticalId,
+        niameyZone: params.niameyZone,
+        recoveryEmail: params.recoveryEmail || cred.user.email || undefined,
+        gpsLocation: params.gpsLocation,
+        indicativePriceLabel: params.indicativePriceLabel,
+        basePriceFcfa: params.basePriceFcfa,
+        bio: params.bio,
+        availabilityNote: params.availabilityNote,
+      });
+
+      setPendingTempReset(null);
+      localStorage.setItem('msbukata_session', JSON.stringify(profile));
+      setCurrentUser(profile);
+      await initFirestoreConfiguration(profile);
+      if (profile.role === 'partner') {
+        loadPartnerData(profile.uid);
+      }
+      return profile;
+    } finally {
+      isRegisteringRef.current = false;
+    }
   };
 
   const finalizeSignedInProfile = async (
@@ -397,17 +540,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const isBootstrappedAdmin = (fbUser.email || '').toLowerCase() === 'mslawali85@gmail.com';
 
     if (!profile) {
+      const partnerSnap = await getDocFromServer(doc(db, 'partners', fbUser.uid)).catch(() =>
+        getDoc(doc(db, 'partners', fbUser.uid))
+      );
+      const partnerData = partnerSnap.exists()
+        ? (partnerSnap.data() as Partial<PartnerProfile>)
+        : null;
+
       profile = {
         uid: fbUser.uid,
-        phone: fbUser.phoneNumber ? normalizeNigerPhone(fbUser.phoneNumber) : '22790000000',
+        phone:
+          partnerData?.phone ||
+          (fbUser.phoneNumber ? normalizeNigerPhone(fbUser.phoneNumber) : '22790000000'),
         syntheticEmail: fbUser.email || fallbackAuthEmail,
         ...(fbUser.email ? { recoveryEmail: fbUser.email } : {}),
         fullName: isBootstrappedAdmin
           ? 'Administrateur MS-Bukata'
-          : fbUser.displayName || 'Utilisateur MS-Bukata',
-        role: isBootstrappedAdmin ? 'admin' : 'client',
-        niameyZone: 'Plateau (Commune I)',
-        createdAt: new Date().toISOString(),
+          : partnerData?.fullName || fbUser.displayName || 'Utilisateur MS-Bukata',
+        role: isBootstrappedAdmin ? 'admin' : partnerData ? 'partner' : 'client',
+        niameyZone: partnerData?.zones?.[0] || 'Plateau (Commune I)',
+        createdAt: partnerData?.createdAt || new Date().toISOString(),
       };
       await setDoc(doc(db, 'users', fbUser.uid), profile);
     } else if (isBootstrappedAdmin && profile.role !== 'admin') {
@@ -464,8 +616,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       record: undefined,
     }));
 
+    const targetEmail = tempCheck.record?.syntheticEmail || authEmail;
     try {
-      const targetEmail = tempCheck.record?.syntheticEmail || authEmail;
       const cred = await signInWithEmailAndPassword(auth, targetEmail, cleanPassword);
       return await finalizeSignedInProfile(cred.user, targetEmail, cleanInput);
     } catch (authError: unknown) {
@@ -501,6 +653,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           tempPassword: cleanPassword,
         });
         return null;
+      }
+
+      if (
+        !tempCheck.matched &&
+        targetEmail.toLowerCase() !== authEmail &&
+        (errorCode === 'auth/wrong-password' ||
+          errorCode === 'auth/invalid-credential' ||
+          errorCode === 'auth/user-not-found')
+      ) {
+        try {
+          const fallbackCred = await signInWithEmailAndPassword(auth, authEmail, cleanPassword);
+          return await finalizeSignedInProfile(fallbackCred.user, authEmail, cleanInput);
+        } catch {
+          // Poursuite vers le message d'erreur standard ci-dessous
+        }
       }
 
       if (
@@ -595,6 +762,137 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       isRegisteringRef.current = false;
     }
+  };
+
+  const registerPartner = async (params: RegisterPartnerParams): Promise<UserProfile> => {
+    const cleanPassword = params.password.trim();
+    if (cleanPassword.length < 6) {
+      throw new Error('Le mot de passe doit comporter au moins 6 caractères.');
+    }
+
+    const normPhone = normalizeNigerPhone(params.phone);
+    if (normPhone.length < 11) {
+      throw new Error(
+        'Numéro de téléphone invalide. Saisissez un numéro nigérien à 8 chiffres (ex: 96 11 22 33).'
+      );
+    }
+    const syntheticEmail = phoneToSyntheticEmail(normPhone);
+
+    isRegisteringRef.current = true;
+    try {
+      let uid = '';
+      let resolvedSyntheticEmail = syntheticEmail;
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, syntheticEmail, cleanPassword);
+        uid = cred.user.uid;
+        resolvedSyntheticEmail = cred.user.email || syntheticEmail;
+      } catch (authErr: unknown) {
+        const code = (authErr as { code?: string })?.code;
+        if (code === 'auth/email-already-in-use') {
+          try {
+            const signInCred = await signInWithEmailAndPassword(
+              auth,
+              syntheticEmail,
+              cleanPassword
+            );
+            uid = signInCred.user.uid;
+            resolvedSyntheticEmail = signInCred.user.email || syntheticEmail;
+          } catch {
+            throw new Error(
+              'Un compte existe déjà avec ce numéro de téléphone. Saisissez le mot de passe actuel de ce compte ou connectez-vous d’abord pour activer votre profil partenaire.'
+            );
+          }
+        } else if (code === 'auth/operation-not-allowed') {
+          throw new Error('AUTH_EMAIL_PASSWORD_DISABLED');
+        } else if (code === 'auth/weak-password') {
+          throw new Error('Le mot de passe doit comporter au moins 6 caractères.');
+        } else if (code === 'auth/invalid-email') {
+          throw new Error(
+            'Numéro de téléphone invalide. Saisissez un numéro à 8 chiffres (ex: 96 11 22 33).'
+          );
+        } else {
+          throw new Error(
+            authErr instanceof Error
+              ? authErr.message
+              : 'Erreur lors de la création de votre compte partenaire.'
+          );
+        }
+      }
+
+      const created = await registerNewPartnerAccount({
+        uid,
+        phone: normPhone,
+        syntheticEmail: resolvedSyntheticEmail,
+        fullName: params.fullName,
+        businessName: params.businessName,
+        verticalId: params.verticalId,
+        niameyZone: params.niameyZone,
+        recoveryEmail: params.recoveryEmail,
+        gpsLocation: params.gpsLocation,
+        indicativePriceLabel: params.indicativePriceLabel,
+        basePriceFcfa: params.basePriceFcfa,
+        bio: params.bio,
+        availabilityNote: params.availabilityNote,
+      });
+
+      setPendingTempReset(null);
+      localStorage.setItem('msbukata_session', JSON.stringify(created));
+      setCurrentUser(created);
+      await initFirestoreConfiguration(created);
+      if (created.role === 'partner') {
+        loadPartnerData(created.uid);
+      }
+      return created;
+    } finally {
+      isRegisteringRef.current = false;
+    }
+  };
+
+  const upgradeCurrentUserToPartner = async (
+    params: Omit<RegisterPartnerParams, 'password' | 'phone'> & { phone?: string }
+  ): Promise<UserProfile> => {
+    const fbUser = auth.currentUser;
+    const activeUser = currentUserRef.current;
+    if (!fbUser || !activeUser) {
+      throw new Error('Session expirée : veuillez vous reconnecter.');
+    }
+    if (activeUser.role === 'admin') {
+      return activeUser;
+    }
+
+    const effectivePhone =
+      params.phone && params.phone.trim().length > 0 ? params.phone : activeUser.phone;
+    const normPhone = normalizeNigerPhone(effectivePhone);
+    if (normPhone.length < 11) {
+      throw new Error(
+        'Numéro de téléphone invalide. Saisissez un numéro nigérien à 8 chiffres (ex: 96 11 22 33).'
+      );
+    }
+
+    const updated = await registerNewPartnerAccount({
+      uid: fbUser.uid,
+      phone: normPhone,
+      syntheticEmail: activeUser.syntheticEmail || fbUser.email || undefined,
+      fullName: params.fullName || activeUser.fullName,
+      businessName: params.businessName,
+      verticalId: params.verticalId,
+      niameyZone: params.niameyZone || activeUser.niameyZone || 'Plateau (Commune I)',
+      recoveryEmail: params.recoveryEmail || activeUser.recoveryEmail,
+      gpsLocation: params.gpsLocation || activeUser.gpsLocation,
+      indicativePriceLabel: params.indicativePriceLabel,
+      basePriceFcfa: params.basePriceFcfa,
+      bio: params.bio,
+      availabilityNote: params.availabilityNote,
+    });
+
+    setPendingTempReset(null);
+    localStorage.setItem('msbukata_session', JSON.stringify(updated));
+    setCurrentUser(updated);
+    await initFirestoreConfiguration(updated);
+    if (updated.role === 'partner') {
+      loadPartnerData(updated.uid);
+    }
+    return updated;
   };
 
   const changePassword = async (oldPassword: string, newPassword: string): Promise<void> => {
@@ -787,6 +1085,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         cancelPendingTempReset,
         resetPassword,
         registerClient,
+        registerPartner,
+        upgradeCurrentUserToPartner,
+        registerPartnerWithGoogle,
         logout,
         refreshUserState,
       }}

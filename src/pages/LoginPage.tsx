@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
+  Briefcase,
+  Building2,
   Check,
   Copy,
   Crosshair,
   ExternalLink,
+  FileText,
   Home,
   Lock,
   Mail,
@@ -14,14 +17,28 @@ import {
   Percent,
   Phone,
   ShieldCheck,
+  Tag,
   User,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { UserProfile } from '../types/models';
+import { DEFAULT_SERVICES } from '../data/seedData';
+import { fetchServicesCatalogFromFirestore, getServices } from '../services/dataService';
+import { normalizeNigerPhone } from '../services/firebaseClient';
+import { NIAMEY_ZONES, ServiceVertical, UserProfile, VerticalId } from '../types/models';
 
 export const LoginPage: React.FC = () => {
-  const { currentUser, isAuthReady, loginWithPhone, registerClient, loginWithGoogle, resetPassword } = useAuth();
+  const {
+    currentUser,
+    isAuthReady,
+    loginWithPhone,
+    registerClient,
+    registerPartner,
+    upgradeCurrentUserToPartner,
+    loginWithGoogle,
+    registerPartnerWithGoogle,
+    resetPassword,
+  } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -30,12 +47,36 @@ export const LoginPage: React.FC = () => {
     verticalId?: string;
     partnerId?: string;
     draft?: string;
+    accountType?: 'client' | 'partner';
+    mode?: 'login' | 'register';
   }) || {};
 
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const searchParams = new URLSearchParams(location.search);
+  const requestedPartnerType =
+    state.accountType === 'partner' || searchParams.get('type') === 'partner';
+  const requestedRegisterMode =
+    state.mode === 'register' || searchParams.get('mode') === 'register';
+
+  const [mode, setMode] = useState<'login' | 'register'>(
+    requestedRegisterMode ? 'register' : 'login'
+  );
+  const [accountType, setAccountType] = useState<'client' | 'partner'>(
+    requestedPartnerType ? 'partner' : 'client'
+  );
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
+  const [businessName, setBusinessName] = useState('');
+  const [servicesList, setServicesList] = useState<ServiceVertical[]>(() => {
+    const loaded = getServices();
+    return loaded.length > 0 ? loaded : DEFAULT_SERVICES;
+  });
+  const [verticalId, setVerticalId] = useState<VerticalId>(() => {
+    const loaded = getServices();
+    return (loaded[0]?.id || DEFAULT_SERVICES[0]?.id || 'it_services') as VerticalId;
+  });
+  const [indicativePriceLabel, setIndicativePriceLabel] = useState('');
+  const [bio, setBio] = useState('');
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [niameyZone, setNiameyZone] = useState<string>('Plateau (Commune I)');
   const [gpsLocation, setGpsLocation] = useState<{ lat: number; lng: number } | null>(null);
@@ -55,28 +96,64 @@ export const LoginPage: React.FC = () => {
   const [resetError, setResetError] = useState<string | null>(null);
   const [resetSentEmail, setResetSentEmail] = useState<string>('');
 
+  const isUpgradingClient =
+    isAuthReady &&
+    currentUser?.role === 'client' &&
+    mode === 'register' &&
+    accountType === 'partner';
+
+  useEffect(() => {
+    if (mode === 'register' && accountType === 'partner') {
+      fetchServicesCatalogFromFirestore()
+        .then(({ services }) => {
+          if (services.length > 0) {
+            setServicesList(services);
+            setVerticalId((prev) =>
+              services.some((s) => s.id === prev) ? prev : services[0].id
+            );
+          }
+        })
+        .catch(() => {});
+    }
+  }, [mode, accountType]);
+
+  useEffect(() => {
+    if (isUpgradingClient && currentUser) {
+      setFullName((prev) => prev || currentUser.fullName || '');
+      setNiameyZone((prev) =>
+        prev && prev !== 'Plateau (Commune I)'
+          ? prev
+          : currentUser.niameyZone || 'Plateau (Commune I)'
+      );
+      setRecoveryEmail((prev) => prev || currentUser.recoveryEmail || '');
+      if (currentUser.phone && currentUser.phone !== '22790000000') {
+        setPhone((prev) => prev || currentUser.phone);
+      }
+    }
+  }, [isUpgradingClient, currentUser]);
+
   const routeByUserRole = (user: UserProfile) => {
+    if (user.role === 'partner') {
+      navigate('/partenaire', { replace: true });
+      return;
+    }
+    if (user.role === 'admin') {
+      navigate('/admin', { replace: true });
+      return;
+    }
     if (state.from === '/reservations') {
       navigate('/reservations', { replace: true });
       return;
     }
-    if (user.role === 'client') {
-      const destination = state.from || '/client';
-      navigate(destination, {
-        replace: true,
-        state: {
-          targetVertical: state.verticalId,
-          targetPartnerId: state.partnerId,
-          draft: state.draft,
-        },
-      });
-    } else if (user.role === 'partner') {
-      navigate('/partenaire', { replace: true });
-    } else if (user.role === 'admin') {
-      navigate('/admin', { replace: true });
-    } else {
-      navigate('/', { replace: true });
-    }
+    const destination = state.from || '/client';
+    navigate(destination, {
+      replace: true,
+      state: {
+        targetVertical: state.verticalId,
+        targetPartnerId: state.partnerId,
+        draft: state.draft,
+      },
+    });
   };
 
   const handleGetLocation = () => {
@@ -115,6 +192,50 @@ export const LoginPage: React.FC = () => {
         if (user && user.mustChangePassword !== true) {
           routeByUserRole(user);
         }
+      } else if (accountType === 'partner') {
+        if (!fullName.trim()) {
+          throw new Error('Veuillez renseigner votre nom et prénom.');
+        }
+        if (!businessName.trim()) {
+          throw new Error('Veuillez renseigner le nom de votre entreprise ou activité.');
+        }
+        const effectivePhone =
+          phone.trim() ||
+          (isUpgradingClient && currentUser?.phone !== '22790000000'
+            ? currentUser?.phone || ''
+            : '');
+        const normPhone = normalizeNigerPhone(effectivePhone);
+        if (normPhone.length < 11) {
+          throw new Error(
+            'Veuillez saisir un numéro de téléphone nigérien valide à 8 chiffres (ex: 96 11 22 33).'
+          );
+        }
+
+        const user = isUpgradingClient
+          ? await upgradeCurrentUserToPartner({
+              phone: normPhone,
+              fullName: fullName.trim(),
+              businessName: businessName.trim(),
+              verticalId,
+              niameyZone,
+              recoveryEmail: recoveryEmail.trim() || undefined,
+              gpsLocation: gpsLocation || undefined,
+              indicativePriceLabel: indicativePriceLabel.trim() || undefined,
+              bio: bio.trim() || undefined,
+            })
+          : await registerPartner({
+              phone: normPhone,
+              password,
+              fullName: fullName.trim(),
+              businessName: businessName.trim(),
+              verticalId,
+              niameyZone,
+              recoveryEmail: recoveryEmail.trim() || undefined,
+              gpsLocation: gpsLocation || undefined,
+              indicativePriceLabel: indicativePriceLabel.trim() || undefined,
+              bio: bio.trim() || undefined,
+            });
+        routeByUserRole(user);
       } else {
         const user = await registerClient({
           phone,
@@ -152,6 +273,53 @@ export const LoginPage: React.FC = () => {
     setEmailProviderDisabled(false);
     setLoading(true);
     try {
+      if (mode === 'register' && accountType === 'partner') {
+        if (!businessName.trim()) {
+          throw new Error(
+            'Saisissez d’abord le nom de votre entreprise/activité et votre numéro +227 ci-dessus avant de continuer avec Google.'
+          );
+        }
+        const effectivePhone =
+          phone.trim() ||
+          (isUpgradingClient && currentUser?.phone !== '22790000000'
+            ? currentUser?.phone || ''
+            : '');
+        const normPhone = normalizeNigerPhone(effectivePhone);
+        if (normPhone.length < 11) {
+          throw new Error(
+            'Saisissez un numéro de téléphone nigérien valide à 8 chiffres (ex: 96 11 22 33) pour recevoir les demandes clients.'
+          );
+        }
+
+        const user = isUpgradingClient
+          ? await upgradeCurrentUserToPartner({
+              phone: normPhone,
+              fullName: fullName.trim() || currentUser?.fullName || 'Partenaire MS-Bukata',
+              businessName: businessName.trim(),
+              verticalId,
+              niameyZone,
+              recoveryEmail: recoveryEmail.trim() || undefined,
+              gpsLocation: gpsLocation || undefined,
+              indicativePriceLabel: indicativePriceLabel.trim() || undefined,
+              bio: bio.trim() || undefined,
+            })
+          : await registerPartnerWithGoogle({
+              phone: normPhone,
+              fullName: fullName.trim(),
+              businessName: businessName.trim(),
+              verticalId,
+              niameyZone,
+              recoveryEmail: recoveryEmail.trim() || undefined,
+              gpsLocation: gpsLocation || undefined,
+              indicativePriceLabel: indicativePriceLabel.trim() || undefined,
+              bio: bio.trim() || undefined,
+            });
+        if (user) {
+          routeByUserRole(user);
+        }
+        return;
+      }
+
       const user = await loginWithGoogle();
       if (user) {
         routeByUserRole(user);
@@ -257,41 +425,64 @@ export const LoginPage: React.FC = () => {
                 <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-[#FF9800] ring-2 ring-white" />
               </div>
               <h1 className="font-display text-xl font-bold text-[#1E293B]">
-                {mode === 'login' ? 'Connexion à MS-Bukata' : 'Créer un compte client'}
+                {mode === 'login'
+                  ? 'Connexion à MS-Bukata'
+                  : accountType === 'partner'
+                  ? 'Créer un compte partenaire'
+                  : 'Créer un compte client'}
               </h1>
               <p className="text-xs sm:text-[13px] text-[#64748B]">
                 {mode === 'login'
                   ? 'Accédez à votre espace client, partenaire ou administrateur'
+                  : accountType === 'partner'
+                  ? 'Inscrivez votre activité pour accéder directement à votre tableau de bord partenaire'
                   : 'Rejoignez la plateforme pour commander des services vérifiés à Niamey'}
               </p>
             </div>
 
             {/* Bannière de session active si l'utilisateur est déjà connecté */}
             {isAuthReady && currentUser && currentUser.mustChangePassword !== true && (
-              <div className="p-3.5 bg-[#EBF4FF] border border-[#0C74C9]/25 rounded-2xl text-xs text-[#1E293B] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <p className="font-bold text-[#0C74C9]">
-                    Session active · {currentUser.fullName}
-                  </p>
-                  <p className="text-[11px] text-[#64748B]">
-                    {currentUser.role === 'partner'
-                      ? 'Vous êtes connecté sur votre compte Partenaire.'
-                      : currentUser.role === 'admin'
-                      ? 'Vous êtes connecté en tant qu’Administrateur.'
-                      : 'Vous êtes connecté sur votre espace Client.'}
-                  </p>
+              <div className="p-3.5 bg-[#EBF4FF] border border-[#0C74C9]/25 rounded-2xl text-xs text-[#1E293B] space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <p className="font-bold text-[#0C74C9]">
+                      Session active · {currentUser.fullName}
+                    </p>
+                    <p className="text-[11px] text-[#64748B]">
+                      {currentUser.role === 'partner'
+                        ? 'Vous êtes connecté sur votre compte Partenaire.'
+                        : currentUser.role === 'admin'
+                        ? 'Vous êtes connecté en tant qu’Administrateur.'
+                        : 'Vous êtes connecté sur votre espace Client.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {currentUser.role === 'client' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('register');
+                          setAccountType('partner');
+                          setErrorMessage(null);
+                        }}
+                        className="px-3 py-2 rounded-xl bg-white border border-[#0C74C9]/30 text-[#0C74C9] hover:bg-[#F2F6FA] text-xs font-bold cursor-pointer transition-colors"
+                      >
+                        Devenir partenaire
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => routeByUserRole(currentUser)}
+                      className="px-3.5 py-2 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      {currentUser.role === 'partner'
+                        ? 'Mon tableau de bord'
+                        : currentUser.role === 'admin'
+                        ? 'Ouvrir l’admin'
+                        : 'Mon espace client'}
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => routeByUserRole(currentUser)}
-                  className="px-3.5 py-2 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold shrink-0 cursor-pointer transition-colors"
-                >
-                  {currentUser.role === 'partner'
-                    ? 'Mon tableau de bord'
-                    : currentUser.role === 'admin'
-                    ? 'Ouvrir l’admin'
-                    : 'Mon espace client'}
-                </button>
               </div>
             )}
 
@@ -437,6 +628,100 @@ export const LoginPage: React.FC = () => {
             <form onSubmit={handleSubmit} className="space-y-3.5">
               {mode === 'register' && (
                 <>
+                  {/* Choix du type de compte : Client ou Partenaire */}
+                  <div>
+                    <label className="block text-xs font-semibold text-[#1E293B] mb-1.5">
+                      Type de compte à créer
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountType('client');
+                          setErrorMessage(null);
+                        }}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                          accountType === 'client'
+                            ? 'bg-[#EBF4FF] border-[#0C74C9] text-[#0C74C9] shadow-2xs'
+                            : 'bg-[#F2F6FA] border-slate-200 text-[#64748B] hover:text-[#1E293B]'
+                        }`}
+                      >
+                        <User className="w-4 h-4 shrink-0" />
+                        <span>Compte Client</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountType('partner');
+                          setErrorMessage(null);
+                        }}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                          accountType === 'partner'
+                            ? 'bg-[#EBF4FF] border-[#0C74C9] text-[#0C74C9] shadow-2xs'
+                            : 'bg-[#F2F6FA] border-slate-200 text-[#64748B] hover:text-[#1E293B]'
+                        }`}
+                      >
+                        <Briefcase className="w-4 h-4 shrink-0" />
+                        <span>Compte Partenaire</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {accountType === 'partner' && (
+                    <div className="p-3 rounded-2xl bg-[#EBF4FF]/70 border border-[#0C74C9]/20 text-[11px] text-[#1E293B] leading-relaxed space-y-1">
+                      <p className="font-bold text-[#0C74C9]">
+                        {isUpgradingClient
+                          ? 'Activation du profil partenaire sur votre compte actuel'
+                          : 'Accès immédiat à votre tableau de bord partenaire'}
+                      </p>
+                      <p className="text-[#64748B]">
+                        {isUpgradingClient
+                          ? 'Votre compte client sera converti en compte Partenaire sans créer de doublon, avec redirection directe vers /partenaire.'
+                          : 'Dès l’inscription, vous accédez à votre espace partenaire (/partenaire). Votre fiche passe ensuite en validation administrateur avant d’apparaître côté clients.'}
+                      </p>
+                    </div>
+                  )}
+
+                  {accountType === 'partner' && (
+                    <>
+                      <div>
+                        <label className="block text-xs font-semibold text-[#1E293B] mb-1">
+                          Nom de l’entreprise ou activité
+                        </label>
+                        <div className="relative">
+                          <Building2 className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
+                          <input
+                            type="text"
+                            required
+                            value={businessName}
+                            onChange={(e) => setBusinessName(e.target.value)}
+                            placeholder="Ex: Atelier Niamey Tech / Élec Pro"
+                            className="w-full min-h-[42px] pl-10 pr-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#1E293B] mb-1">
+                          Service / Filière principale
+                        </label>
+                        <select
+                          required
+                          value={verticalId}
+                          onChange={(e) => setVerticalId(e.target.value as VerticalId)}
+                          className="w-full min-h-[42px] px-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
+                        >
+                          {servicesList.map((srv) => (
+                            <option key={srv.id} value={srv.id}>
+                              {srv.title || srv.shortTitle}
+                              {srv.categoryLabel ? ` · ${srv.categoryLabel}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </>
+                  )}
+
                   <div>
                     <label className="block text-xs font-semibold text-[#1E293B] mb-1">
                       Nom et prénom
@@ -448,7 +733,11 @@ export const LoginPage: React.FC = () => {
                         required
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
-                        placeholder="Ex: Aminatou Mahamadou"
+                        placeholder={
+                          accountType === 'partner'
+                            ? 'Ex: Abdoulaye Moussa'
+                            : 'Ex: Aminatou Mahamadou'
+                        }
                         className="w-full min-h-[42px] pl-10 pr-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
                       />
                     </div>
@@ -456,20 +745,64 @@ export const LoginPage: React.FC = () => {
 
                   <div>
                     <label className="block text-xs font-semibold text-[#1E293B] mb-1">
-                      Votre quartier à Niamey
+                      {accountType === 'partner'
+                        ? 'Quartier principal à Niamey'
+                        : 'Votre quartier à Niamey'}
                     </label>
                     <div className="relative">
                       <MapPin className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
                       <input
                         type="text"
+                        list="niamey-zones-list"
                         required
                         value={niameyZone}
                         onChange={(e) => setNiameyZone(e.target.value)}
                         placeholder="Ex: Plateau, Yantala, Kouara Kano..."
                         className="w-full min-h-[42px] pl-10 pr-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
                       />
+                      <datalist id="niamey-zones-list">
+                        {NIAMEY_ZONES.map((z) => (
+                          <option key={z} value={z} />
+                        ))}
+                      </datalist>
                     </div>
                   </div>
+
+                  {accountType === 'partner' && (
+                    <>
+                      <div>
+                        <label className="block text-xs font-semibold text-[#1E293B] mb-1">
+                          Tarif indicatif (optionnel)
+                        </label>
+                        <div className="relative">
+                          <Tag className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
+                          <input
+                            type="text"
+                            value={indicativePriceLabel}
+                            onChange={(e) => setIndicativePriceLabel(e.target.value)}
+                            placeholder="Ex: À partir de 5 000 FCFA ou Sur devis"
+                            className="w-full min-h-[42px] pl-10 pr-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#1E293B] mb-1">
+                          Présentation courte (optionnel)
+                        </label>
+                        <div className="relative">
+                          <FileText className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
+                          <textarea
+                            rows={2}
+                            value={bio}
+                            onChange={(e) => setBio(e.target.value)}
+                            placeholder="Décrivez brièvement vos spécialités et votre expérience..."
+                            className="w-full pl-10 pr-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
 
                   <div>
                     <div className="flex items-center justify-between mb-1">
@@ -498,7 +831,9 @@ export const LoginPage: React.FC = () => {
                       </div>
                     ) : (
                       <p className="text-[11px] text-[#64748B]">
-                        Enregistrez vos coordonnées pour faciliter l’arrivée du prestataire.
+                        {accountType === 'partner'
+                          ? 'Indiquez votre secteur d’intervention à Niamey.'
+                          : 'Enregistrez vos coordonnées pour faciliter l’arrivée du prestataire.'}
                       </p>
                     )}
                     {gpsError && <p className="text-[11px] text-rose-600 mt-1">{gpsError}</p>}
@@ -548,39 +883,41 @@ export const LoginPage: React.FC = () => {
                 </p>
               </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-[#1E293B]">
-                    Mot de passe
-                  </label>
-                  {mode === 'login' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowResetModal(true);
-                        setResetInput(phone);
-                        setResetSuccess(false);
-                        setResetError(null);
-                      }}
-                      className="text-[11px] font-semibold text-[#0C74C9] hover:underline cursor-pointer"
-                    >
-                      Mot de passe oublié ?
-                    </button>
-                  )}
+              {!isUpgradingClient && (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-[#1E293B]">
+                      Mot de passe
+                    </label>
+                    {mode === 'login' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowResetModal(true);
+                          setResetInput(phone);
+                          setResetSuccess(false);
+                          setResetError(null);
+                        }}
+                        className="text-[11px] font-semibold text-[#0C74C9] hover:underline cursor-pointer"
+                      >
+                        Mot de passe oublié ?
+                      </button>
+                    )}
+                  </div>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
+                    <input
+                      type="password"
+                      required
+                      minLength={mode === 'register' ? 6 : undefined}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={mode === 'register' ? 'Minimum 6 caractères' : '••••••••'}
+                      className="w-full min-h-[42px] pl-10 pr-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
+                    />
+                  </div>
                 </div>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
-                  <input
-                    type="password"
-                    required
-                    minLength={mode === 'register' ? 6 : undefined}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={mode === 'register' ? 'Minimum 6 caractères' : '••••••••'}
-                    className="w-full min-h-[42px] pl-10 pr-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
-                  />
-                </div>
-              </div>
+              )}
 
               <button
                 type="submit"
@@ -591,47 +928,59 @@ export const LoginPage: React.FC = () => {
                   ? 'Traitement en cours...'
                   : mode === 'login'
                   ? 'Se connecter'
+                  : accountType === 'partner'
+                  ? isUpgradingClient
+                    ? 'Activer mon espace partenaire'
+                    : 'Créer mon compte partenaire'
                   : 'Créer mon compte client'}
               </button>
             </form>
 
-            {/* Séparateur */}
-            <div className="relative py-1">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-slate-200" />
-              </div>
-              <div className="relative flex justify-center text-[11px] uppercase">
-                <span className="bg-white px-3 text-[#64748B] font-semibold">Ou</span>
-              </div>
-            </div>
+            {!isUpgradingClient && (
+              <>
+                {/* Séparateur */}
+                <div className="relative py-1">
+                  <div className="absolute inset-0 flex items-center">
+                    <div className="w-full border-t border-slate-200" />
+                  </div>
+                  <div className="relative flex justify-center text-[11px] uppercase">
+                    <span className="bg-white px-3 text-[#64748B] font-semibold">Ou</span>
+                  </div>
+                </div>
 
-            {/* Bouton Google */}
-            <button
-              type="button"
-              onClick={handleGoogleSignIn}
-              disabled={loading}
-              className="w-full min-h-[46px] px-4 py-2.5 bg-[#F2F6FA] hover:bg-[#E5F0FA] border border-slate-200/80 text-[#1E293B] text-xs sm:text-sm font-bold rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-2.5 disabled:opacity-50"
-            >
-              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="#4285F4"
-                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                />
-              </svg>
-              <span>Continuer avec Google</span>
-            </button>
+                {/* Bouton Google */}
+                <button
+                  type="button"
+                  onClick={handleGoogleSignIn}
+                  disabled={loading}
+                  className="w-full min-h-[46px] px-4 py-2.5 bg-[#F2F6FA] hover:bg-[#E5F0FA] border border-slate-200/80 text-[#1E293B] text-xs sm:text-sm font-bold rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-2.5 disabled:opacity-50"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                    />
+                  </svg>
+                  <span>
+                    {mode === 'register' && accountType === 'partner'
+                      ? 'Créer mon compte partenaire avec Google'
+                      : 'Continuer avec Google'}
+                  </span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </main>
