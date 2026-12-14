@@ -28,6 +28,7 @@ import {
   UserPlus,
   UserX,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   Bar,
@@ -56,6 +57,7 @@ import {
   createServiceCategory,
   createServiceVertical,
   createStarterCollectionRecords,
+  deleteClientByAdmin,
   deletePartnerByAdmin,
   deleteServiceCategory,
   deleteServiceVertical,
@@ -308,6 +310,13 @@ export const AdminSpace: React.FC = () => {
   const [editAdminName, setEditAdminName] = useState('');
   const [editAdminEmail, setEditAdminEmail] = useState('');
   const [editAdminPhone, setEditAdminPhone] = useState('');
+
+  // Recherche & suppression de compte client
+  const [clientSearch, setClientSearch] = useState('');
+  const [deletingClientTarget, setDeletingClientTarget] = useState<UserProfile | null>(null);
+  const [deleteClientActivity, setDeleteClientActivity] = useState(false);
+  const [deletingClientBusy, setDeletingClientBusy] = useState(false);
+  const [deleteClientError, setDeleteClientError] = useState<string | null>(null);
 
   const [collectionsStatus, setCollectionsStatus] = useState<FirestoreCollectionStatus[]>(() =>
     FIRESTORE_COLLECTIONS_CATALOG.map((c) => ({
@@ -1314,6 +1323,42 @@ export const AdminSpace: React.FC = () => {
         type: 'error',
         text: err instanceof Error ? err.message : 'Impossible de révoquer cet administrateur.',
       });
+    }
+  };
+
+  const openDeleteClientModal = (client: UserProfile) => {
+    setDeletingClientTarget(client);
+    setDeleteClientActivity(false);
+    setDeleteClientError(null);
+  };
+
+  const handleConfirmDeleteClient = async () => {
+    if (!deletingClientTarget || deletingClientBusy) return;
+    setDeletingClientBusy(true);
+    setDeleteClientError(null);
+    setBanner(null);
+
+    try {
+      const targetName = deletingClientTarget.fullName;
+      const targetUid = deletingClientTarget.uid;
+      await deleteClientByAdmin(effectiveAdmin, targetUid, {
+        deleteAssociatedActivity: deleteClientActivity,
+      });
+      if (inspectingClient?.uid === targetUid) {
+        setInspectingClient(null);
+      }
+      setDeletingClientTarget(null);
+      setBanner({
+        type: 'success',
+        text: `Le compte client "${targetName}" a été supprimé.`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setDeleteClientError(
+        err instanceof Error ? err.message : 'Impossible de supprimer ce compte client.'
+      );
+    } finally {
+      setDeletingClientBusy(false);
     }
   };
 
@@ -2890,28 +2935,54 @@ export const AdminSpace: React.FC = () => {
       )}
 
       {/* Onglet Clients Connectés */}
-      {activeTab === 'clients' && (
-        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-                Clients inscrits et connectés ({users.filter((u) => u.role === 'client').length})
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Liste de tous les clients ayant créé un compte ou s&apos;étant connectés sur la plateforme.
-              </p>
-            </div>
-          </div>
+      {activeTab === 'clients' && (() => {
+        const allClientUsers = users.filter((u) => u.role === 'client');
+        const q = clientSearch.trim().toLowerCase();
+        const filteredClients = q
+          ? allClientUsers.filter(
+              (c) =>
+                c.fullName.toLowerCase().includes(q) ||
+                c.phone.toLowerCase().includes(q) ||
+                c.syntheticEmail.toLowerCase().includes(q) ||
+                (c.recoveryEmail || '').toLowerCase().includes(q) ||
+                (c.niameyZone || '').toLowerCase().includes(q)
+            )
+          : allClientUsers;
 
-          <div className="divide-y divide-slate-200 dark:divide-slate-800">
-            {users.filter((u) => u.role === 'client').length === 0 ? (
-              <p className="py-6 text-xs text-slate-500 dark:text-slate-400 text-center">
-                Aucun client enregistré pour le moment.
-              </p>
-            ) : (
-              users
-                .filter((u) => u.role === 'client')
-                .map((client) => {
+        return (
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                  Clients inscrits et connectés ({allClientUsers.length})
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Liste de tous les clients ayant créé un compte ou s&apos;étant connectés sur la plateforme.
+                </p>
+              </div>
+              {allClientUsers.length > 0 && (
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
+                  <input
+                    type="text"
+                    value={clientSearch}
+                    onChange={(e) => setClientSearch(e.target.value)}
+                    placeholder="Rechercher un client..."
+                    className="w-full min-h-[38px] pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-slate-900 dark:focus:border-emerald-500"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {filteredClients.length === 0 ? (
+                <p className="py-6 text-xs text-slate-500 dark:text-slate-400 text-center">
+                  {allClientUsers.length === 0
+                    ? 'Aucun client enregistré pour le moment.'
+                    : 'Aucun client ne correspond à votre recherche.'}
+                </p>
+              ) : (
+                filteredClients.map((client) => {
                   const clientReqs = requests.filter((r) => r.clientId === client.uid);
                   return (
                     <div
@@ -2979,14 +3050,24 @@ export const AdminSpace: React.FC = () => {
                         >
                           Voir profil &amp; avis
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => openDeleteClientModal(client)}
+                          title="Supprimer ce compte client"
+                          className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-red-700 dark:text-red-400 bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900/70 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Supprimer</span>
+                        </button>
                       </div>
                     </div>
                   );
                 })
-            )}
-          </div>
-        </section>
-      )}
+              )}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Onglet Services & Demandes */}
       {activeTab === 'services' && (
@@ -4504,23 +4585,33 @@ export const AdminSpace: React.FC = () => {
             </div>
 
             <div className="flex items-center justify-between flex-wrap gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() =>
-                  openResetPasswordModal({
-                    uid: inspectingClient.uid,
-                    role: 'client',
-                    fullName: inspectingClient.fullName,
-                    phone: inspectingClient.phone,
-                    syntheticEmail: inspectingClient.syntheticEmail,
-                    recoveryEmail: inspectingClient.recoveryEmail,
-                  })
-                }
-                className="min-h-[40px] px-4 py-2 bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-300 font-semibold rounded-xl text-xs inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <KeyRound className="w-3.5 h-3.5" />
-                <span>Réinitialiser le mot de passe par e-mail</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    openResetPasswordModal({
+                      uid: inspectingClient.uid,
+                      role: 'client',
+                      fullName: inspectingClient.fullName,
+                      phone: inspectingClient.phone,
+                      syntheticEmail: inspectingClient.syntheticEmail,
+                      recoveryEmail: inspectingClient.recoveryEmail,
+                    })
+                  }
+                  className="min-h-[40px] px-4 py-2 bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-300 font-semibold rounded-xl text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Réinitialiser le mot de passe par e-mail</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openDeleteClientModal(inspectingClient)}
+                  className="min-h-[40px] px-4 py-2 bg-red-50 hover:bg-red-100 dark:bg-red-950/50 dark:hover:bg-red-900/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 font-semibold rounded-xl text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Supprimer ce compte client</span>
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => setInspectingClient(null)}
@@ -5064,6 +5155,104 @@ export const AdminSpace: React.FC = () => {
                 </div>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modale de confirmation de suppression d'un compte client */}
+      {deletingClientTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl space-y-4 text-xs">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-start gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    Supprimer ce compte client
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Action irréversible dans la base Firestore
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !deletingClientBusy && setDeletingClientTarget(null)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl p-3 space-y-1">
+              <p className="font-bold text-slate-900 dark:text-slate-100 text-sm">
+                {deletingClientTarget.fullName}
+              </p>
+              <p className="font-mono text-slate-600 dark:text-slate-300">
+                +{deletingClientTarget.phone} · {deletingClientTarget.syntheticEmail}
+              </p>
+              {deletingClientTarget.recoveryEmail && (
+                <p className="text-slate-500 dark:text-slate-400">
+                  Récupération : {deletingClientTarget.recoveryEmail}
+                </p>
+              )}
+            </div>
+
+            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+              Le profil client, ses notifications personnelles et ses jetons d’alerte seront définitivement supprimés.
+            </p>
+
+            {(() => {
+              const linkedCount = requests.filter(
+                (r) => r.clientId === deletingClientTarget.uid
+              ).length;
+              return (
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={deleteClientActivity}
+                    onChange={(e) => setDeleteClientActivity(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-red-600 focus:ring-red-500"
+                  />
+                  <span className="space-y-0.5">
+                    <span className="block font-semibold text-slate-900 dark:text-slate-100">
+                      Supprimer aussi ses demandes, avis et litiges ({linkedCount} demande(s))
+                    </span>
+                    <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                      Laissez décoché pour conserver l’historique des prestations et commissions côté partenaires.
+                    </span>
+                  </span>
+                </label>
+              );
+            })()}
+
+            {deleteClientError && (
+              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 font-medium">
+                {deleteClientError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                disabled={deletingClientBusy}
+                onClick={() => setDeletingClientTarget(null)}
+                className="min-h-[38px] px-4 py-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg font-semibold cursor-pointer disabled:opacity-50"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={deletingClientBusy}
+                onClick={handleConfirmDeleteClient}
+                className="min-h-[38px] px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{deletingClientBusy ? 'Suppression...' : 'Confirmer la suppression'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

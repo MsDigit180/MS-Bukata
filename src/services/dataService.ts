@@ -65,6 +65,7 @@ import {
 } from './firebaseClient';
 import {
   clearPasswordResetDirectoryForUser,
+  deletePasswordResetDirectoryForUser,
   issueTempPasswordAndSendEmail,
   sendTransactionalEmail,
   syncPasswordResetDirectoryForUser,
@@ -3701,6 +3702,153 @@ export async function revokeAdminByAdmin(
   });
 
   memoryState.admins = memoryState.admins.filter((a) => a.uid !== adminId);
+  notifyLocalListeners();
+}
+
+export async function deleteClientByAdmin(
+  adminUser: UserProfile,
+  clientUid: string,
+  options?: { deleteAssociatedActivity?: boolean }
+): Promise<void> {
+  if (adminUser.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  const cleanUid = clientUid.trim();
+  if (!cleanUid) {
+    throw new Error('Identifiant client invalide.');
+  }
+  if (cleanUid === adminUser.uid || cleanUid === auth.currentUser.uid) {
+    throw new Error('Sécurité : vous ne pouvez pas supprimer votre propre compte administrateur.');
+  }
+
+  let targetUser = memoryState.users.find((u) => u.uid === cleanUid) || null;
+  if (!targetUser) {
+    const snap = await getDocFromServer(doc(db, 'users', cleanUid)).catch(() =>
+      getDoc(doc(db, 'users', cleanUid))
+    );
+    if (snap.exists()) {
+      targetUser = snap.data() as UserProfile;
+    }
+  }
+
+  if (!targetUser) {
+    throw new Error('Compte client introuvable dans Firestore.');
+  }
+  if (targetUser.role === 'admin') {
+    throw new Error('Ce compte appartient à un administrateur et ne peut pas être supprimé ici.');
+  }
+  if (targetUser.role === 'partner') {
+    throw new Error(
+      'Ce compte est un compte partenaire. Gérez-le depuis l’onglet Partenaires.'
+    );
+  }
+
+  try {
+    await deleteDoc(doc(db, 'users', cleanUid));
+  } catch (e) {
+    handleFirestoreError(e, OperationType.DELETE, `users/${cleanUid}`);
+  }
+
+  await deletePasswordResetDirectoryForUser({
+    uid: cleanUid,
+    phone: targetUser.phone,
+    syntheticEmail: targetUser.syntheticEmail,
+    recoveryEmail: targetUser.recoveryEmail,
+  }).catch(() => {});
+
+  // Nettoyage des jetons FCM et notifications personnelles du client
+  try {
+    const tokenSnap = await getDocs(
+      query(collection(db, 'fcmTokens'), where('userId', '==', cleanUid))
+    );
+    await Promise.all(tokenSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
+  } catch {
+    // Ignorer si aucun jeton
+  }
+
+  try {
+    const notifSnap = await getDocs(
+      query(collection(db, 'notifications'), where('recipientId', '==', cleanUid))
+    );
+    await Promise.all(notifSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
+    memoryState.notifications = memoryState.notifications.filter(
+      (n) => n.recipientId !== cleanUid
+    );
+  } catch {
+    // Ignorer
+  }
+
+  let deletedRequestsCount = 0;
+  let deletedReviewsCount = 0;
+  let deletedDisputesCount = 0;
+
+  if (options?.deleteAssociatedActivity) {
+    try {
+      const revSnap = await getDocs(
+        query(collection(db, 'reviews'), where('clientId', '==', cleanUid))
+      );
+      deletedReviewsCount = revSnap.size;
+      await Promise.all(revSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
+      memoryState.reviews = memoryState.reviews.filter((r) => r.clientId !== cleanUid);
+    } catch {
+      // Ignorer
+    }
+
+    try {
+      const dispSnap = await getDocs(
+        query(collection(db, 'disputes'), where('clientId', '==', cleanUid))
+      );
+      deletedDisputesCount = dispSnap.size;
+      await Promise.all(dispSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
+      memoryState.disputes = memoryState.disputes.filter((d) => d.clientId !== cleanUid);
+    } catch {
+      // Ignorer
+    }
+
+    try {
+      const reqSnap = await getDocs(
+        query(collection(db, 'requests'), where('clientId', '==', cleanUid))
+      );
+      deletedRequestsCount = reqSnap.size;
+      await Promise.all(reqSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
+      memoryState.requests = memoryState.requests.filter((r) => r.clientId !== cleanUid);
+    } catch {
+      // Ignorer
+    }
+  }
+
+  await recordAuditLog({
+    actor: adminUser,
+    action: 'DELETE_CLIENT',
+    targetCollection: 'users',
+    targetId: cleanUid,
+    details: `Compte client "${targetUser.fullName}" (+${targetUser.phone}) supprimé.${
+      options?.deleteAssociatedActivity
+        ? ` Activité associée supprimée (${deletedRequestsCount} demande(s), ${deletedReviewsCount} avis, ${deletedDisputesCount} litige(s)).`
+        : ''
+    }`,
+  });
+
+  await createLogEntry({
+    action: 'SUPPRESSION_CLIENT',
+    actorUid: adminUser.uid,
+    actorName: adminUser.fullName,
+    actorRole: 'admin',
+    targetCollection: 'users',
+    targetId: cleanUid,
+    details: `Compte client "${targetUser.fullName}" (+${targetUser.phone}) supprimé par ${adminUser.fullName}.`,
+    metadata: {
+      clientUid: cleanUid,
+      phone: targetUser.phone,
+      deleteAssociatedActivity: Boolean(options?.deleteAssociatedActivity),
+      deletedRequestsCount,
+      deletedReviewsCount,
+      deletedDisputesCount,
+    },
+  });
+
+  memoryState.users = memoryState.users.filter((u) => u.uid !== cleanUid);
   notifyLocalListeners();
 }
 

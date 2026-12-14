@@ -1,5 +1,16 @@
 import { createUserWithEmailAndPassword, signOut as firebaseSignOut } from 'firebase/auth';
-import { deleteField, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  deleteField,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
 import {
   auth,
   db,
@@ -341,6 +352,61 @@ export async function clearPasswordResetDirectoryForUser(params: {
     clearTempPassword: true,
     mustChangePassword: false,
   });
+}
+
+export async function deletePasswordResetDirectoryForUser(params: {
+  uid: string;
+  phone?: string;
+  syntheticEmail?: string;
+  recoveryEmail?: string;
+}): Promise<void> {
+  const cleanUid = (params.uid || '').trim();
+  if (!cleanUid) return;
+
+  const docIdsToDelete = new Set<string>();
+
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'passwordResets'), where('uid', '==', cleanUid))
+    );
+    snap.docs.forEach((d) => docIdsToDelete.add(d.id));
+  } catch {
+    // Fallback sur les clés hashées ci-dessous si la requête list échoue
+  }
+
+  const normPhone = params.phone ? normalizeNigerPhone(params.phone) : '';
+  const syntheticEmail = params.syntheticEmail
+    ? params.syntheticEmail.trim().toLowerCase()
+    : normPhone
+    ? phoneToSyntheticEmail(normPhone)
+    : '';
+  const keys = collectLookupKeysForUser({
+    phone: normPhone,
+    syntheticEmail,
+    recoveryEmail: params.recoveryEmail,
+  });
+
+  await Promise.all(
+    keys.map(async (key) => {
+      try {
+        const resetId = await sha256Hex(key);
+        if (docIdsToDelete.has(resetId)) return;
+        const ref = doc(db, 'passwordResets', resetId);
+        const snap = await getDoc(ref);
+        if (snap.exists() && (snap.data() as PasswordResetRecord).uid === cleanUid) {
+          docIdsToDelete.add(resetId);
+        }
+      } catch {
+        // Ignorer
+      }
+    })
+  );
+
+  await Promise.all(
+    Array.from(docIdsToDelete).map((id) =>
+      deleteDoc(doc(db, 'passwordResets', id)).catch(() => {})
+    )
+  );
 }
 
 export interface TempPasswordLookupResult {
