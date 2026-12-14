@@ -1441,6 +1441,25 @@ export function getCommissionSettings(): CommissionSettings {
   return memoryState.commissionSettings;
 }
 
+export function subscribeCommissionSettings(
+  callback: (settings: CommissionSettings) => void
+): () => void {
+  return onSnapshot(
+    doc(db, 'settings', 'commissions'),
+    (snap) => {
+      if (snap.exists()) {
+        memoryState.commissionSettings = snap.data() as CommissionSettings;
+        callback(memoryState.commissionSettings);
+        notifyLocalListeners();
+      }
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /settings/commissions :', err);
+      callback(memoryState.commissionSettings);
+    }
+  );
+}
+
 export async function updateCommissionSettings(
   actor: UserProfile,
   nextSettings: Omit<CommissionSettings, 'updatedAt' | 'updatedByUid'>
@@ -2009,15 +2028,29 @@ export async function issue48hWarningToPartner(
 
 /**
  * Charge l'espace complet d'un partenaire directement depuis Cloud Firestore :
- * fiche partenaire, demandes assignées, avis clients, catalogue de services, zones et taux de commission.
+ * fiche partenaire, demandes assignées, avis clients, litiges, catégories, catalogue de services, zones et taux de commission.
  */
 export async function fetchPartnerWorkspaceFromFirestore(partnerUid: string): Promise<{
   partner: (PartnerProfile & { stats: PartnerAggregatedStats }) | null;
   requests: ServiceRequest[];
   reviews: Review[];
+  disputes: Dispute[];
+  services: ServiceVertical[];
+  serviceCategories: ServiceCategory[];
+  zones: NiameyZoneDoc[];
+  commissionSettings: CommissionSettings;
 }> {
   if (!partnerUid) {
-    return { partner: null, requests: [], reviews: [] };
+    return {
+      partner: null,
+      requests: [],
+      reviews: [],
+      disputes: [],
+      services: memoryState.services,
+      serviceCategories: memoryState.serviceCategories,
+      zones: memoryState.zones,
+      commissionSettings: memoryState.commissionSettings,
+    };
   }
 
   let partnerProfile: PartnerProfile | null = null;
@@ -2069,7 +2102,23 @@ export async function fetchPartnerWorkspaceFromFirestore(partnerUid: string): Pr
     handleFirestoreError(error, OperationType.LIST, `reviews?partnerId=${partnerUid}`);
   }
 
-  // Charger les paramètres de commissions et le catalogue de services si non encore en cache
+  let partnerDisputes: Dispute[] = [];
+  try {
+    const dispQ = query(collection(db, 'disputes'), where('partnerId', '==', partnerUid));
+    const dispSnap = await getDocsFromServer(dispQ).catch(() => getDocs(dispQ));
+    partnerDisputes = dispSnap.docs
+      .map((d) => d.data() as Dispute)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const otherDisps = memoryState.disputes.filter((d) => d.partnerId !== partnerUid);
+    memoryState.disputes = [...partnerDisputes, ...otherDisps].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `disputes?partnerId=${partnerUid}`);
+  }
+
+  // Toujours rafraîchir les paramètres de commissions, catégories, services et zones pour le partenaire
   try {
     const commRef = doc(db, 'settings', 'commissions');
     const commSnap = await getDocFromServer(commRef).catch(() => getDoc(commRef));
@@ -2080,34 +2129,43 @@ export async function fetchPartnerWorkspaceFromFirestore(partnerUid: string): Pr
     // Garder les paramètres en mémoire
   }
 
-  if (memoryState.services.length === 0) {
-    try {
-      const srvSnap = await getDocsFromServer(collection(db, 'services')).catch(() =>
-        getDocs(collection(db, 'services'))
-      );
-      if (!srvSnap.empty) {
-        memoryState.services = srvSnap.docs
-          .map((d) => normalizeServiceDoc(d.id, d.data() as Record<string, unknown>))
-          .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
-      }
-    } catch {
-      // Ignorer
+  try {
+    const catSnap = await getDocsFromServer(collection(db, 'serviceCategories')).catch(() =>
+      getDocs(collection(db, 'serviceCategories'))
+    );
+    if (!catSnap.empty) {
+      memoryState.serviceCategories = catSnap.docs
+        .map((d) => d.data() as ServiceCategory)
+        .sort((a, b) => a.order - b.order);
     }
+  } catch {
+    // Ignorer
   }
 
-  if (memoryState.zones.length === 0) {
-    try {
-      const zSnap = await getDocsFromServer(collection(db, 'zones')).catch(() =>
-        getDocs(collection(db, 'zones'))
-      );
-      if (!zSnap.empty) {
-        memoryState.zones = zSnap.docs
-          .map((d) => d.data() as NiameyZoneDoc)
-          .sort((a, b) => a.order - b.order);
-      }
-    } catch {
-      // Ignorer
+  try {
+    const srvSnap = await getDocsFromServer(collection(db, 'services')).catch(() =>
+      getDocs(collection(db, 'services'))
+    );
+    if (!srvSnap.empty) {
+      memoryState.services = srvSnap.docs
+        .map((d) => normalizeServiceDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
     }
+  } catch {
+    // Ignorer
+  }
+
+  try {
+    const zSnap = await getDocsFromServer(collection(db, 'zones')).catch(() =>
+      getDocs(collection(db, 'zones'))
+    );
+    if (!zSnap.empty) {
+      memoryState.zones = zSnap.docs
+        .map((d) => d.data() as NiameyZoneDoc)
+        .sort((a, b) => a.order - b.order);
+    }
+  } catch {
+    // Ignorer
   }
 
   notifyLocalListeners();
@@ -2120,6 +2178,11 @@ export async function fetchPartnerWorkspaceFromFirestore(partnerUid: string): Pr
     partner: resolvedPartner,
     requests: partnerRequests,
     reviews: partnerReviews,
+    disputes: partnerDisputes,
+    services: memoryState.services,
+    serviceCategories: memoryState.serviceCategories,
+    zones: memoryState.zones,
+    commissionSettings: memoryState.commissionSettings,
   };
 }
 
@@ -2213,6 +2276,33 @@ export function subscribeReviews(callback: (reviews: Review[]) => void): () => v
   );
 }
 
+export function subscribeReviewsForPartner(
+  partnerId: string,
+  callback: (reviews: Review[]) => void
+): () => void {
+  if (!partnerId) {
+    callback([]);
+    return () => {};
+  }
+  const q = query(collection(db, 'reviews'), where('partnerId', '==', partnerId));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const incoming = snap.docs.map((d) => d.data() as Review);
+      const others = memoryState.reviews.filter((r) => r.partnerId !== partnerId);
+      memoryState.reviews = [...incoming, ...others].sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      );
+      callback(getReviewsForPartner(partnerId, 100));
+      notifyLocalListeners();
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /reviews partenaire :', err);
+      callback(getReviewsForPartner(partnerId, 100));
+    }
+  );
+}
+
 export async function submitClientReview(params: {
   client: UserProfile;
   requestId: string;
@@ -2281,7 +2371,8 @@ export function getRequestsForUser(
 
 export function subscribeRequestsForUser(
   user: UserProfile,
-  callback: (requests: ServiceRequest[]) => void
+  callback: (requests: ServiceRequest[]) => void,
+  pageSize = 200
 ): () => void {
   let q;
   if (user.role === 'client') {
@@ -2303,12 +2394,12 @@ export function subscribeRequestsForUser(
         b.createdAt.localeCompare(a.createdAt)
       );
 
-      callback(getRequestsForUser(user));
+      callback(getRequestsForUser(user, { pageSize }));
       notifyLocalListeners();
     },
     (err) => {
       console.warn('Abonnement Firestore /requests :', err);
-      callback(getRequestsForUser(user));
+      callback(getRequestsForUser(user, { pageSize }));
     }
   );
 }
@@ -2753,6 +2844,44 @@ export function getDisputesForUser(user: UserProfile): Dispute[] {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+export function subscribeDisputesForUser(
+  user: UserProfile,
+  callback: (disputes: Dispute[]) => void
+): () => void {
+  if (!auth.currentUser) {
+    callback(getDisputesForUser(user));
+    return () => {};
+  }
+
+  let q;
+  if (user.role === 'client') {
+    q = query(collection(db, 'disputes'), where('clientId', '==', user.uid));
+  } else if (user.role === 'partner') {
+    q = query(collection(db, 'disputes'), where('partnerId', '==', user.uid));
+  } else {
+    q = collection(db, 'disputes');
+  }
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const incoming = snap.docs.map((d) => d.data() as Dispute);
+      const map = new Map<string, Dispute>();
+      memoryState.disputes.forEach((d) => map.set(d.id, d));
+      incoming.forEach((d) => map.set(d.id, d));
+      memoryState.disputes = Array.from(map.values()).sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      );
+      callback(getDisputesForUser(user));
+      notifyLocalListeners();
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /disputes :', err);
+      callback(getDisputesForUser(user));
+    }
+  );
+}
+
 export async function createDispute(params: {
   actor: UserProfile;
   requestId: string;
@@ -2762,17 +2891,22 @@ export async function createDispute(params: {
   const req = memoryState.requests.find((r) => r.id === requestId);
   if (!req) throw new Error('Demande associée introuvable.');
 
+  const cleanReason = reason.trim().slice(0, 1000);
+  if (cleanReason.length < 3) {
+    throw new Error('Veuillez décrire le motif du litige (au moins 3 caractères).');
+  }
+
   const now = new Date().toISOString();
   const dispute: Dispute = {
     id: `disp-${Date.now().toString().slice(-5)}`,
     requestId: req.id,
     clientId: req.clientId,
-    clientName: req.clientName,
+    clientName: req.clientName.slice(0, 100),
     partnerId: req.partnerId,
-    partnerName: `${req.partnerName} (${req.partnerBusinessName})`.slice(0, 150),
+    partnerName: `${req.partnerName} (${req.partnerBusinessName})`.slice(0, 100),
     openedByUid: actor.uid,
     openedByRole: actor.role === 'partner' ? 'partner' : 'client',
-    reason: reason.trim(),
+    reason: cleanReason,
     status: 'ouvert',
     createdAt: now,
     resolvedAt: null,

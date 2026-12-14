@@ -21,7 +21,7 @@ import { useAuth } from '../context/AuthContext';
 import { UserProfile } from '../types/models';
 
 export const LoginPage: React.FC = () => {
-  const { loginWithPhone, registerClient, loginWithGoogle, resetPassword } = useAuth();
+  const { currentUser, isAuthReady, loginWithPhone, registerClient, loginWithGoogle, resetPassword } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -265,6 +265,35 @@ export const LoginPage: React.FC = () => {
                   : 'Rejoignez la plateforme pour commander des services vérifiés à Niamey'}
               </p>
             </div>
+
+            {/* Bannière de session active si l'utilisateur est déjà connecté */}
+            {isAuthReady && currentUser && currentUser.mustChangePassword !== true && (
+              <div className="p-3.5 bg-[#EBF4FF] border border-[#0C74C9]/25 rounded-2xl text-xs text-[#1E293B] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <p className="font-bold text-[#0C74C9]">
+                    Session active · {currentUser.fullName}
+                  </p>
+                  <p className="text-[11px] text-[#64748B]">
+                    {currentUser.role === 'partner'
+                      ? 'Vous êtes connecté sur votre compte Partenaire.'
+                      : currentUser.role === 'admin'
+                      ? 'Vous êtes connecté en tant qu’Administrateur.'
+                      : 'Vous êtes connecté sur votre espace Client.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => routeByUserRole(currentUser)}
+                  className="px-3.5 py-2 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold shrink-0 cursor-pointer transition-colors"
+                >
+                  {currentUser.role === 'partner'
+                    ? 'Mon tableau de bord'
+                    : currentUser.role === 'admin'
+                    ? 'Ouvrir l’admin'
+                    : 'Mon espace client'}
+                </button>
+              </div>
+            )}
 
             {/* Intention message banner if visitor was trying to order */}
             {(state.verticalId || state.from === '/reservations') && (

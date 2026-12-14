@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { MoreSectionId, useAppStore } from '../../context/AppStoreContext';
+import { useAuth } from '../../context/AuthContext';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 
 interface MoreEntry {
@@ -41,6 +42,7 @@ export const MoreSheet: React.FC = () => {
     showToast,
   } = useAppStore();
   const navigate = useNavigate();
+  const { currentUser } = useAuth();
   const { isInstallable, install } = usePWAInstall();
   const [page, setPage] = useState<0 | 1>(0);
 
@@ -174,7 +176,7 @@ export const MoreSheet: React.FC = () => {
       bgClass: 'bg-[#EBF4FF]',
       onClick: () => {
         setIsMoreOpen(false);
-        navigate('/connexion');
+        navigate(currentUser?.role === 'partner' ? '/partenaire' : '/connexion');
       },
     },
     {

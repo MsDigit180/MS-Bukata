@@ -1,25 +1,34 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowRight,
+  BadgeCheck,
   Bell,
   BellOff,
   BellRing,
+  Briefcase,
   CalendarClock,
   Check,
   CheckCircle2,
   ClipboardList,
   Clock,
   Coins,
+  ExternalLink,
   FileCheck2,
   KeyRound,
+  Layers,
   MapPin,
   MessageCircle,
   Phone,
+  PieChart as PieChartIcon,
   Play,
   RefreshCw,
+  Scale,
   Search,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Star,
   ThumbsDown,
   ThumbsUp,
@@ -32,6 +41,9 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -42,21 +54,28 @@ import { useTheme } from '../context/ThemeContext';
 import {
   calculateCommissionFcfa,
   completeRequestWithDeclaredAmount,
+  createDispute,
   fetchPartnerWorkspaceFromFirestore,
   getCommissionSettings,
+  getDisputesForUser,
   getHoursElapsedSinceStart,
   getNotificationsForUser,
   getPartnerById,
   getRequestsForUser,
   getReviewsForPartner,
+  getServiceCategories,
   getServices,
   getZones,
   isRequestOverdue48h,
+  markAllNotificationsRead,
   markNotificationRead,
+  subscribeCommissionSettings,
+  subscribeDisputesForUser,
   subscribeNotificationsForUser,
   subscribePartners,
   subscribeRequestsForUser,
-  subscribeReviews,
+  subscribeReviewsForPartner,
+  subscribeServiceCategories,
   subscribeServices,
   subscribeZones,
   updatePartnerSelfProfile,
@@ -75,24 +94,52 @@ import {
 } from '../services/fcmService';
 import {
   AppNotification,
+  CommissionSettings,
+  Dispute,
+  DisputeStatus,
   NIAMEY_ZONES,
   NiameyZoneDoc,
   PartnerAggregatedStats,
   PartnerProfile,
   RequestStatus,
   Review,
+  ServiceCategory,
   ServiceRequest,
   ServiceVertical,
   UrgencyLevel,
 } from '../types/models';
+import { DEFAULT_SERVICE_CATEGORIES, DEFAULT_SERVICES } from '../data/seedData';
+import { MOBILE_SERVICES, formatCfa } from '../data/mobileCatalog';
 import {
   getPartnerToAdminSettlementWhatsAppUrl,
   getPartnerToClientWhatsAppUrl,
 } from '../utils/whatsapp';
 import { formatNigerPhoneDisplay } from '../services/firebaseClient';
 
-type DashboardTab = 'requests' | 'ledger' | 'profile';
+type DashboardTab = 'service' | 'requests' | 'ledger' | 'disputes' | 'profile';
 type RequestFilterKey = 'all' | 'en_attente' | 'acceptee' | 'en_cours' | 'terminee' | 'closed_other';
+
+const DISPUTE_STATUS_META: Record<
+  DisputeStatus,
+  { label: string; badgeClass: string }
+> = {
+  ouvert: {
+    label: 'Ouvert',
+    badgeClass: 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300',
+  },
+  en_examen: {
+    label: 'En examen admin',
+    badgeClass: 'border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300',
+  },
+  resolu_client: {
+    label: 'Résolu (Client)',
+    badgeClass: 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300',
+  },
+  resolu_partenaire: {
+    label: 'Résolu (Partenaire)',
+    badgeClass: 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300',
+  },
+};
 
 const STATUS_META: Record<
   RequestStatus,
@@ -181,7 +228,17 @@ interface MonthlyRevenuePoint {
   totalFacture: number;
   netPartner: number;
   commission: number;
+  commissionPaid: number;
+  commissionUnpaid: number;
   interventions: number;
+}
+
+interface SummarySlicePoint {
+  key: 'net' | 'paid' | 'unpaid';
+  name: string;
+  value: number;
+  color: string;
+  percent: number;
 }
 
 function formatCompactFcfaAxis(value: number): string {
@@ -204,7 +261,7 @@ const MonthlyRevenueTooltip: React.FC<{
   if (!item) return null;
 
   return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-md px-3.5 py-2.5 text-xs space-y-1.5 min-w-[200px]">
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-md px-3.5 py-2.5 text-xs space-y-1.5 min-w-[220px]">
       <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-1.5">
         <span className="font-bold text-slate-900 dark:text-slate-100 capitalize">{item.fullMonthLabel}</span>
         <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
@@ -220,20 +277,52 @@ const MonthlyRevenueTooltip: React.FC<{
       <div className="flex items-center justify-between gap-4 text-[#0C74C9] dark:text-sky-400">
         <span className="inline-flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-xs bg-[#0C74C9] dark:bg-sky-400" />
-          Net partenaire
+          Revenu net
         </span>
         <span className="font-semibold tabular-nums">
           {item.netPartner.toLocaleString('fr-FR')} FCFA
         </span>
       </div>
+      <div className="flex items-center justify-between gap-4 text-emerald-700 dark:text-emerald-400">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2 h-2 rounded-xs bg-emerald-500" />
+          Commissions payées
+        </span>
+        <span className="font-semibold tabular-nums">
+          {item.commissionPaid.toLocaleString('fr-FR')} FCFA
+        </span>
+      </div>
       <div className="flex items-center justify-between gap-4 text-[#FF9800] dark:text-amber-400">
         <span className="inline-flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-xs bg-[#FF9800]" />
-          Commission
+          Commissions à régler
         </span>
         <span className="font-semibold tabular-nums">
-          {item.commission.toLocaleString('fr-FR')} FCFA
+          {item.commissionUnpaid.toLocaleString('fr-FR')} FCFA
         </span>
+      </div>
+    </div>
+  );
+};
+
+const SummaryPieTooltip: React.FC<{
+  active?: boolean;
+  payload?: Array<{ payload?: SummarySlicePoint }>;
+}> = ({ active, payload }) => {
+  const item = active && payload && payload.length > 0 ? payload[0]?.payload : undefined;
+  if (!item) return null;
+
+  return (
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-md px-3 py-2 text-xs space-y-1">
+      <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-slate-100">
+        <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: item.color }} />
+        <span>{item.name}</span>
+      </div>
+      <div className="flex items-center justify-between gap-3 text-slate-600 dark:text-slate-300 tabular-nums">
+        <span className="font-semibold text-slate-900 dark:text-slate-100">
+          {item.value.toLocaleString('fr-FR')} FCFA
+        </span>
+        <span>{item.percent}%</span>
       </div>
     </div>
   );
@@ -244,7 +333,7 @@ export const PartnerSpace: React.FC = () => {
   const { isDark } = useTheme();
   const effectivePartnerUid = currentUser?.role === 'partner' ? currentUser.uid : '';
 
-  const [activeTab, setActiveTab] = useState<DashboardTab>('requests');
+  const [activeTab, setActiveTab] = useState<DashboardTab>('service');
   const [statusFilter, setStatusFilter] = useState<RequestFilterKey>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -252,13 +341,22 @@ export const PartnerSpace: React.FC = () => {
     (PartnerProfile & { stats: PartnerAggregatedStats }) | null
   >(() => (effectivePartnerUid ? getPartnerById(effectivePartnerUid) : null));
   const [allRequests, setAllRequests] = useState<ServiceRequest[]>(() =>
-    currentUser?.role === 'partner' ? getRequestsForUser(currentUser) : []
+    currentUser?.role === 'partner' ? getRequestsForUser(currentUser, { pageSize: 200 }) : []
   );
   const [reviews, setReviews] = useState<Review[]>(() =>
-    effectivePartnerUid ? getReviewsForPartner(effectivePartnerUid, 50) : []
+    effectivePartnerUid ? getReviewsForPartner(effectivePartnerUid, 100) : []
+  );
+  const [disputes, setDisputes] = useState<Dispute[]>(() =>
+    currentUser?.role === 'partner' ? getDisputesForUser(currentUser) : []
   );
   const [services, setServices] = useState<ServiceVertical[]>(() => getServices());
+  const [serviceCategories, setServiceCategories] = useState<ServiceCategory[]>(() =>
+    getServiceCategories()
+  );
   const [zonesCatalog, setZonesCatalog] = useState<NiameyZoneDoc[]>(() => getZones());
+  const [commissionSettings, setCommissionSettings] = useState<CommissionSettings>(() =>
+    getCommissionSettings()
+  );
 
   const [initialLoading, setInitialLoading] = useState<boolean>(Boolean(effectivePartnerUid));
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -276,6 +374,9 @@ export const PartnerSpace: React.FC = () => {
   const [closingReq, setClosingReq] = useState<ServiceRequest | null>(null);
   const [declaredAmountInput, setDeclaredAmountInput] = useState<string>('25000');
   const [isSubmittingClosure, setIsSubmittingClosure] = useState(false);
+  const [disputeModalReq, setDisputeModalReq] = useState<ServiceRequest | null>(null);
+  const [disputeReason, setDisputeReason] = useState('');
+  const [isSubmittingDispute, setIsSubmittingDispute] = useState(false);
 
   // Formulaire de mise à jour du profil partenaire (5 champs autorisés par firestore.rules)
   const [bioInput, setBioInput] = useState('');
@@ -303,14 +404,18 @@ export const PartnerSpace: React.FC = () => {
       setPartnerData(null);
       setAllRequests([]);
       setReviews([]);
+      setDisputes([]);
       return;
     }
     const p = getPartnerById(effectivePartnerUid);
     setPartnerData(p);
     setAllRequests(getRequestsForUser(currentUser, { pageSize: 200 }));
-    setReviews(getReviewsForPartner(effectivePartnerUid, 50));
+    setReviews(getReviewsForPartner(effectivePartnerUid, 100));
+    setDisputes(getDisputesForUser(currentUser));
     setServices(getServices());
+    setServiceCategories(getServiceCategories());
     setZonesCatalog(getZones());
+    setCommissionSettings(getCommissionSettings());
   }, [effectivePartnerUid, currentUser]);
 
   const refreshFromServer = useCallback(
@@ -328,8 +433,13 @@ export const PartnerSpace: React.FC = () => {
         setPartnerData(res.partner);
         setAllRequests(res.requests);
         setReviews(res.reviews);
-        setServices(getServices());
-        setZonesCatalog(getZones());
+        setDisputes(res.disputes);
+        setServices(res.services.length > 0 ? res.services : getServices());
+        setServiceCategories(
+          res.serviceCategories.length > 0 ? res.serviceCategories : getServiceCategories()
+        );
+        setZonesCatalog(res.zones.length > 0 ? res.zones : getZones());
+        setCommissionSettings(res.commissionSettings);
       } catch (err) {
         setLoadError(
           err instanceof Error
@@ -387,16 +497,28 @@ export const PartnerSpace: React.FC = () => {
       setAllRequests(reqs);
     });
 
-    const unsubReviews = subscribeReviews(() => {
-      setReviews(getReviewsForPartner(effectivePartnerUid, 50));
+    const unsubReviews = subscribeReviewsForPartner(effectivePartnerUid, (revs) => {
+      setReviews(revs);
+    });
+
+    const unsubDisputes = subscribeDisputesForUser(currentUser, (disps) => {
+      setDisputes(disps);
     });
 
     const unsubServices = subscribeServices((srvList) => {
       setServices(srvList);
     });
 
+    const unsubCategories = subscribeServiceCategories((catList) => {
+      setServiceCategories(catList);
+    });
+
     const unsubZones = subscribeZones((zList) => {
       setZonesCatalog(zList);
+    });
+
+    const unsubCommission = subscribeCommissionSettings((settings) => {
+      setCommissionSettings(settings);
     });
 
     const unsubNotifs = subscribeNotificationsForUser(effectivePartnerUid, (notifs) => {
@@ -456,8 +578,11 @@ export const PartnerSpace: React.FC = () => {
       unsubPartners();
       unsubRequests();
       unsubReviews();
+      unsubDisputes();
       unsubServices();
+      unsubCategories();
       unsubZones();
+      unsubCommission();
       unsubNotifs();
       unsubForegroundFcm();
       window.removeEventListener('bukata-db-updated', handleCacheUpdate);
@@ -536,19 +661,34 @@ export const PartnerSpace: React.FC = () => {
     }
   }, [partnerData, profileSyncedUid]);
 
-  const commissionSettings = getCommissionSettings();
-  const currentService = useMemo(
-    () => (partnerData ? services.find((s) => s.id === partnerData.verticalId) : undefined),
-    [partnerData, services]
-  );
+  const currentService = useMemo(() => {
+    if (!partnerData) return undefined;
+    return (
+      services.find((s) => s.id === partnerData.verticalId) ||
+      DEFAULT_SERVICES.find((s) => s.id === partnerData.verticalId)
+    );
+  }, [partnerData, services]);
+
+  const currentCategory = useMemo(() => {
+    if (!currentService) return undefined;
+    return (
+      serviceCategories.find((c) => c.id === currentService.categoryId) ||
+      DEFAULT_SERVICE_CATEGORIES.find((c) => c.id === currentService.categoryId)
+    );
+  }, [currentService, serviceCategories]);
+
+  const serviceCatalogOffers = useMemo(() => {
+    if (!partnerData) return [];
+    return MOBILE_SERVICES.filter((item) => item.verticalId === partnerData.verticalId);
+  }, [partnerData]);
 
   const getApplicableRateForVertical = useCallback(
     (verticalId: string): number => {
       if (verticalId === 'it_services') {
-        return commissionSettings.it_services.defaultRate;
+        return partnerData?.customCommissionRate ?? commissionSettings.it_services.defaultRate;
       }
       if (verticalId === 'tutoring') {
-        return commissionSettings.tutoring.defaultRate;
+        return partnerData?.customCommissionRate ?? commissionSettings.tutoring.defaultRate;
       }
       if (verticalId === 'electrical') {
         return partnerData?.customCommissionRate ?? commissionSettings.electrical.defaultRate;
@@ -663,6 +803,8 @@ export const PartnerSpace: React.FC = () => {
         totalFacture: 0,
         netPartner: 0,
         commission: 0,
+        commissionPaid: 0,
+        commissionUnpaid: 0,
         interventions: 0,
       };
       buckets.push(point);
@@ -684,6 +826,11 @@ export const PartnerSpace: React.FC = () => {
       target.totalFacture += declared;
       target.netPartner += net;
       target.commission += comm;
+      if (req.commissionPaid) {
+        target.commissionPaid += comm;
+      } else {
+        target.commissionUnpaid += comm;
+      }
       target.interventions += 1;
     }
 
@@ -698,6 +845,54 @@ export const PartnerSpace: React.FC = () => {
     () => monthlyRevenueData.reduce((sum, m) => sum + m.netPartner, 0),
     [monthlyRevenueData]
   );
+  const sixMonthTotalCommissionPaid = useMemo(
+    () => monthlyRevenueData.reduce((sum, m) => sum + m.commissionPaid, 0),
+    [monthlyRevenueData]
+  );
+
+  const netPartnerTotalFcfa = useMemo(
+    () =>
+      Math.max(
+        0,
+        counts.totalDeclaredFcfa - counts.paidCommissionFcfa - counts.unpaidCommissionFcfa
+      ),
+    [counts]
+  );
+
+  const summaryPieData = useMemo<SummarySlicePoint[]>(() => {
+    const total = counts.totalDeclaredFcfa;
+    if (total <= 0) return [];
+    const slices: SummarySlicePoint[] = [
+      {
+        key: 'net',
+        name: 'Revenus nets conservés',
+        value: netPartnerTotalFcfa,
+        color: isDark ? '#38bdf8' : '#0C74C9',
+        percent: Math.round((netPartnerTotalFcfa / total) * 100),
+      },
+      {
+        key: 'paid',
+        name: 'Commissions payées',
+        value: counts.paidCommissionFcfa,
+        color: '#10b981',
+        percent: Math.round((counts.paidCommissionFcfa / total) * 100),
+      },
+      {
+        key: 'unpaid',
+        name: 'Commissions à régler',
+        value: counts.unpaidCommissionFcfa,
+        color: '#FF9800',
+        percent: Math.round((counts.unpaidCommissionFcfa / total) * 100),
+      },
+    ];
+    return slices.filter((s) => s.value > 0);
+  }, [counts, netPartnerTotalFcfa, isDark]);
+
+  const totalCommissionGenerated = counts.paidCommissionFcfa + counts.unpaidCommissionFcfa;
+  const commissionPaidRatePercent =
+    totalCommissionGenerated > 0
+      ? Math.round((counts.paidCommissionFcfa / totalCommissionGenerated) * 100)
+      : 0;
 
   const availableZoneNames = useMemo(() => {
     const activeCatalog = zonesCatalog.filter((z) => z.isActive).map((z) => z.name);
@@ -705,6 +900,86 @@ export const PartnerSpace: React.FC = () => {
     const extras = selectedZones.filter((z) => !base.includes(z));
     return [...base, ...extras];
   }, [zonesCatalog, selectedZones]);
+
+  // Analyse de la demande par quartier & urgence pour le service du partenaire
+  const zoneDemandInsights = useMemo(() => {
+    const coveredSet = new Set(partnerData?.zones || []);
+    const countsByZone = new Map<string, number>();
+    for (const r of allRequests) {
+      countsByZone.set(r.niameyZone, (countsByZone.get(r.niameyZone) || 0) + 1);
+    }
+    const allZonesSet = new Set<string>([
+      ...(partnerData?.zones || []),
+      ...Array.from(countsByZone.keys()),
+    ]);
+    return Array.from(allZonesSet)
+      .map((zoneName) => ({
+        zoneName,
+        requestCount: countsByZone.get(zoneName) || 0,
+        isCovered: coveredSet.has(zoneName),
+      }))
+      .sort((a, b) => b.requestCount - a.requestCount || a.zoneName.localeCompare(b.zoneName));
+  }, [allRequests, partnerData]);
+
+  const urgencyBreakdown = useMemo(() => {
+    let normale = 0;
+    let urgente = 0;
+    let critique = 0;
+    for (const r of allRequests) {
+      if (r.urgency === 'critique') critique += 1;
+      else if (r.urgency === 'urgente') urgente += 1;
+      else normale += 1;
+    }
+    return { normale, urgente, critique };
+  }, [allRequests]);
+
+  const ratingDistribution = useMemo(() => {
+    const dist = [5, 4, 3, 2, 1].map((star) => ({
+      star,
+      count: 0,
+      percent: 0,
+    }));
+    if (reviews.length === 0) return dist;
+    for (const rev of reviews) {
+      const clamped = Math.min(5, Math.max(1, Math.round(rev.rating)));
+      const target = dist.find((d) => d.star === clamped);
+      if (target) target.count += 1;
+    }
+    for (const item of dist) {
+      item.percent = Math.round((item.count / reviews.length) * 100);
+    }
+    return dist;
+  }, [reviews]);
+
+  const disputesByRequestId = useMemo(() => {
+    const map = new Map<string, Dispute>();
+    for (const d of disputes) {
+      if (!map.has(d.requestId)) {
+        map.set(d.requestId, d);
+      }
+    }
+    return map;
+  }, [disputes]);
+
+  const openDisputesCount = useMemo(
+    () => disputes.filter((d) => d.status === 'ouvert' || d.status === 'en_examen').length,
+    [disputes]
+  );
+
+  const unreadNotificationsCount = useMemo(
+    () => partnerNotifications.filter((n) => !n.read).length,
+    [partnerNotifications]
+  );
+
+  const eligibleDisputeRequests = useMemo(
+    () =>
+      allRequests.filter(
+        (r) =>
+          (r.status === 'acceptee' || r.status === 'en_cours' || r.status === 'terminee') &&
+          !disputesByRequestId.has(r.id)
+      ),
+    [allRequests, disputesByRequestId]
+  );
 
   // Calcul en direct pour la modale de déclaration de montant
   const closingRate = closingReq ? getApplicableRateForVertical(closingReq.verticalId) : defaultRate;
@@ -829,6 +1104,41 @@ export const PartnerSpace: React.FC = () => {
       });
     } finally {
       setIsSavingProfile(false);
+    }
+  };
+
+  const handleOpenDisputeModal = (req: ServiceRequest) => {
+    setFeedback(null);
+    setDisputeModalReq(req);
+    setDisputeReason('');
+  };
+
+  const handleConfirmDispute = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!disputeModalReq || !currentUser || isSubmittingDispute) return;
+    setFeedback(null);
+    setIsSubmittingDispute(true);
+    try {
+      const created = await createDispute({
+        actor: currentUser,
+        requestId: disputeModalReq.id,
+        reason: disputeReason,
+      });
+      setDisputes((prev) => [created, ...prev.filter((d) => d.id !== created.id)]);
+      setFeedback({
+        type: 'success',
+        text: `Litige #${created.id} enregistré sur la demande #${disputeModalReq.id}. L’administration MS-Bukata va l’examiner.`,
+      });
+      setDisputeModalReq(null);
+      setDisputeReason('');
+      setActiveTab('disputes');
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Impossible d’ouvrir le litige.',
+      });
+    } finally {
+      setIsSubmittingDispute(false);
     }
   };
 
@@ -1363,99 +1673,227 @@ export const PartnerSpace: React.FC = () => {
         </div>
       </section>
 
-      {/* Graphique compact des revenus mensuels sur les 6 derniers mois */}
+      {/* Graphiques : Évolution mensuelle + Récapitulatif des revenus et commissions payées */}
       <section
-        aria-label="Activité de facturation sur les 6 derniers mois"
-        className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs p-4 sm:p-5 space-y-3"
+        aria-label="Graphiques récapitulatifs des revenus et commissions"
+        className="grid grid-cols-1 lg:grid-cols-12 gap-4"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-[#EBF4FF] dark:bg-sky-950 border border-[#0C74C9]/20 dark:border-sky-800 text-[#0C74C9] dark:text-sky-400 flex items-center justify-center shrink-0">
-              <TrendingUp className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="font-display text-sm font-bold text-[#1E293B] dark:text-slate-100">
-                Revenus mensuels (6 derniers mois)
-              </h2>
-              <p className="text-[11px] text-[#64748B] dark:text-slate-400 tabular-nums">
-                Facturé :{' '}
-                <strong className="text-[#1E293B] dark:text-slate-200">
-                  {sixMonthTotalDeclared.toLocaleString('fr-FR')} FCFA
-                </strong>{' '}
-                · Net partenaire :{' '}
-                <strong className="text-[#0C74C9] dark:text-sky-400">
-                  {sixMonthTotalNet.toLocaleString('fr-FR')} FCFA
-                </strong>
-              </p>
+        {/* Graphique 1 : Évolution mensuelle (6 derniers mois) */}
+        <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs p-4 sm:p-5 space-y-3 flex flex-col justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-[#EBF4FF] dark:bg-sky-950 border border-[#0C74C9]/20 dark:border-sky-800 text-[#0C74C9] dark:text-sky-400 flex items-center justify-center shrink-0">
+                <TrendingUp className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="font-display text-sm font-bold text-[#1E293B] dark:text-slate-100">
+                  Revenus & commissions mensuels (6 mois)
+                </h2>
+                <p className="text-[11px] text-[#64748B] dark:text-slate-400 tabular-nums">
+                  Facturé :{' '}
+                  <strong className="text-[#1E293B] dark:text-slate-200">
+                    {sixMonthTotalDeclared.toLocaleString('fr-FR')} FCFA
+                  </strong>{' '}
+                  · Net :{' '}
+                  <strong className="text-[#0C74C9] dark:text-sky-400">
+                    {sixMonthTotalNet.toLocaleString('fr-FR')} FCFA
+                  </strong>{' '}
+                  · Payées :{' '}
+                  <strong className="text-emerald-700 dark:text-emerald-400">
+                    {sixMonthTotalCommissionPaid.toLocaleString('fr-FR')} FCFA
+                  </strong>
+                </p>
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-4 text-[11px] font-medium text-[#64748B] dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-medium text-[#64748B] dark:text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-xs bg-[#0C74C9] dark:bg-sky-400" />
-              Net partenaire
+              Revenu net
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500" />
+              Commissions payées
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-xs bg-[#FF9800]" />
-              Commission MS-Bukata
+              Commissions à régler
             </span>
           </div>
+
+          <div className="h-52 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={monthlyRevenueData}
+                margin={{ top: 8, right: 8, left: -8, bottom: 0 }}
+                barCategoryGap="24%"
+              >
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  vertical={false}
+                  stroke={isDark ? '#1e293b' : '#e2e8f0'}
+                />
+                <XAxis
+                  dataKey="monthLabel"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fontSize: 11, fill: isDark ? '#94a3b8' : '#64748b' }}
+                />
+                <YAxis
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fontSize: 11, fill: isDark ? '#94a3b8' : '#64748b' }}
+                  tickFormatter={formatCompactFcfaAxis}
+                  allowDecimals={false}
+                  width={46}
+                />
+                <Tooltip
+                  cursor={{ fill: isDark ? '#1e293b' : '#f2f6fa' }}
+                  content={<MonthlyRevenueTooltip />}
+                />
+                <Bar
+                  dataKey="netPartner"
+                  stackId="revenue"
+                  fill={isDark ? '#38bdf8' : '#0C74C9'}
+                  radius={[0, 0, 4, 4]}
+                  maxBarSize={42}
+                />
+                <Bar
+                  dataKey="commissionPaid"
+                  stackId="revenue"
+                  fill="#10b981"
+                  maxBarSize={42}
+                />
+                <Bar
+                  dataKey="commissionUnpaid"
+                  stackId="revenue"
+                  fill="#FF9800"
+                  radius={[4, 4, 0, 0]}
+                  maxBarSize={42}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+
+          {sixMonthTotalDeclared === 0 && (
+            <p className="text-[11px] text-[#64748B] dark:text-slate-400 text-center pt-1">
+              Aucune intervention clôturée sur les 6 derniers mois. Vos barres mensuelles
+              apparaîtront dès votre première déclaration de montant.
+            </p>
+          )}
         </div>
 
-        <div className="h-48 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart
-              data={monthlyRevenueData}
-              margin={{ top: 8, right: 8, left: -8, bottom: 0 }}
-              barCategoryGap="26%"
-            >
-              <CartesianGrid
-                strokeDasharray="3 3"
-                vertical={false}
-                stroke={isDark ? '#1e293b' : '#e2e8f0'}
-              />
-              <XAxis
-                dataKey="monthLabel"
-                axisLine={false}
-                tickLine={false}
-                tick={{ fontSize: 11, fill: isDark ? '#94a3b8' : '#64748b' }}
-              />
-              <YAxis
-                axisLine={false}
-                tickLine={false}
-                tick={{ fontSize: 11, fill: isDark ? '#94a3b8' : '#64748b' }}
-                tickFormatter={formatCompactFcfaAxis}
-                allowDecimals={false}
-                width={46}
-              />
-              <Tooltip
-                cursor={{ fill: isDark ? '#1e293b' : '#f2f6fa' }}
-                content={<MonthlyRevenueTooltip />}
-              />
-              <Bar
-                dataKey="netPartner"
-                stackId="revenue"
-                fill={isDark ? '#38bdf8' : '#0C74C9'}
-                radius={[0, 0, 4, 4]}
-                maxBarSize={42}
-              />
-              <Bar
-                dataKey="commission"
-                stackId="revenue"
-                fill="#FF9800"
-                radius={[4, 4, 0, 0]}
-                maxBarSize={42}
-              />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
+        {/* Graphique 2 : Récapitulatif global des revenus et commissions payées */}
+        <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs p-4 sm:p-5 space-y-4 flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <PieChartIcon className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="font-display text-sm font-bold text-[#1E293B] dark:text-slate-100">
+                  Récapitulatif revenus & commissions payées
+                </h2>
+                <p className="text-[11px] text-[#64748B] dark:text-slate-400">
+                  Répartition cumulée sur {counts.terminee} intervention
+                  {counts.terminee > 1 ? 's' : ''} clôturée{counts.terminee > 1 ? 's' : ''}
+                </p>
+              </div>
+            </div>
+          </div>
 
-        {sixMonthTotalDeclared === 0 && (
-          <p className="text-[11px] text-[#64748B] dark:text-slate-400 text-center pt-1">
-            Aucune intervention clôturée sur les 6 derniers mois. Vos barres mensuelles apparaîtront
-            dès votre première déclaration de montant.
-          </p>
-        )}
+          <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-4">
+            {/* Donut Chart */}
+            <div className="sm:col-span-5 relative h-40 w-full flex items-center justify-center">
+              {summaryPieData.length > 0 ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={summaryPieData}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={44}
+                      outerRadius={66}
+                      paddingAngle={summaryPieData.length > 1 ? 3 : 0}
+                      strokeWidth={0}
+                    >
+                      {summaryPieData.map((entry) => (
+                        <Cell key={entry.key} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip content={<SummaryPieTooltip />} />
+                  </PieChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="w-32 h-32 rounded-full border-[14px] border-slate-100 dark:border-slate-800 flex items-center justify-center" />
+              )}
+
+              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center px-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-[#64748B] dark:text-slate-400">
+                  Facturé
+                </span>
+                <span className="font-display text-sm font-bold text-[#1E293B] dark:text-slate-100 tabular-nums">
+                  {formatCompactFcfaAxis(counts.totalDeclaredFcfa)}
+                </span>
+                <span className="text-[10px] text-[#64748B] dark:text-slate-400">FCFA</span>
+              </div>
+            </div>
+
+            {/* Détail chiffré du récapitulatif */}
+            <div className="sm:col-span-7 space-y-2.5 text-xs">
+              <div className="rounded-xl bg-[#F2F6FA] dark:bg-slate-950/60 px-3 py-2 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-[#1E293B] dark:text-slate-200 font-medium">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#0C74C9] dark:bg-sky-400 shrink-0" />
+                  Revenus nets
+                </span>
+                <span className="font-bold text-[#0C74C9] dark:text-sky-400 tabular-nums whitespace-nowrap">
+                  {netPartnerTotalFcfa.toLocaleString('fr-FR')} FCFA
+                </span>
+              </div>
+
+              <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-[#1E293B] dark:text-slate-200 font-medium">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 shrink-0" />
+                  Commissions payées
+                </span>
+                <span className="font-bold text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                  {counts.paidCommissionFcfa.toLocaleString('fr-FR')} FCFA
+                </span>
+              </div>
+
+              <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-[#1E293B] dark:text-slate-200 font-medium">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#FF9800] shrink-0" />
+                  Commissions à régler
+                </span>
+                <span className="font-bold text-[#FF9800] dark:text-amber-400 tabular-nums whitespace-nowrap">
+                  {counts.unpaidCommissionFcfa.toLocaleString('fr-FR')} FCFA
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Barre de progression du règlement des commissions */}
+          <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-[#64748B] dark:text-slate-400 font-medium">
+                Taux de commissions payées
+              </span>
+              <span className="font-bold text-[#1E293B] dark:text-slate-100 tabular-nums">
+                {totalCommissionGenerated > 0 ? `${commissionPaidRatePercent}%` : '—'}
+              </span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-emerald-500 transition-all"
+                style={{ width: `${totalCommissionGenerated > 0 ? commissionPaidRatePercent : 0}%` }}
+              />
+            </div>
+          </div>
+        </div>
       </section>
 
       {/* Navigation par onglets principaux */}
@@ -1464,6 +1902,19 @@ export const PartnerSpace: React.FC = () => {
           aria-label="Sections du tableau de bord partenaire"
           className="flex border-b border-slate-200 dark:border-slate-800 bg-[#F2F6FA] dark:bg-slate-950/60 overflow-x-auto no-scrollbar"
         >
+          <button
+            type="button"
+            onClick={() => setActiveTab('service')}
+            className={`inline-flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-bold border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
+              activeTab === 'service'
+                ? 'border-[#0C74C9] dark:border-sky-400 text-[#0C74C9] dark:text-sky-300 bg-white dark:bg-slate-900'
+                : 'border-transparent text-[#64748B] dark:text-slate-400 hover:text-[#1E293B] dark:hover:text-slate-200'
+            }`}
+          >
+            <Briefcase className="w-4 h-4" />
+            Mon Service
+          </button>
+
           <button
             type="button"
             onClick={() => setActiveTab('requests')}
@@ -1498,6 +1949,22 @@ export const PartnerSpace: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => setActiveTab('disputes')}
+            className={`inline-flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-bold border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
+              activeTab === 'disputes'
+                ? 'border-[#0C74C9] dark:border-sky-400 text-[#0C74C9] dark:text-sky-300 bg-white dark:bg-slate-900'
+                : 'border-transparent text-[#64748B] dark:text-slate-400 hover:text-[#1E293B] dark:hover:text-slate-200'
+            }`}
+          >
+            <Scale className="w-4 h-4" />
+            Litiges & Alertes
+            <span className="text-[11px] font-bold opacity-75 tabular-nums">
+              ({openDisputesCount + unreadNotificationsCount})
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('profile')}
             className={`inline-flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-bold border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'profile'
@@ -1512,6 +1979,475 @@ export const PartnerSpace: React.FC = () => {
             </span>
           </button>
         </nav>
+
+        {/* ONGLET 0 : MON SERVICE (VUE COMPLÈTE DU PÔLE DU PARTENAIRE) */}
+        {activeTab === 'service' && (
+          <div className="p-4 sm:p-6 space-y-6">
+            {/* Fiche officielle du service + Statut partenaire sur ce service */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Spécification du pôle de service */}
+              <div className="lg:col-span-7 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-[#F2F6FA]/70 dark:bg-slate-950/60 p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-[#0C74C9] dark:text-sky-400">
+                      <span className="inline-flex items-center gap-1">
+                        <Layers className="w-3.5 h-3.5" />
+                        {currentCategory?.label || currentService?.categoryLabel || 'Pôle MS-Bukata'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono text-[#64748B] dark:text-slate-400">
+                        {partnerData.verticalId}
+                      </span>
+                    </div>
+                    <h2 className="font-display text-lg font-bold text-[#1E293B] dark:text-slate-100">
+                      {currentService?.title || partnerData.verticalId}
+                    </h2>
+                  </div>
+
+                  <Link
+                    to="/services"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-[#EBF4FF] dark:hover:bg-slate-800 text-xs font-semibold text-[#0C74C9] dark:text-sky-300 transition-colors shrink-0"
+                  >
+                    <span>Voir le catalogue public</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+
+                {currentCategory?.description && (
+                  <p className="text-[11px] text-[#64748B] dark:text-slate-400">
+                    Catégorie : {currentCategory.description}
+                  </p>
+                )}
+
+                <p className="text-xs sm:text-sm text-[#1E293B] dark:text-slate-200 leading-relaxed">
+                  {currentService?.description ||
+                    'Service vérifié MS-Bukata opéré sur l’ensemble des communes de Niamey.'}
+                </p>
+
+                {/* Règles de facturation, commission et délai */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3 space-y-0.5">
+                    <p className="text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
+                      Modèle de facturation
+                    </p>
+                    <p className="text-xs font-bold text-[#1E293B] dark:text-slate-100">
+                      {currentService?.billingModelLabel || 'Intervention ou devis'}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3 space-y-0.5">
+                    <p className="text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
+                      Votre taux de commission
+                    </p>
+                    <p className="text-xs font-bold text-[#0C74C9] dark:text-sky-400 tabular-nums">
+                      {defaultRate}%{' '}
+                      <span className="font-medium text-[#64748B] dark:text-slate-400">
+                        {partnerData.customCommissionRate !== undefined
+                          ? '(tarif personnalisé)'
+                          : `(${currentService?.commissionRuleLabel || 'barème standard'})`}
+                      </span>
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3 space-y-0.5">
+                    <p className="text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
+                      Cycle de règlement
+                    </p>
+                    <p className="text-xs font-bold text-[#1E293B] dark:text-slate-100">
+                      {settlementCycleLabel}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3 space-y-0.5">
+                    <p className="text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
+                      Engagement qualité & capacité
+                    </p>
+                    <p className="text-xs font-bold text-[#1E293B] dark:text-slate-100">
+                      Délai de clôture 48h · {currentService?.targetPartnerCapacity || 'Partenaire agréé'}
+                    </p>
+                  </div>
+                </div>
+
+                {currentService && currentService.examples.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    <p className="text-xs font-bold text-[#1E293B] dark:text-slate-200">
+                      Prestations de référence couvertes par ce service :
+                    </p>
+                    <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {currentService.examples.map((ex) => (
+                        <li
+                          key={ex}
+                          className="flex items-start gap-2 text-xs text-[#64748B] dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 rounded-lg px-2.5 py-2"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#0C74C9] dark:text-sky-400 shrink-0 mt-0.5" />
+                          <span>{ex}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+
+              {/* Carte Synthèse Partenaire & Conformité sur ce service */}
+              <div className="lg:col-span-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-4">
+                <div className="space-y-4">
+                  <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+                    <div>
+                      <h3 className="font-display text-sm font-bold text-[#1E293B] dark:text-slate-100">
+                        Votre vitrine client sur ce service
+                      </h3>
+                      <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5">
+                        Ce que voient les clients lorsqu’ils commandent cette prestation
+                      </p>
+                    </div>
+                    <BadgeCheck className="w-5 h-5 text-[#0C74C9] dark:text-sky-400 shrink-0" />
+                  </div>
+
+                  <div className="space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#64748B] dark:text-slate-400">Tarif affiché</span>
+                      <span className="font-bold text-[#1E293B] dark:text-slate-100 text-right">
+                        {partnerData.indicativePriceLabel || 'Non défini'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#64748B] dark:text-slate-400">Tarif de base</span>
+                      <span className="font-bold text-[#0C74C9] dark:text-sky-400 tabular-nums">
+                        {partnerData.basePriceFcfa > 0
+                          ? formatCfa(partnerData.basePriceFcfa)
+                          : 'Sur devis'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#64748B] dark:text-slate-400">Disponibilité</span>
+                      <span className="font-semibold text-[#1E293B] dark:text-slate-200 text-right">
+                        {partnerData.availabilityNote || 'À renseigner'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#64748B] dark:text-slate-400">Zones actives</span>
+                      <span className="font-bold text-[#1E293B] dark:text-slate-100 tabular-nums">
+                        {partnerData.zones.length} quartier{partnerData.zones.length > 1 ? 's' : ''}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#64748B] dark:text-slate-400">Exclusivité pôle</span>
+                      <span className="font-semibold text-[#1E293B] dark:text-slate-200">
+                        {partnerData.isExclusive ? 'Partenaire exclusif' : 'Catalogue multi-prestataires'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#64748B] dark:text-slate-400">Charte anti-contournement</span>
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                        {partnerData.antiBypassAcceptedAt
+                          ? `Acceptée (${formatShortDate(partnerData.antiBypassAcceptedAt)})`
+                          : 'Validée'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#64748B] dark:text-slate-400">Avertissements admin</span>
+                      <span
+                        className={`font-bold tabular-nums ${
+                          partnerData.warningCount > 0
+                            ? 'text-rose-700 dark:text-rose-400'
+                            : 'text-emerald-700 dark:text-emerald-400'
+                        }`}
+                      >
+                        {partnerData.warningCount} / 3
+                      </span>
+                    </div>
+                  </div>
+
+                  {partnerData.bio && (
+                    <div className="rounded-xl bg-[#F2F6FA] dark:bg-slate-950/60 border border-slate-200/70 dark:border-slate-800 p-3 text-xs text-[#64748B] dark:text-slate-300 leading-relaxed">
+                      « {partnerData.bio} »
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('profile')}
+                    className="flex-1 min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold cursor-pointer transition-colors inline-flex items-center justify-center gap-1.5"
+                  >
+                    <span>Modifier tarifs & zones</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('requests');
+                      setStatusFilter('all');
+                    }}
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-800 hover:bg-[#EBF4FF] dark:hover:bg-slate-700 text-xs font-bold text-[#1E293B] dark:text-slate-200 cursor-pointer transition-colors"
+                  >
+                    Voir demandes ({counts.all})
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Offres du catalogue client associées à ce service */}
+            {serviceCatalogOffers.length > 0 && (
+              <section className="space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-sm sm:text-base font-bold text-[#1E293B] dark:text-slate-100 flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-[#FF9800]" />
+                      <span>Prestations commandables par les clients ({serviceCatalogOffers.length})</span>
+                    </h3>
+                    <p className="text-xs text-[#64748B] dark:text-slate-400">
+                      Fiches tarifaires et durées estimées présentées aux clients dans votre spécialité
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {serviceCatalogOffers.map((offer) => (
+                    <div
+                      key={offer.id}
+                      className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] font-semibold text-[#0C74C9] dark:text-sky-400">
+                            {offer.categoryLabel}
+                          </p>
+                          <h4 className="text-sm font-bold text-[#1E293B] dark:text-slate-100">
+                            {offer.title}
+                          </h4>
+                        </div>
+                        <span className="text-xs font-bold text-[#0C74C9] dark:text-sky-300 bg-[#EBF4FF] dark:bg-sky-950/60 px-2.5 py-1 rounded-lg whitespace-nowrap tabular-nums">
+                          {formatCfa(offer.priceFcfa)}
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-[#64748B] dark:text-slate-400 leading-relaxed">
+                        {offer.description}
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#64748B] dark:text-slate-400 pt-1">
+                        <span>Base : {offer.unitLabel}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>Durée : {offer.duration}</span>
+                      </div>
+
+                      {offer.included.length > 0 && (
+                        <ul className="space-y-1 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-[#1E293B] dark:text-slate-300">
+                          {offer.included.slice(0, 3).map((inc) => (
+                            <li key={inc} className="flex items-center gap-1.5">
+                              <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              <span className="truncate">{inc}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Analyse de la demande par quartier à Niamey & niveau d'urgence */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div className="lg:col-span-7 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-sm font-bold text-[#1E293B] dark:text-slate-100">
+                      Couverture & demande par quartier à Niamey
+                    </h3>
+                    <p className="text-xs text-[#64748B] dark:text-slate-400">
+                      Volume de demandes reçues dans chaque zone et état de votre couverture
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('profile')}
+                    className="text-xs font-bold text-[#0C74C9] dark:text-sky-400 hover:underline cursor-pointer shrink-0"
+                  >
+                    Gérer mes zones
+                  </button>
+                </div>
+
+                {zoneDemandInsights.length === 0 ? (
+                  <p className="text-xs text-[#64748B] dark:text-slate-400 py-4">
+                    Aucune zone configurée pour l’instant.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
+                    {zoneDemandInsights.map((z) => (
+                      <div
+                        key={z.zoneName}
+                        className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs ${
+                          z.isCovered
+                            ? 'border-slate-200 dark:border-slate-800 bg-[#F2F6FA]/80 dark:bg-slate-950/60'
+                            : 'border-amber-200 dark:border-amber-800/70 bg-amber-50/60 dark:bg-amber-950/30'
+                        }`}
+                      >
+                        <div className="min-w-0 flex items-center gap-2">
+                          <MapPin
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              z.isCovered ? 'text-[#0C74C9] dark:text-sky-400' : 'text-amber-600'
+                            }`}
+                          />
+                          <span className="truncate font-medium text-[#1E293B] dark:text-slate-200">
+                            {z.zoneName}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                          <span className="text-[11px] font-bold text-[#1E293B] dark:text-slate-100">
+                            {z.requestCount} dem.
+                          </span>
+                          <span
+                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                              z.isCovered
+                                ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300'
+                            }`}
+                          >
+                            {z.isCovered ? 'Couverte' : 'Hors zone'}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="lg:col-span-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-[#1E293B] dark:text-slate-100">
+                    Répartition de l’activité du service
+                  </h3>
+                  <p className="text-xs text-[#64748B] dark:text-slate-400">
+                    Statuts et niveaux d’urgence sur vos {counts.all} demandes
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl bg-[#F2F6FA] dark:bg-slate-950/60 p-2.5">
+                    <p className="text-[11px] text-[#64748B] dark:text-slate-400">Normale</p>
+                    <p className="text-base font-bold text-[#1E293B] dark:text-slate-100 tabular-nums">
+                      {urgencyBreakdown.normale}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 p-2.5">
+                    <p className="text-[11px] text-amber-800 dark:text-amber-300">Urgente</p>
+                    <p className="text-base font-bold text-amber-800 dark:text-amber-300 tabular-nums">
+                      {urgencyBreakdown.urgente}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 p-2.5">
+                    <p className="text-[11px] text-rose-700 dark:text-rose-300">Critique</p>
+                    <p className="text-base font-bold text-rose-700 dark:text-rose-300 tabular-nums">
+                      {urgencyBreakdown.critique}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-1 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#64748B] dark:text-slate-400">En attente de réponse</span>
+                    <span className="font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+                      {counts.en_attente}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#64748B] dark:text-slate-400">Acceptées / En cours</span>
+                    <span className="font-bold text-[#0C74C9] dark:text-sky-400 tabular-nums">
+                      {counts.acceptee + counts.en_cours}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#64748B] dark:text-slate-400">Clôturées & facturées</span>
+                    <span className="font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      {counts.terminee}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#64748B] dark:text-slate-400">Litiges enregistrés</span>
+                    <span className="font-bold text-[#1E293B] dark:text-slate-200 tabular-nums">
+                      {disputes.length} ({openDisputesCount} actif{openDisputesCount > 1 ? 's' : ''})
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Aperçu des dernières demandes reçues */}
+            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display text-sm font-bold text-[#1E293B] dark:text-slate-100">
+                  Dernières demandes concernant votre service
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('requests')}
+                  className="text-xs font-bold text-[#0C74C9] dark:text-sky-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Tout gérer</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {allRequests.length === 0 ? (
+                <p className="text-xs text-[#64748B] dark:text-slate-400 py-3">
+                  Aucune demande enregistrée sur votre service pour le moment.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {allRequests.slice(0, 4).map((req) => {
+                    const meta = STATUS_META[req.status];
+                    return (
+                      <div
+                        key={req.id}
+                        className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-[11px] text-slate-500">#{req.id}</span>
+                            <span className="font-bold text-[#1E293B] dark:text-slate-100">
+                              {req.clientName}
+                            </span>
+                            <span className="text-[#64748B] dark:text-slate-400">
+                              · {req.niameyZone}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-semibold ${meta.borderClass} ${meta.textClass}`}
+                            >
+                              {meta.label}
+                            </span>
+                          </div>
+                          <p className="text-[#64748B] dark:text-slate-400 truncate">
+                            {req.description}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('requests');
+                            setStatusFilter('all');
+                            setSearchQuery(req.id);
+                          }}
+                          className="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-[#F2F6FA] dark:bg-slate-800 hover:bg-[#EBF4FF] text-[#0C74C9] dark:text-sky-300 font-bold shrink-0 cursor-pointer"
+                        >
+                          Ouvrir
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* ONGLET 1 : DEMANDES REÇUES */}
         {activeTab === 'requests' && (
@@ -1772,6 +2708,28 @@ export const PartnerSpace: React.FC = () => {
                               Contacter client
                             </a>
                           )}
+
+                          {(req.status === 'acceptee' || req.status === 'en_cours' || req.status === 'terminee') && (
+                            disputesByRequestId.has(req.id) ? (
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab('disputes')}
+                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 text-xs font-semibold cursor-pointer transition-colors"
+                              >
+                                <Scale className="w-3.5 h-3.5" />
+                                Litige en suivi
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDisputeModal(req)}
+                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-[#64748B] dark:text-slate-300 hover:text-rose-700 dark:hover:text-rose-300 text-xs font-semibold cursor-pointer transition-colors"
+                              >
+                                <Scale className="w-3.5 h-3.5" />
+                                Signaler un litige
+                              </button>
+                            )
+                          )}
                         </div>
                       </div>
                     </article>
@@ -1920,7 +2878,185 @@ export const PartnerSpace: React.FC = () => {
           </div>
         )}
 
-        {/* ONGLET 3 : PROFIL PUBLIC & AVIS CLIENTS */}
+        {/* ONGLET 3 : LITIGES & NOTIFICATIONS */}
+        {activeTab === 'disputes' && (
+          <div className="p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Suivi des litiges */}
+            <div className="lg:col-span-7 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+                <div>
+                  <h2 className="font-display text-sm font-bold text-[#1E293B] dark:text-slate-100">
+                    Litiges liés à votre service ({disputes.length})
+                  </h2>
+                  <p className="text-xs text-[#64748B] dark:text-slate-400 mt-0.5">
+                    Suivez les signalements ouverts et l’arbitrage de l’équipe MS-Bukata
+                  </p>
+                </div>
+                {eligibleDisputeRequests.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenDisputeModal(eligibleDisputeRequests[0])}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold cursor-pointer shrink-0 transition-colors"
+                  >
+                    <Scale className="w-3.5 h-3.5" />
+                    Ouvrir un litige
+                  </button>
+                )}
+              </div>
+
+              {disputes.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-700 py-10 px-4 text-center space-y-2">
+                  <Scale className="w-7 h-7 text-slate-300 dark:text-slate-600 mx-auto" />
+                  <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                    Aucun litige enregistré
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                    En cas de désaccord sur une prestation acceptée, en cours ou clôturée, vous
+                    pouvez ouvrir un litige directement depuis l’onglet Demandes reçues.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {disputes.map((d) => {
+                    const meta = DISPUTE_STATUS_META[d.status];
+                    return (
+                      <div
+                        key={d.id}
+                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-semibold text-slate-500">#{d.id}</span>
+                            <span className="text-[#64748B] dark:text-slate-400">
+                              · Demande <strong className="font-mono">#{d.requestId}</strong>
+                            </span>
+                          </div>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-md border text-[11px] font-semibold ${meta.badgeClass}`}
+                          >
+                            {meta.label}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#64748B] dark:text-slate-400">
+                          <span>
+                            Client : <strong className="text-[#1E293B] dark:text-slate-200">{d.clientName}</strong>
+                          </span>
+                          <span>
+                            Ouvert par :{' '}
+                            <strong className="text-[#1E293B] dark:text-slate-200">
+                              {d.openedByRole === 'partner' ? 'Vous (Partenaire)' : 'Client'}
+                            </strong>
+                          </span>
+                          <span className="tabular-nums">Le {formatDateTime(d.createdAt)}</span>
+                        </div>
+
+                        <p className="text-slate-800 dark:text-slate-200 bg-[#F2F6FA] dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800 rounded-lg p-3 leading-relaxed">
+                          {d.reason}
+                        </p>
+
+                        {d.adminResolutionNote && (
+                          <div className="rounded-lg bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-3 space-y-1">
+                            <p className="font-bold text-emerald-800 dark:text-emerald-300">
+                              Décision de l’administration :
+                            </p>
+                            <p className="text-emerald-900 dark:text-emerald-200">
+                              {d.adminResolutionNote}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Historique complet des notifications */}
+            <div className="lg:col-span-5 space-y-4">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+                <div>
+                  <h2 className="font-display text-sm font-bold text-[#1E293B] dark:text-slate-100">
+                    Notifications reçues ({partnerNotifications.length})
+                  </h2>
+                  <p className="text-xs text-[#64748B] dark:text-slate-400 mt-0.5">
+                    {unreadNotificationsCount} non lue{unreadNotificationsCount > 1 ? 's' : ''}
+                  </p>
+                </div>
+                {unreadNotificationsCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void markAllNotificationsRead(effectivePartnerUid, false)}
+                    className="text-xs font-bold text-[#0C74C9] dark:text-sky-400 hover:underline cursor-pointer"
+                  >
+                    Tout marquer lu
+                  </button>
+                )}
+              </div>
+
+              {partnerNotifications.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-700 py-10 px-4 text-center space-y-1.5">
+                  <Bell className="w-6 h-6 text-slate-300 dark:text-slate-600 mx-auto" />
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Aucune notification pour le moment
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5 max-h-[32rem] overflow-y-auto pr-1">
+                  {partnerNotifications.map((notif) => (
+                    <div
+                      key={notif.id}
+                      className={`rounded-xl border p-3.5 text-xs space-y-1.5 ${
+                        notif.read
+                          ? 'border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900'
+                          : 'border-[#0C74C9]/40 dark:border-sky-800 bg-[#EBF4FF]/60 dark:bg-sky-950/40'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="font-bold text-[#1E293B] dark:text-slate-100">
+                          {notif.title}
+                        </p>
+                        {!notif.read && (
+                          <button
+                            type="button"
+                            onClick={() => void markNotificationRead(effectivePartnerUid, notif.id)}
+                            className="text-[11px] font-semibold text-[#0C74C9] dark:text-sky-400 hover:underline shrink-0 cursor-pointer"
+                          >
+                            Marquer lu
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-[#64748B] dark:text-slate-300 leading-relaxed">
+                        {notif.message}
+                      </p>
+                      <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-slate-400">
+                        <span className="tabular-nums">{formatDateTime(notif.createdAt)}</span>
+                        {notif.requestId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('requests');
+                              setStatusFilter('all');
+                              setSearchQuery(notif.requestId || '');
+                              if (!notif.read) {
+                                void markNotificationRead(effectivePartnerUid, notif.id);
+                              }
+                            }}
+                            className="font-semibold text-[#0C74C9] dark:text-sky-400 hover:underline cursor-pointer"
+                          >
+                            Voir #{notif.requestId}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ONGLET 4 : PROFIL PUBLIC & AVIS CLIENTS */}
         {activeTab === 'profile' && (
           <div className="p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Formulaire d'édition des champs autorisés par firestore.rules */}
@@ -2100,27 +3236,49 @@ export const PartnerSpace: React.FC = () => {
                   </p>
                 </div>
               ) : (
-                <div className="space-y-3 max-h-[28rem] overflow-y-auto pr-1">
-                  {reviews.map((rev) => (
-                    <div
-                      key={rev.id}
-                      className="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          {rev.clientName}
+                <div className="space-y-4">
+                  {/* Répartition des notes par étoiles */}
+                  <div className="rounded-xl bg-[#F2F6FA] dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800 p-3 space-y-1.5">
+                    {ratingDistribution.map((row) => (
+                      <div key={row.star} className="flex items-center gap-2 text-[11px]">
+                        <span className="w-7 font-semibold text-[#1E293B] dark:text-slate-200 tabular-nums">
+                          {row.star} ★
                         </span>
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400 tabular-nums">
-                          <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
-                          {rev.rating}/5
+                        <div className="flex-1 h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-amber-500 transition-all"
+                            style={{ width: `${row.percent}%` }}
+                          />
+                        </div>
+                        <span className="w-8 text-right text-[#64748B] dark:text-slate-400 tabular-nums">
+                          {row.count}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">{rev.comment}</p>
-                      <p className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
-                        Demande #{rev.requestId} · {formatShortDate(rev.createdAt)}
-                      </p>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
+
+                  <div className="space-y-3 max-h-[26rem] overflow-y-auto pr-1">
+                    {reviews.map((rev) => (
+                      <div
+                        key={rev.id}
+                        className="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {rev.clientName}
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400 tabular-nums">
+                            <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                            {rev.rating}/5
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">{rev.comment}</p>
+                        <p className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                          Demande #{rev.requestId} · {formatShortDate(rev.createdAt)}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -2283,6 +3441,106 @@ export const PartnerSpace: React.FC = () => {
               >
                 <FileCheck2 className="w-3.5 h-3.5" />
                 {isSubmittingClosure ? 'Validation...' : 'Valider et clôturer'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modale d'ouverture de litige par le partenaire */}
+      {disputeModalReq && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dispute-modal-title"
+        >
+          <form
+            onSubmit={handleConfirmDispute}
+            className="bg-white dark:bg-slate-900 rounded-xl max-w-md w-full p-6 border border-slate-200 dark:border-slate-800 shadow-xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="dispute-modal-title" className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  Signaler un litige
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                  Demande <span className="font-mono">#{disputeModalReq.id}</span> ·{' '}
+                  {disputeModalReq.clientName} ({disputeModalReq.niameyZone})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDisputeModalReq(null)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                aria-label="Fermer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {eligibleDisputeRequests.length > 1 && (
+              <div>
+                <label
+                  htmlFor="dispute-request-select"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Demande concernée
+                </label>
+                <select
+                  id="dispute-request-select"
+                  value={disputeModalReq.id}
+                  onChange={(e) => {
+                    const next = eligibleDisputeRequests.find((r) => r.id === e.target.value);
+                    if (next) setDisputeModalReq(next);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-950 text-xs text-[#1E293B] dark:text-slate-100"
+                >
+                  {eligibleDisputeRequests.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      #{r.id} · {r.clientName} ({r.niameyZone})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="dispute-reason-input"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+              >
+                Motif du litige (client injoignable, annulation sur place, désaccord tarifaire...)
+              </label>
+              <textarea
+                id="dispute-reason-input"
+                rows={4}
+                required
+                minLength={3}
+                maxLength={1000}
+                value={disputeReason}
+                onChange={(e) => setDisputeReason(e.target.value)}
+                placeholder="Décrivez précisément la situation pour l’équipe d’arbitrage MS-Bukata..."
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-950 text-xs text-[#1E293B] dark:text-slate-100 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0C74C9]"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isSubmittingDispute}
+                onClick={() => setDisputeModalReq(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#64748B] dark:text-slate-300 hover:bg-[#F2F6FA] dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmittingDispute || disputeReason.trim().length < 3}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold disabled:opacity-50 cursor-pointer transition-colors"
+              >
+                <Scale className="w-3.5 h-3.5" />
+                {isSubmittingDispute ? 'Envoi...' : 'Enregistrer le litige'}
               </button>
             </div>
           </form>
