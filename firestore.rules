@@ -517,14 +517,14 @@ service cloud.firestore {
     // =========================================================================
     match /requests/{requestId} {
       allow get: if isSignedIn() && isValidId(requestId) && (
-        existing().clientId == request.auth.uid ||
+        isAdmin() ||
         existing().partnerId == request.auth.uid ||
-        isAdmin()
+        existing().clientId == request.auth.uid
       );
       allow list: if isSignedIn() && (
-        resource.data.clientId == request.auth.uid ||
+        isAdmin() ||
         resource.data.partnerId == request.auth.uid ||
-        isAdmin()
+        resource.data.clientId == request.auth.uid
       );
 
       allow create: if isSignedIn() && isValidId(requestId) && isValidServiceRequest(incoming()) &&
@@ -612,16 +612,16 @@ service cloud.firestore {
     // =========================================================================
     match /disputes/{disputeId} {
       allow get: if isSignedIn() && isValidId(disputeId) && (
-        existing().openedByUid == request.auth.uid ||
-        existing().clientId == request.auth.uid ||
+        isAdmin() ||
         existing().partnerId == request.auth.uid ||
-        isAdmin()
+        existing().clientId == request.auth.uid ||
+        existing().openedByUid == request.auth.uid
       );
       allow list: if isSignedIn() && (
-        resource.data.openedByUid == request.auth.uid ||
-        resource.data.clientId == request.auth.uid ||
+        isAdmin() ||
         resource.data.partnerId == request.auth.uid ||
-        isAdmin()
+        resource.data.clientId == request.auth.uid ||
+        resource.data.openedByUid == request.auth.uid
       );
 
       allow create: if isSignedIn() && isValidId(disputeId) && isValidDispute(incoming()) &&
@@ -650,14 +650,14 @@ service cloud.firestore {
     // =========================================================================
     match /notifications/{notificationId} {
       allow get: if isSignedIn() && isValidId(notificationId) && (
+        isAdmin() ||
         existing().recipientId == request.auth.uid ||
-        existing().senderId == request.auth.uid ||
-        isAdmin()
+        existing().senderId == request.auth.uid
       );
       allow list: if isSignedIn() && (
+        isAdmin() ||
         resource.data.recipientId == request.auth.uid ||
-        resource.data.senderId == request.auth.uid ||
-        isAdmin()
+        resource.data.senderId == request.auth.uid
       );
 
       allow create: if isSignedIn() && isValidId(notificationId) && isValidNotification(incoming()) &&

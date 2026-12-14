@@ -2269,15 +2269,18 @@ export async function fetchPartnerWorkspaceFromFirestore(partnerUid: string): Pr
       } else {
         memoryState.partners.push(partnerProfile);
       }
+    } else {
+      partnerProfile = getPartnerById(partnerUid);
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `partners/${partnerUid}`);
+    console.warn(`Lecture fiche partenaire ${partnerUid} :`, error);
+    partnerProfile = getPartnerById(partnerUid);
   }
 
   let partnerRequests: ServiceRequest[] = [];
   try {
     const reqQ = query(collection(db, 'requests'), where('partnerId', '==', partnerUid));
-    const reqSnap = await getDocsFromServer(reqQ).catch(() => getDocs(reqQ));
+    const reqSnap = await getDocs(reqQ);
     partnerRequests = reqSnap.docs
       .map((d) => d.data() as ServiceRequest)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -2287,13 +2290,14 @@ export async function fetchPartnerWorkspaceFromFirestore(partnerUid: string): Pr
       b.createdAt.localeCompare(a.createdAt)
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, `requests?partnerId=${partnerUid}`);
+    console.warn(`Lecture requêtes partenaire ${partnerUid} :`, error);
+    partnerRequests = memoryState.requests.filter((r) => r.partnerId === partnerUid);
   }
 
   let partnerReviews: Review[] = [];
   try {
     const revQ = query(collection(db, 'reviews'), where('partnerId', '==', partnerUid));
-    const revSnap = await getDocsFromServer(revQ).catch(() => getDocs(revQ));
+    const revSnap = await getDocs(revQ);
     partnerReviews = revSnap.docs
       .map((d) => d.data() as Review)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -2303,13 +2307,14 @@ export async function fetchPartnerWorkspaceFromFirestore(partnerUid: string): Pr
       b.createdAt.localeCompare(a.createdAt)
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, `reviews?partnerId=${partnerUid}`);
+    console.warn(`Lecture avis partenaire ${partnerUid} :`, error);
+    partnerReviews = getReviewsForPartner(partnerUid, 100);
   }
 
   let partnerDisputes: Dispute[] = [];
   try {
     const dispQ = query(collection(db, 'disputes'), where('partnerId', '==', partnerUid));
-    const dispSnap = await getDocsFromServer(dispQ).catch(() => getDocs(dispQ));
+    const dispSnap = await getDocs(dispQ);
     partnerDisputes = dispSnap.docs
       .map((d) => d.data() as Dispute)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -2319,7 +2324,8 @@ export async function fetchPartnerWorkspaceFromFirestore(partnerUid: string): Pr
       b.createdAt.localeCompare(a.createdAt)
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, `disputes?partnerId=${partnerUid}`);
+    console.warn(`Lecture litiges partenaire ${partnerUid} :`, error);
+    partnerDisputes = memoryState.disputes.filter((d) => d.partnerId === partnerUid);
   }
 
   // Toujours rafraîchir les paramètres de commissions, catégories, services et zones pour le partenaire
