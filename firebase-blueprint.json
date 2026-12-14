@@ -281,6 +281,26 @@
         "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["id", "uid", "phone", "syntheticEmail", "fullName", "role", "mustChangePassword", "createdAt", "updatedAt"]
+    },
+    "PartnerCatalogItem": {
+      "title": "PartnerCatalogItem",
+      "description": "Catalog item or service offering added by a partner or managed by admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "partnerId": { "type": "string", "maxLength": 128 },
+        "verticalId": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 600 },
+        "priceFcfa": { "type": "number" },
+        "priceLabel": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "maxLength": 80 },
+        "isActive": { "type": "boolean" },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "partnerId", "verticalId", "title", "priceFcfa", "isActive", "createdAt"]
     }
   },
   "firestore": {
@@ -343,6 +363,10 @@
     "/passwordResets/{resetId}": {
       "schema": { "$ref": "#/entities/PasswordReset" },
       "description": "SHA-256 temporary password reset lookup and 24h expiration records keyed by identifier hash."
+    },
+    "/partnerCatalogs/{catalogId}": {
+      "schema": { "$ref": "#/entities/PartnerCatalogItem" },
+      "description": "Catalog items and service offerings managed by partners and admins."
     }
   }
 }

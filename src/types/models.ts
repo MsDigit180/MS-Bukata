@@ -294,3 +294,19 @@ export interface FcmTokenRecord {
   updatedAt: string;
 }
 
+export interface PartnerCatalogItem {
+  id: string;
+  partnerId: string;
+  verticalId: VerticalId;
+  title: string;
+  description?: string;
+  priceFcfa: number;
+  priceLabel?: string;
+  category?: string;
+  isActive: boolean;
+  imageUrl?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+

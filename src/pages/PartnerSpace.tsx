@@ -5,7 +5,6 @@ import {
   ArrowRight,
   BadgeCheck,
   Bell,
-  BellOff,
   BellRing,
   Briefcase,
   CalendarClock,
@@ -23,6 +22,7 @@ import {
   Phone,
   PieChart as PieChartIcon,
   Play,
+  Plus,
   RefreshCw,
   Scale,
   Search,
@@ -32,9 +32,9 @@ import {
   Star,
   ThumbsDown,
   ThumbsUp,
+  Trash2,
   TrendingUp,
   UserCheck,
-  Volume2,
   X,
 } from 'lucide-react';
 import {
@@ -55,12 +55,15 @@ import {
   calculateCommissionFcfa,
   completeRequestWithDeclaredAmount,
   createDispute,
+  createPartnerCatalogItem,
+  deletePartnerCatalogItem,
   fetchPartnerWorkspaceFromFirestore,
   getCommissionSettings,
   getDisputesForUser,
   getHoursElapsedSinceStart,
   getNotificationsForUser,
   getPartnerById,
+  getPartnerCatalogItems,
   getRequestsForUser,
   getReviewsForPartner,
   getServiceCategories,
@@ -72,12 +75,14 @@ import {
   subscribeCommissionSettings,
   subscribeDisputesForUser,
   subscribeNotificationsForUser,
+  subscribePartnerCatalogItems,
   subscribePartners,
   subscribeRequestsForUser,
   subscribeReviewsForPartner,
   subscribeServiceCategories,
   subscribeServices,
   subscribeZones,
+  updatePartnerCatalogItem,
   updatePartnerSelfProfile,
   updateRequestStatusByPartner,
 } from '../services/dataService';
@@ -100,6 +105,7 @@ import {
   NIAMEY_ZONES,
   NiameyZoneDoc,
   PartnerAggregatedStats,
+  PartnerCatalogItem,
   PartnerProfile,
   RequestStatus,
   Review,
@@ -116,7 +122,7 @@ import {
 } from '../utils/whatsapp';
 import { formatNigerPhoneDisplay } from '../services/firebaseClient';
 
-type DashboardTab = 'service' | 'requests' | 'ledger' | 'disputes' | 'profile';
+type DashboardTab = 'service' | 'catalog' | 'requests' | 'ledger' | 'disputes' | 'profile';
 type RequestFilterKey = 'all' | 'en_attente' | 'acceptee' | 'en_cours' | 'terminee' | 'closed_other';
 
 const DISPUTE_STATUS_META: Record<
@@ -378,6 +384,21 @@ export const PartnerSpace: React.FC = () => {
   const [disputeReason, setDisputeReason] = useState('');
   const [isSubmittingDispute, setIsSubmittingDispute] = useState(false);
 
+  // Catalogue partenaire
+  const [partnerCatalogItems, setPartnerCatalogItems] = useState<PartnerCatalogItem[]>(() =>
+    effectivePartnerUid ? getPartnerCatalogItems(effectivePartnerUid) : []
+  );
+  const [showCreateCatalogModal, setShowCreateCatalogModal] = useState(false);
+  const [editingCatalogItem, setEditingCatalogItem] = useState<PartnerCatalogItem | null>(null);
+  const [catalogTitle, setCatalogTitle] = useState('');
+  const [catalogPrice, setCatalogPrice] = useState('10000');
+  const [catalogCategory, setCatalogCategory] = useState('');
+  const [catalogDescription, setCatalogDescription] = useState('');
+  const [catalogPriceLabel, setCatalogPriceLabel] = useState('À partir de');
+  const [catalogImageUrl, setCatalogImageUrl] = useState('');
+  const [catalogIsActive, setCatalogIsActive] = useState(true);
+  const [catalogBusy, setCatalogBusy] = useState(false);
+
   // Formulaire de mise à jour du profil partenaire (5 champs autorisés par firestore.rules)
   const [bioInput, setBioInput] = useState('');
   const [availabilityInput, setAvailabilityInput] = useState('');
@@ -549,6 +570,10 @@ export const PartnerSpace: React.FC = () => {
       setPartnerNotifications(notifs);
     });
 
+    const unsubCatalog = subscribePartnerCatalogItems(effectivePartnerUid, (items) => {
+      setPartnerCatalogItems(items);
+    });
+
     // Synchronisation FCM & écoute des messages foreground
     void (async () => {
       await syncExistingFcmTokenIfPermitted(currentUser);
@@ -584,10 +609,101 @@ export const PartnerSpace: React.FC = () => {
       unsubZones();
       unsubCommission();
       unsubNotifs();
+      unsubCatalog();
       unsubForegroundFcm();
       window.removeEventListener('bukata-db-updated', handleCacheUpdate);
     };
   }, [currentUser, effectivePartnerUid, syncFromMemoryCache, refreshFromServer]);
+
+  const handleOpenCreateCatalog = () => {
+    setEditingCatalogItem(null);
+    setCatalogTitle('');
+    setCatalogPrice('10000');
+    setCatalogCategory(currentService?.title || '');
+    setCatalogDescription('');
+    setCatalogPriceLabel('À partir de');
+    setCatalogImageUrl('');
+    setCatalogIsActive(true);
+    setShowCreateCatalogModal(true);
+  };
+
+  const handleOpenEditCatalog = (item: PartnerCatalogItem) => {
+    setEditingCatalogItem(item);
+    setCatalogTitle(item.title);
+    setCatalogPrice(String(item.priceFcfa));
+    setCatalogCategory(item.category || '');
+    setCatalogDescription(item.description || '');
+    setCatalogPriceLabel(item.priceLabel || '');
+    setCatalogImageUrl(item.imageUrl || '');
+    setCatalogIsActive(item.isActive);
+    setShowCreateCatalogModal(true);
+  };
+
+  const handleSaveCatalogItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser || catalogBusy) return;
+    const price = Number(catalogPrice);
+    if (!catalogTitle.trim() || !Number.isFinite(price) || price < 0) {
+      setFeedback({ type: 'error', text: 'Veuillez renseigner un titre valide et un prix correct en FCFA.' });
+      return;
+    }
+    setCatalogBusy(true);
+    setFeedback(null);
+    try {
+      if (editingCatalogItem) {
+        await updatePartnerCatalogItem({
+          actor: currentUser,
+          catalogId: editingCatalogItem.id,
+          updates: {
+            title: catalogTitle.trim(),
+            description: catalogDescription.trim() || undefined,
+            priceFcfa: price,
+            priceLabel: catalogPriceLabel.trim() || undefined,
+            category: catalogCategory.trim() || undefined,
+            isActive: catalogIsActive,
+            imageUrl: catalogImageUrl.trim() || undefined,
+          },
+        });
+        setFeedback({ type: 'success', text: 'Prestation du catalogue mise à jour avec succès.' });
+      } else {
+        await createPartnerCatalogItem({
+          actor: currentUser,
+          partnerId: effectivePartnerUid,
+          verticalId: partnerData?.verticalId || 'it_services',
+          title: catalogTitle.trim(),
+          description: catalogDescription.trim() || undefined,
+          priceFcfa: price,
+          priceLabel: catalogPriceLabel.trim() || undefined,
+          category: catalogCategory.trim() || undefined,
+          isActive: catalogIsActive,
+          imageUrl: catalogImageUrl.trim() || undefined,
+        });
+        setFeedback({ type: 'success', text: 'Nouvelle prestation ajoutée à votre catalogue.' });
+      }
+      setShowCreateCatalogModal(false);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Erreur lors de l’enregistrement du catalogue.',
+      });
+    } finally {
+      setCatalogBusy(false);
+    }
+  };
+
+  const handleDeleteCatalogItem = async (item: PartnerCatalogItem) => {
+    if (!currentUser || !window.confirm(`Supprimer la prestation "${item.title}" de votre catalogue ?`)) return;
+    setFeedback(null);
+    try {
+      await deletePartnerCatalogItem(currentUser, item.id);
+      setFeedback({ type: 'success', text: `Prestation "${item.title}" supprimée.` });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Impossible de supprimer cette prestation.',
+      });
+    }
+  };
 
   const handleEnablePush = async () => {
     if (!currentUser || pushBusy) return;
@@ -631,22 +747,6 @@ export const PartnerSpace: React.FC = () => {
     } finally {
       setPushBusy(false);
     }
-  };
-
-  const handleTestPushAlert = async () => {
-    if (!currentUser) return;
-    playPartnerAlertChime();
-    const displayed = await showPartnerNativeNotification({
-      title: 'Test alerte MS-Bukata',
-      body: 'Vous recevrez vos nouvelles demandes de prestation en temps réel sur cet appareil.',
-      url: '/partenaire',
-    });
-    setFeedback({
-      type: displayed ? 'success' : 'error',
-      text: displayed
-        ? 'Notification de test envoyée avec succès sur votre navigateur.'
-        : 'Notification bloquée : vérifiez les permissions de votre navigateur.',
-    });
   };
 
   // Synchroniser les valeurs initiales du formulaire Profil dès réception de la fiche partenaire
@@ -1434,89 +1534,6 @@ export const PartnerSpace: React.FC = () => {
         </div>
       )}
 
-      {/* Carte d'état Notifications Push Firebase Cloud Messaging (FCM) */}
-      {pushStatus && (
-        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start sm:items-center gap-3 text-xs">
-            <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                pushStatus.mode === 'fcm' || pushStatus.mode === 'browser_realtime'
-                  ? 'bg-[#EBF4FF] dark:bg-sky-950 text-[#0C74C9] dark:text-sky-400'
-                  : pushStatus.mode === 'denied'
-                  ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-400'
-                  : 'bg-[#F2F6FA] dark:bg-slate-800 text-[#64748B] dark:text-slate-300'
-              }`}
-            >
-              {pushStatus.mode === 'fcm' || pushStatus.mode === 'browser_realtime' ? (
-                <BellRing className="w-4 h-4" />
-              ) : pushStatus.mode === 'denied' ? (
-                <BellOff className="w-4 h-4" />
-              ) : (
-                <Bell className="w-4 h-4" />
-              )}
-            </div>
-
-            <div>
-              <p className="font-bold text-[#1E293B] dark:text-slate-100">
-                {pushStatus.mode === 'fcm'
-                  ? 'Notifications push Firebase Cloud Messaging (FCM) activées'
-                  : pushStatus.mode === 'browser_realtime'
-                  ? 'Alertes navigateur en temps réel activées'
-                  : pushStatus.mode === 'denied'
-                  ? 'Notifications bloquées dans votre navigateur'
-                  : pushStatus.mode === 'unsupported'
-                  ? 'Notifications push non supportées par ce navigateur'
-                  : 'Alertes push temps réel désactivées sur cet appareil'}
-              </p>
-              <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5">
-                {pushStatus.mode === 'fcm'
-                  ? 'Jeton FCM enregistré dans Firestore (/fcmTokens) pour recevoir les alertes dès réception d’une demande.'
-                  : pushStatus.mode === 'browser_realtime'
-                  ? pushStatus.hasVapidKey
-                    ? 'Alertes sonores et notifications navigateur actives dès qu’une demande est assignée.'
-                    : 'Alertes en temps réel actives quand le tableau de bord est ouvert (clé VAPID FCM optionnelle pour l’arrière-plan).'
-                  : pushStatus.mode === 'denied'
-                  ? 'Autorisez les notifications dans les réglages du navigateur puis rechargez la page.'
-                  : 'Activez les alertes pour être prévenu instantanément dès qu’un client vous choisit à Niamey.'}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {(pushStatus.mode === 'fcm' || pushStatus.mode === 'browser_realtime') && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void handleTestPushAlert()}
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-800 hover:bg-[#EBF4FF] dark:hover:bg-slate-700 text-xs font-bold text-[#0C74C9] dark:text-sky-300 inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Volume2 className="w-3.5 h-3.5" />
-                  <span>Tester</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={pushBusy}
-                  onClick={() => void handleDisablePush()}
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold text-[#64748B] dark:text-slate-300 hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer disabled:opacity-50"
-                >
-                  Désactiver
-                </button>
-              </>
-            )}
-            {pushStatus.mode === 'disabled' && (
-              <button
-                type="button"
-                disabled={pushBusy}
-                onClick={() => void handleEnablePush()}
-                className="px-3.5 py-2 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold cursor-pointer disabled:opacity-50 transition-colors"
-              >
-                {pushBusy ? 'Activation...' : 'Activer les notifications push'}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* Alertes statut compte & délai 48h */}
       {partnerData.status !== 'actif' && (
         <div
@@ -1913,6 +1930,22 @@ export const PartnerSpace: React.FC = () => {
           >
             <Briefcase className="w-4 h-4" />
             Mon Service
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('catalog')}
+            className={`inline-flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-bold border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
+              activeTab === 'catalog'
+                ? 'border-[#0C74C9] dark:border-sky-400 text-[#0C74C9] dark:text-sky-300 bg-white dark:bg-slate-900'
+                : 'border-transparent text-[#64748B] dark:text-slate-400 hover:text-[#1E293B] dark:hover:text-slate-200'
+            }`}
+          >
+            <Layers className="w-4 h-4" />
+            Mon Catalogue
+            <span className="text-[11px] font-bold opacity-75 tabular-nums">
+              ({partnerCatalogItems.length})
+            </span>
           </button>
 
           <button
@@ -2449,7 +2482,246 @@ export const PartnerSpace: React.FC = () => {
           </div>
         )}
 
-        {/* ONGLET 1 : DEMANDES REÇUES */}
+        {/* ONGLET CATALOGUE */}
+        {activeTab === 'catalog' && (
+          <div className="p-4 sm:p-6 space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5">
+              <div>
+                <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+                  Mon Catalogue & Prestations
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Gérez les offres, tarifs et prestations spécifiques affichés dans votre espace et visibles par les clients.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenCreateCatalog}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0C74C9] text-white text-xs font-bold hover:bg-[#0072CE] cursor-pointer transition-colors shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                Ajouter une prestation
+              </button>
+            </div>
+
+            {partnerCatalogItems.length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-8 text-center space-y-3">
+                <Layers className="w-10 h-10 text-slate-400 mx-auto" />
+                <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                  Aucun article dans votre catalogue personnel
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                  Ajoutez vos services, forfaits ou produits phares pour enrichir votre vitrine et faciliter les commandes de vos clients.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleOpenCreateCatalog}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0C74C9] text-white text-xs font-bold hover:bg-[#0072CE] cursor-pointer mt-2"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Créer mon premier article
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {partnerCatalogItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 flex flex-col justify-between space-y-3 shadow-xs"
+                  >
+                    <div className="space-y-2">
+                      {item.imageUrl && (
+                        <div className="w-full h-32 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800">
+                          <img src={item.imageUrl} alt={item.title} className="w-full h-full object-cover" />
+                        </div>
+                      )}
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">{item.title}</h3>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            item.isActive
+                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {item.isActive ? 'Actif' : 'Inactif'}
+                        </span>
+                      </div>
+                      {item.category && (
+                        <p className="text-[11px] font-semibold text-[#0C74C9] dark:text-sky-400">{item.category}</p>
+                      )}
+                      {item.description && (
+                        <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2">{item.description}</p>
+                      )}
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 block">{item.priceLabel || 'Tarif'}</span>
+                        <span className="font-bold text-sm text-slate-900 dark:text-slate-100 tabular-nums">
+                          {item.priceFcfa.toLocaleString('fr-FR')} FCFA
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditCatalog(item)}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                        >
+                          Modifier
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteCatalogItem(item)}
+                          className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+      {/* Modale Création / Édition Catalogue */}
+      {showCreateCatalogModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                {editingCatalogItem ? 'Modifier la prestation' : 'Ajouter une prestation au catalogue'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowCreateCatalogModal(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveCatalogItem} className="mt-4 space-y-3.5 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Titre de la prestation *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex: Forfait Vidange & Diagnostic complet"
+                  value={catalogTitle}
+                  onChange={(e) => setCatalogTitle(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-950 text-xs text-[#1E293B] dark:text-slate-100 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0C74C9]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Prix (FCFA) *
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="500"
+                    required
+                    value={catalogPrice}
+                    onChange={(e) => setCatalogPrice(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-950 text-xs text-[#1E293B] dark:text-slate-100 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0C74C9] font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Libellé de tarif
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: À partir de / Forfait fixe"
+                    value={catalogPriceLabel}
+                    onChange={(e) => setCatalogPriceLabel(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-950 text-xs text-[#1E293B] dark:text-slate-100 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0C74C9]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Catégorie / Spécialité
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: Mécanique auto / Électricité"
+                    value={catalogCategory}
+                    onChange={(e) => setCatalogCategory(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-950 text-xs text-[#1E293B] dark:text-slate-100 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0C74C9]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    URL de l'image (optionnel)
+                  </label>
+                  <input
+                    type="url"
+                    placeholder="https://images.unsplash.com/..."
+                    value={catalogImageUrl}
+                    onChange={(e) => setCatalogImageUrl(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-950 text-xs text-[#1E293B] dark:text-slate-100 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0C74C9]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Description détaillée
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder="Décrivez les prestations incluses, la durée ou les conditions..."
+                  value={catalogDescription}
+                  onChange={(e) => setCatalogDescription(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-950 text-xs text-[#1E293B] dark:text-slate-100 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0C74C9]"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="checkbox"
+                  id="catalogIsActiveCheck"
+                  checked={catalogIsActive}
+                  onChange={(e) => setCatalogIsActive(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-emerald-600"
+                />
+                <label htmlFor="catalogIsActiveCheck" className="font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                  Prestation active et visible dans mon catalogue
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateCatalogModal(false)}
+                  className="min-h-[40px] px-4 py-2 text-slate-600 dark:text-slate-400 cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={catalogBusy}
+                  className="min-h-[40px] px-4 py-2 bg-[#0C74C9] hover:bg-[#0072CE] text-white font-semibold rounded-lg cursor-pointer disabled:opacity-50"
+                >
+                  {catalogBusy ? 'Enregistrement...' : editingCatalogItem ? 'Mettre à jour' : 'Ajouter au catalogue'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ONGLET 1 : DEMANDES REÇUES */}
         {activeTab === 'requests' && (
           <div className="p-4 sm:p-6 space-y-5">
             {/* Recherche + filtres par statut */}

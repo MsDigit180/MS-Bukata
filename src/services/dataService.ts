@@ -43,6 +43,7 @@ import {
   FirestoreCollectionStatus,
   NiameyZoneDoc,
   PartnerAggregatedStats,
+  PartnerCatalogItem,
   PartnerProfile,
   PartnerStatus,
   RequestStatus,
@@ -2445,6 +2446,225 @@ export async function updatePartnerSelfProfile(
   memoryState.partners[idx] = updated;
   notifyLocalListeners();
   return updated;
+}
+
+// =============================================================================
+// PARTNER CATALOG ITEMS (partnerCatalogs/{catalogId})
+// =============================================================================
+
+const catalogMemoryState: PartnerCatalogItem[] = [];
+
+export function getPartnerCatalogItems(partnerId?: string): PartnerCatalogItem[] {
+  if (partnerId) {
+    return catalogMemoryState.filter((c) => c.partnerId === partnerId);
+  }
+  return [...catalogMemoryState];
+}
+
+export function subscribePartnerCatalogItems(
+  partnerId: string | undefined,
+  callback: (items: PartnerCatalogItem[]) => void
+): () => void {
+  const q = partnerId
+    ? query(collection(db, 'partnerCatalogs'), where('partnerId', '==', partnerId))
+    : collection(db, 'partnerCatalogs');
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const incoming = snap.docs.map((d) => d.data() as PartnerCatalogItem);
+      const otherItems = partnerId
+        ? catalogMemoryState.filter((c) => c.partnerId !== partnerId)
+        : [];
+      const mergedMap = new Map<string, PartnerCatalogItem>();
+      [...otherItems, ...incoming].forEach((item) => mergedMap.set(item.id, item));
+      const list = Array.from(mergedMap.values()).sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      );
+      if (partnerId) {
+        for (let i = catalogMemoryState.length - 1; i >= 0; i--) {
+          if (catalogMemoryState[i].partnerId === partnerId) {
+            catalogMemoryState.splice(i, 1);
+          }
+        }
+        catalogMemoryState.push(...list);
+      } else {
+        catalogMemoryState.splice(0, catalogMemoryState.length, ...list);
+      }
+      callback(getPartnerCatalogItems(partnerId));
+      notifyLocalListeners();
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /partnerCatalogs :', err);
+      callback(getPartnerCatalogItems(partnerId));
+    }
+  );
+}
+
+export async function createPartnerCatalogItem(params: {
+  actor: UserProfile;
+  partnerId: string;
+  verticalId: VerticalId;
+  title: string;
+  description?: string;
+  priceFcfa: number;
+  priceLabel?: string;
+  category?: string;
+  isActive?: boolean;
+  imageUrl?: string;
+}): Promise<PartnerCatalogItem> {
+  const { actor, partnerId, verticalId, title, description, priceFcfa, priceLabel, category, isActive, imageUrl } = params;
+
+  if (actor.role !== 'admin' && (actor.role !== 'partner' || actor.uid !== partnerId)) {
+    throw new Error('Accès refusé : vous ne pouvez ajouter des articles qu’à votre propre catalogue.');
+  }
+
+  const cleanTitle = title.trim().slice(0, 120);
+  if (!cleanTitle) {
+    throw new Error('Le titre de l’article ou de la prestation est obligatoire.');
+  }
+
+  const cleanPrice = Number.isFinite(priceFcfa) ? Math.max(0, Math.round(priceFcfa)) : 0;
+  const catalogId = `cat-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 6)}`;
+  const now = new Date().toISOString();
+
+  const newItem: PartnerCatalogItem = stripUndefined<PartnerCatalogItem>({
+    id: catalogId,
+    partnerId,
+    verticalId,
+    title: cleanTitle,
+    description: description?.trim() ? description.trim().slice(0, 600) : undefined,
+    priceFcfa: cleanPrice,
+    priceLabel: priceLabel?.trim() ? priceLabel.trim().slice(0, 100) : undefined,
+    category: category?.trim() ? category.trim().slice(0, 80) : undefined,
+    isActive: isActive !== false,
+    imageUrl: imageUrl?.trim() ? imageUrl.trim().slice(0, 500) : undefined,
+    createdAt: now,
+  });
+
+  try {
+    await setDoc(doc(db, 'partnerCatalogs', catalogId), newItem);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `partnerCatalogs/${catalogId}`);
+  }
+
+  await recordAuditLog({
+    actor,
+    action: 'CREATE_PARTNER_CATALOG_ITEM',
+    targetCollection: 'partnerCatalogs',
+    targetId: catalogId,
+    details: `Article de catalogue "${cleanTitle}" (${cleanPrice.toLocaleString('fr-FR')} FCFA) ajouté pour le partenaire ${partnerId}.`,
+  });
+
+  catalogMemoryState.unshift(newItem);
+  notifyLocalListeners();
+  return newItem;
+}
+
+export async function updatePartnerCatalogItem(params: {
+  actor: UserProfile;
+  catalogId: string;
+  updates: {
+    title: string;
+    description?: string;
+    priceFcfa: number;
+    priceLabel?: string;
+    category?: string;
+    isActive: boolean;
+    imageUrl?: string;
+  };
+}): Promise<PartnerCatalogItem> {
+  const { actor, catalogId, updates } = params;
+  const existingIdx = catalogMemoryState.findIndex((c) => c.id === catalogId);
+  let current = existingIdx >= 0 ? catalogMemoryState[existingIdx] : undefined;
+
+  if (!current) {
+    try {
+      const snap = await getDoc(doc(db, 'partnerCatalogs', catalogId));
+      if (snap.exists()) {
+        current = snap.data() as PartnerCatalogItem;
+      }
+    } catch {
+      // Ignorer
+    }
+  }
+
+  if (!current) {
+    throw new Error('Article de catalogue introuvable.');
+  }
+
+  if (actor.role !== 'admin' && (actor.role !== 'partner' || actor.uid !== current.partnerId)) {
+    throw new Error('Accès refusé : vous ne pouvez modifier que vos propres articles.');
+  }
+
+  const cleanTitle = updates.title.trim().slice(0, 120);
+  if (!cleanTitle) {
+    throw new Error('Le titre est obligatoire.');
+  }
+
+  const cleanPrice = Number.isFinite(updates.priceFcfa) ? Math.max(0, Math.round(updates.priceFcfa)) : 0;
+  const now = new Date().toISOString();
+
+  const updated: PartnerCatalogItem = stripUndefined<PartnerCatalogItem>({
+    ...current,
+    title: cleanTitle,
+    description: updates.description?.trim() ? updates.description.trim().slice(0, 600) : undefined,
+    priceFcfa: cleanPrice,
+    priceLabel: updates.priceLabel?.trim() ? updates.priceLabel.trim().slice(0, 100) : undefined,
+    category: updates.category?.trim() ? updates.category.trim().slice(0, 80) : undefined,
+    isActive: updates.isActive,
+    imageUrl: updates.imageUrl?.trim() ? updates.imageUrl.trim().slice(0, 500) : undefined,
+    updatedAt: now,
+  });
+
+  try {
+    await setDoc(doc(db, 'partnerCatalogs', catalogId), updated);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `partnerCatalogs/${catalogId}`);
+  }
+
+  if (existingIdx >= 0) {
+    catalogMemoryState[existingIdx] = updated;
+  } else {
+    catalogMemoryState.unshift(updated);
+  }
+  notifyLocalListeners();
+  return updated;
+}
+
+export async function deletePartnerCatalogItem(actor: UserProfile, catalogId: string): Promise<void> {
+  let target = catalogMemoryState.find((c) => c.id === catalogId);
+  if (!target) {
+    try {
+      const snap = await getDoc(doc(db, 'partnerCatalogs', catalogId));
+      if (snap.exists()) {
+        target = snap.data() as PartnerCatalogItem;
+      }
+    } catch {
+      // Ignorer
+    }
+  }
+
+  if (!target) {
+    throw new Error('Article de catalogue introuvable.');
+  }
+
+  if (actor.role !== 'admin' && (actor.role !== 'partner' || actor.uid !== target.partnerId)) {
+    throw new Error('Accès refusé : vous ne pouvez supprimer que vos propres articles.');
+  }
+
+  try {
+    await deleteDoc(doc(db, 'partnerCatalogs', catalogId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `partnerCatalogs/${catalogId}`);
+  }
+
+  for (let i = catalogMemoryState.length - 1; i >= 0; i--) {
+    if (catalogMemoryState[i].id === catalogId) {
+      catalogMemoryState.splice(i, 1);
+    }
+  }
+  notifyLocalListeners();
 }
 
 // =============================================================================

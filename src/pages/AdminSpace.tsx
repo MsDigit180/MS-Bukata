@@ -54,11 +54,13 @@ import {
   AdminTempPasswordResult,
   createAdminByAdmin,
   createPartnerByAdmin,
+  createPartnerCatalogItem,
   createServiceCategory,
   createServiceVertical,
   createStarterCollectionRecords,
   deleteClientByAdmin,
   deletePartnerByAdmin,
+  deletePartnerCatalogItem,
   deleteServiceCategory,
   deleteServiceVertical,
   getAllAdmins,
@@ -71,6 +73,7 @@ import {
   getHoursElapsedSinceStart,
   getLastInitError,
   getNotificationsForUser,
+  getPartnerCatalogItems,
   getRequestsForUser,
   getReviewsForClient,
   getServiceCategories,
@@ -96,6 +99,7 @@ import {
   subscribeLogs,
   subscribeNotificationsForUser,
   subscribePartners,
+  subscribePartnerCatalogItems,
   subscribeRequestsForUser,
   subscribeServiceCategories,
   subscribeServices,
@@ -104,6 +108,7 @@ import {
   updateAdminByAdmin,
   updateCommissionSettings,
   updatePartnerByAdmin,
+  updatePartnerCatalogItem,
   updatePartnerStatusByAdmin,
   updateServiceCategory,
   updateServiceCategoryDoc,
@@ -120,6 +125,7 @@ import {
   NIAMEY_ZONES,
   NiameyZoneDoc,
   PartnerAggregatedStats,
+  PartnerCatalogItem,
   PartnerProfile,
   PartnerStatus,
   ServiceCategory,
@@ -273,6 +279,112 @@ export const AdminSpace: React.FC = () => {
   const [editPartnerZones, setEditPartnerZones] = useState<string[]>([]);
   const [editPartnerWarningCount, setEditPartnerWarningCount] = useState(0);
   const [savingPartnerEdit, setSavingPartnerEdit] = useState(false);
+
+  // Catalogue partenaire (Admin)
+  const [adminPartnerCatalogItems, setAdminPartnerCatalogItems] = useState<PartnerCatalogItem[]>([]);
+  const [adminShowCatalogModal, setAdminShowCatalogModal] = useState(false);
+  const [adminEditingCatalogItem, setAdminEditingCatalogItem] = useState<PartnerCatalogItem | null>(null);
+  const [adminCatTitle, setAdminCatTitle] = useState('');
+  const [adminCatPrice, setAdminCatPrice] = useState('10000');
+  const [adminCatCategory, setAdminCatCategory] = useState('');
+  const [adminCatDescription, setAdminCatDescription] = useState('');
+  const [adminCatPriceLabel, setAdminCatPriceLabel] = useState('À partir de');
+  const [adminCatImageUrl, setAdminCatImageUrl] = useState('');
+  const [adminCatIsActive, setAdminCatIsActive] = useState(true);
+  const [adminCatBusy, setAdminCatBusy] = useState(false);
+
+  useEffect(() => {
+    if (!editingPartner) {
+      setAdminPartnerCatalogItems([]);
+      return;
+    }
+    const unsub = subscribePartnerCatalogItems(editingPartner.uid, (items) => {
+      setAdminPartnerCatalogItems(items);
+    });
+    return () => {
+      unsub();
+    };
+  }, [editingPartner]);
+
+  const adminOpenCreateCatalog = () => {
+    if (!editingPartner) return;
+    setAdminEditingCatalogItem(null);
+    setAdminCatTitle('');
+    setAdminCatPrice('10000');
+    setAdminCatCategory(editingPartner.verticalId);
+    setAdminCatDescription('');
+    setAdminCatPriceLabel('À partir de');
+    setAdminCatImageUrl('');
+    setAdminCatIsActive(true);
+    setAdminShowCatalogModal(true);
+  };
+
+  const adminOpenEditCatalog = (item: PartnerCatalogItem) => {
+    setAdminEditingCatalogItem(item);
+    setAdminCatTitle(item.title);
+    setAdminCatPrice(String(item.priceFcfa));
+    setAdminCatCategory(item.category || '');
+    setAdminCatDescription(item.description || '');
+    setAdminCatPriceLabel(item.priceLabel || '');
+    setAdminCatImageUrl(item.imageUrl || '');
+    setAdminCatIsActive(item.isActive);
+    setAdminShowCatalogModal(true);
+  };
+
+  const adminSaveCatalogItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!effectiveAdmin || !editingPartner || adminCatBusy) return;
+    const price = Number(adminCatPrice);
+    if (!adminCatTitle.trim() || !Number.isFinite(price) || price < 0) {
+      alert('Veuillez renseigner un titre valide et un prix correct en FCFA.');
+      return;
+    }
+    setAdminCatBusy(true);
+    try {
+      if (adminEditingCatalogItem) {
+        await updatePartnerCatalogItem({
+          actor: effectiveAdmin,
+          catalogId: adminEditingCatalogItem.id,
+          updates: {
+            title: adminCatTitle.trim(),
+            description: adminCatDescription.trim() || undefined,
+            priceFcfa: price,
+            priceLabel: adminCatPriceLabel.trim() || undefined,
+            category: adminCatCategory.trim() || undefined,
+            isActive: adminCatIsActive,
+            imageUrl: adminCatImageUrl.trim() || undefined,
+          },
+        });
+      } else {
+        await createPartnerCatalogItem({
+          actor: effectiveAdmin,
+          partnerId: editingPartner.uid,
+          verticalId: editingPartner.verticalId,
+          title: adminCatTitle.trim(),
+          description: adminCatDescription.trim() || undefined,
+          priceFcfa: price,
+          priceLabel: adminCatPriceLabel.trim() || undefined,
+          category: adminCatCategory.trim() || undefined,
+          isActive: adminCatIsActive,
+          imageUrl: adminCatImageUrl.trim() || undefined,
+        });
+      }
+      setAdminShowCatalogModal(false);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Erreur lors de l’enregistrement de la prestation.');
+    } finally {
+      setAdminCatBusy(false);
+    }
+  };
+
+  const adminDeleteCatalogItem = async (item: PartnerCatalogItem) => {
+    if (!effectiveAdmin || !window.confirm(`Supprimer la prestation "${item.title}" du catalogue de ce partenaire ?`)) return;
+    try {
+      await deletePartnerCatalogItem(effectiveAdmin, item.id);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Impossible de supprimer cette prestation.');
+    }
+  };
 
   // Réinitialisation mot de passe Client / Partenaire (par e-mail de récupération)
   const [resetTarget, setResetTarget] = useState<{
@@ -4127,6 +4239,56 @@ export const AdminSpace: React.FC = () => {
                 />
               </div>
 
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h4 className="font-bold text-slate-900 dark:text-slate-100">Catalogue des prestations du partenaire</h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {adminPartnerCatalogItems.length} article{adminPartnerCatalogItems.length > 1 ? 's' : ''} enregistré{adminPartnerCatalogItems.length > 1 ? 's' : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={adminOpenCreateCatalog}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Ajouter une prestation
+                  </button>
+                </div>
+
+                {adminPartnerCatalogItems.length > 0 && (
+                  <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                    {adminPartnerCatalogItems.map((ci) => (
+                      <div key={ci.id} className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 text-xs">
+                        <div className="space-y-0.5 truncate">
+                          <p className="font-bold text-slate-900 dark:text-slate-100 truncate">{ci.title}</p>
+                          <p className="text-[11px] font-semibold text-[#0C74C9] dark:text-sky-400 tabular-nums">
+                            {ci.priceFcfa.toLocaleString('fr-FR')} FCFA · {ci.isActive ? 'Actif' : 'Inactif'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => adminOpenEditCatalog(ci)}
+                            className="px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-semibold hover:bg-slate-100 cursor-pointer"
+                          >
+                            Éditer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void adminDeleteCatalogItem(ci)}
+                            className="p-1 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
@@ -4141,6 +4303,113 @@ export const AdminSpace: React.FC = () => {
                   className="min-h-[40px] px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-lg cursor-pointer disabled:opacity-50"
                 >
                   {savingPartnerEdit ? 'Enregistrement...' : 'Enregistrer les modifications'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Admin Gestion Catalogue Partenaire */}
+      {adminShowCatalogModal && editingPartner && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                {adminEditingCatalogItem ? 'Modifier la prestation' : `Ajouter un article pour ${editingPartner.businessName}`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAdminShowCatalogModal(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={adminSaveCatalogItem} className="mt-4 space-y-3.5 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Titre de la prestation *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex: Forfait maintenance annuelle"
+                  value={adminCatTitle}
+                  onChange={(e) => setAdminCatTitle(e.target.value)}
+                  className={inputBaseClass}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Prix (FCFA) *
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="500"
+                    required
+                    value={adminCatPrice}
+                    onChange={(e) => setAdminCatPrice(e.target.value)}
+                    className={`${inputBaseClass} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Libellé de tarif
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: À partir de"
+                    value={adminCatPriceLabel}
+                    onChange={(e) => setAdminCatPriceLabel(e.target.value)}
+                    className={inputBaseClass}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Description
+                </label>
+                <textarea
+                  rows={2}
+                  value={adminCatDescription}
+                  onChange={(e) => setAdminCatDescription(e.target.value)}
+                  className={textareaBaseClass}
+                />
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="checkbox"
+                  id="adminCatIsActive"
+                  checked={adminCatIsActive}
+                  onChange={(e) => setAdminCatIsActive(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-emerald-600"
+                />
+                <label htmlFor="adminCatIsActive" className="font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                  Prestation active et visible
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setAdminShowCatalogModal(false)}
+                  className="min-h-[40px] px-4 py-2 text-slate-600 dark:text-slate-400 cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={adminCatBusy}
+                  className="min-h-[40px] px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg cursor-pointer disabled:opacity-50"
+                >
+                  {adminCatBusy ? 'Enregistrement...' : adminEditingCatalogItem ? 'Mettre à jour' : 'Ajouter'}
                 </button>
               </div>
             </form>

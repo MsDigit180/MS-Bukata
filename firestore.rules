@@ -785,5 +785,53 @@ service cloud.firestore {
 
       allow delete: if isAdmin() && isValidId(resetId);
     }
+
+    // =========================================================================
+    // 15. PARTNER CATALOGS COLLECTION (partnerCatalogs/{catalogId})
+    // =========================================================================
+    function isValidPartnerCatalogItem(data) {
+      return data.keys().hasAll(['id', 'partnerId', 'verticalId', 'title', 'priceFcfa', 'isActive', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'partnerId', 'verticalId', 'title', 'description',
+          'priceFcfa', 'priceLabel', 'category', 'isActive', 'imageUrl', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.partnerId) &&
+        data.verticalId is string && data.verticalId.size() >= 1 && data.verticalId.size() <= 64 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        isOptionalString(data, 'description', 600) &&
+        data.priceFcfa is number && data.priceFcfa >= 0 &&
+        isOptionalString(data, 'priceLabel', 100) &&
+        isOptionalString(data, 'category', 80) &&
+        data.isActive is bool &&
+        isOptionalString(data, 'imageUrl', 500) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        isOptionalString(data, 'updatedAt', 64);
+    }
+
+    match /partnerCatalogs/{catalogId} {
+      allow get: if isValidId(catalogId);
+      allow list: if true;
+
+      allow create: if isSignedIn() && isValidId(catalogId) && isValidPartnerCatalogItem(incoming()) &&
+        incoming().id == catalogId && (
+          isAdmin() ||
+          (incoming().partnerId == request.auth.uid &&
+           exists(/databases/$(database)/documents/partners/$(request.auth.uid)) &&
+           get(/databases/$(database)/documents/partners/$(request.auth.uid)).data.status == 'actif')
+        );
+
+      allow update: if isSignedIn() && isValidId(catalogId) && isValidPartnerCatalogItem(incoming()) && (
+        isAdmin() ||
+        (incoming().partnerId == existing().partnerId &&
+         existing().partnerId == request.auth.uid &&
+         incoming().createdAt == existing().createdAt)
+      );
+
+      allow delete: if isSignedIn() && isValidId(catalogId) && (
+        isAdmin() ||
+        existing().partnerId == request.auth.uid
+      );
+    }
   }
 }
