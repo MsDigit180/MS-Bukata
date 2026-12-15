@@ -15,6 +15,7 @@ import { LoginPage } from './pages/LoginPage';
 import { OfflinePage } from './pages/OfflinePage';
 import { ServicesCatalogPage } from './pages/ServicesCatalogPage';
 import { TermsPage } from './pages/TermsPage';
+import { NotFoundPage } from './pages/NotFoundPage';
 
 // Helper pour gérer le rechargement automatique en cas de 404 sur les chunks après une mise à jour
 function lazyImportWithRetry<T extends React.ComponentType<any>>(
@@ -41,11 +42,7 @@ const PartnerSpace = lazyImportWithRetry(() =>
 const AdminSpace = lazyImportWithRetry(() =>
   import('./pages/AdminSpace').then((m) => ({ default: m.AdminSpace }))
 );
-const ArchitectureDocsPage = lazyImportWithRetry(() =>
-  import('./pages/ArchitectureDocsPage').then((m) => ({
-    default: m.ArchitectureDocsPage,
-  }))
-);
+import { ArchitectureDocsPage } from './pages/ArchitectureDocsPage';
 
 const AppRoutes: React.FC = () => {
   const { currentUser, pendingTempReset, isAuthReady } = useAuth();
@@ -149,7 +146,14 @@ const AppRoutes: React.FC = () => {
           }
         />
 
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route
+          path="*"
+          element={
+            <Layout>
+              <NotFoundPage />
+            </Layout>
+          }
+        />
       </Routes>
     </Suspense>
     </>
