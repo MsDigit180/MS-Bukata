@@ -5,6 +5,7 @@ import {
   Briefcase,
   CalendarCheck2,
   CheckCheck,
+  CheckCircle2,
   Home,
   KeyRound,
   LayoutGrid,
@@ -14,10 +15,12 @@ import {
   Moon,
   Percent,
   ShieldCheck,
+  Star,
   Sun,
   User,
   X,
 } from 'lucide-react';
+import { useAppStore } from '../context/AppStoreContext';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -35,6 +38,7 @@ import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser, logout } = useAuth();
+  const { clientRequests, openReviewModalForRequest } = useAppStore();
   const { isDark, canToggleDark, toggleTheme } = useTheme();
   const { language, setLanguage } = useLanguage();
   const location = useLocation();
@@ -785,62 +789,101 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                     Aucune notification pour le moment.
                   </p>
                 ) : (
-                  notifications.map((n) => (
-                    <div
-                      key={n.id}
-                      onClick={() => markNotificationRead(currentUser.uid, n.id, isAdmin)}
-                      className={`p-3 rounded-xl border text-xs space-y-2 transition-colors cursor-pointer ${
-                        n.read
-                          ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-[#64748B] dark:text-slate-300'
-                          : 'bg-[#EBF4FF] dark:bg-sky-950/40 border-[#0C74C9]/30 dark:border-sky-800 text-[#1E293B] dark:text-slate-100 font-medium'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-[#1E293B] dark:text-slate-100">{n.title}</span>
-                        <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono shrink-0">
-                          {new Date(n.createdAt).toLocaleTimeString('fr-FR', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      </div>
-                      <p className="text-[#64748B] dark:text-slate-300 leading-relaxed text-[11px]">{n.message}</p>
+                  notifications.map((n) => {
+                    const linkedClientReq =
+                      currentUser.role === 'client' && n.requestId
+                        ? clientRequests.find((r) => r.id === n.requestId)
+                        : undefined;
+                    const canClientRate = Boolean(
+                      linkedClientReq &&
+                        linkedClientReq.status === 'terminee' &&
+                        !linkedClientReq.hasReview
+                    );
+                    const alreadyClientRated = Boolean(
+                      linkedClientReq &&
+                        linkedClientReq.status === 'terminee' &&
+                        linkedClientReq.hasReview
+                    );
 
-                      {isAdmin && (n.requestId || n.whatsappPhone) && (
-                        <div className="flex items-center flex-wrap gap-1.5 pt-1">
-                          {n.requestId && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void markNotificationRead(currentUser.uid, n.id, true);
-                                setShowNotifDrawer(false);
-                                navigate(`/admin?tab=notifications&requestId=${encodeURIComponent(n.requestId!)}`);
-                              }}
-                              className="min-h-[30px] px-2.5 py-1 rounded-lg bg-[#0C74C9] hover:bg-[#0072CE] text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
-                            >
-                              Alerter le prestataire
-                            </button>
-                          )}
-                          {n.whatsappPhone && (
-                            <a
-                              href={buildWhatsAppUrl(
-                                n.whatsappPhone,
-                                n.whatsappPreFilledText || n.message
-                              )}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              className="min-h-[30px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
-                            >
-                              <MessageCircle className="w-3 h-3" />
-                              <span>WhatsApp</span>
-                            </a>
-                          )}
+                    return (
+                      <div
+                        key={n.id}
+                        onClick={() => markNotificationRead(currentUser.uid, n.id, isAdmin)}
+                        className={`p-3 rounded-xl border text-xs space-y-2 transition-colors cursor-pointer ${
+                          n.read
+                            ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-[#64748B] dark:text-slate-300'
+                            : 'bg-[#EBF4FF] dark:bg-sky-950/40 border-[#0C74C9]/30 dark:border-sky-800 text-[#1E293B] dark:text-slate-100 font-medium'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[#1E293B] dark:text-slate-100">{n.title}</span>
+                          <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono shrink-0">
+                            {new Date(n.createdAt).toLocaleTimeString('fr-FR', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
                         </div>
-                      )}
-                    </div>
-                  ))
+                        <p className="text-[#64748B] dark:text-slate-300 leading-relaxed text-[11px]">{n.message}</p>
+
+                        {canClientRate && linkedClientReq && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setShowNotifDrawer(false);
+                              openReviewModalForRequest(linkedClientReq.id, n.id);
+                            }}
+                            className="min-h-[32px] px-3 py-1 rounded-lg bg-[#FF9800] hover:bg-[#F59E0B] text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                          >
+                            <Star className="w-3 h-3 fill-white" />
+                            <span>Évaluer le service</span>
+                          </button>
+                        )}
+
+                        {alreadyClientRated && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg">
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>Évaluation publiée</span>
+                          </span>
+                        )}
+
+                        {isAdmin && (n.requestId || n.whatsappPhone) && (
+                          <div className="flex items-center flex-wrap gap-1.5 pt-1">
+                            {n.requestId && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void markNotificationRead(currentUser.uid, n.id, true);
+                                  setShowNotifDrawer(false);
+                                  navigate(`/admin?tab=notifications&requestId=${encodeURIComponent(n.requestId!)}`);
+                                }}
+                                className="min-h-[30px] px-2.5 py-1 rounded-lg bg-[#0C74C9] hover:bg-[#0072CE] text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                              >
+                                Alerter le prestataire
+                              </button>
+                            )}
+                            {n.whatsappPhone && (
+                              <a
+                                href={buildWhatsAppUrl(
+                                  n.whatsappPhone,
+                                  n.whatsappPreFilledText || n.message
+                                )}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="min-h-[30px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <MessageCircle className="w-3 h-3" />
+                                <span>WhatsApp</span>
+                              </a>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
                 )}
               </div>
             </div>

@@ -27,6 +27,7 @@ import {
   refreshAllMemoryCacheFromFirestore,
   registerNewClientProfile,
   registerNewPartnerAccount,
+  updateSelfPhoneNumber,
   updateUserPassword,
 } from '../services/dataService';
 import {
@@ -37,8 +38,12 @@ import {
   verifyTempPasswordInFirestore,
 } from '../services/emailActions';
 import {
+  ADMIN_SUPPORT_PHONE,
+  UNSET_PHONE_PLACEHOLDER,
   auth,
   db,
+  extractPhoneFromSyntheticEmail,
+  isRealNigerPhone,
   normalizeNigerPhone,
   phoneToSyntheticEmail,
   testConnection,
@@ -71,14 +76,21 @@ export interface RegisterPartnerParams {
   availabilityNote?: string;
 }
 
+interface GoogleOptionalProfile {
+  phone?: string;
+  fullName?: string;
+  niameyZone?: string;
+}
+
 interface AuthContextValue {
   currentUser: UserProfile | null;
   firebaseUser: FirebaseUser | null;
   partnerProfile: (PartnerProfile & { stats: PartnerAggregatedStats }) | null;
   pendingTempReset: PendingTempResetChallenge | null;
   isAuthReady: boolean;
-  loginWithGoogle: () => Promise<UserProfile | null>;
+  loginWithGoogle: (optionalProfile?: GoogleOptionalProfile) => Promise<UserProfile | null>;
   loginWithPhone: (phoneOrEmail: string, password: string) => Promise<UserProfile | null>;
+  updateClientPhone: (phone: string) => Promise<UserProfile>;
   changePassword: (oldPassword: string, newPassword: string) => Promise<void>;
   completeForcedPasswordChange: (
     newPassword: string,
@@ -111,22 +123,50 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+function resolveSafeUserPhone(params: {
+  rawPhone?: string | null;
+  role: 'client' | 'partner' | 'admin';
+  syntheticEmail?: string | null;
+  fbPhoneNumber?: string | null;
+}): string {
+  const { rawPhone, role, syntheticEmail, fbPhoneNumber } = params;
+  if (rawPhone && (role === 'admin' ? rawPhone.replace(/\D/g, '').length >= 8 : isRealNigerPhone(rawPhone, role, syntheticEmail))) {
+    return normalizeNigerPhone(rawPhone);
+  }
+  if (fbPhoneNumber && fbPhoneNumber.replace(/\D/g, '').length >= 8) {
+    return normalizeNigerPhone(fbPhoneNumber);
+  }
+  const fromSynthetic = extractPhoneFromSyntheticEmail(syntheticEmail);
+  if (fromSynthetic && (role === 'admin' || fromSynthetic !== ADMIN_SUPPORT_PHONE || syntheticEmail?.toLowerCase() === `${ADMIN_SUPPORT_PHONE}@bukata.app`)) {
+    return fromSynthetic;
+  }
+  return role === 'admin' ? ADMIN_SUPPORT_PHONE : UNSET_PHONE_PLACEHOLDER;
+}
+
 function sanitizeProfileFromFirestore(
   raw: UserProfile & { password?: string },
   fbUser: FirebaseUser,
   isBootstrappedAdmin: boolean
 ): UserProfile {
+  const resolvedRole = isBootstrappedAdmin ? 'admin' : raw.role;
+  const resolvedSyntheticEmail =
+    raw.syntheticEmail || fbUser.email || `${fbUser.uid}@bukata.app`;
+  const resolvedPhone = resolveSafeUserPhone({
+    rawPhone: raw.phone,
+    role: resolvedRole,
+    syntheticEmail: resolvedSyntheticEmail,
+    fbPhoneNumber: fbUser.phoneNumber,
+  });
+
   return {
     uid: raw.uid || fbUser.uid,
-    phone:
-      raw.phone ||
-      (fbUser.phoneNumber ? normalizeNigerPhone(fbUser.phoneNumber) : '22790000000'),
-    syntheticEmail: raw.syntheticEmail || fbUser.email || `${fbUser.uid}@bukata.app`,
+    phone: resolvedPhone,
+    syntheticEmail: resolvedSyntheticEmail,
     ...(raw.recoveryEmail ? { recoveryEmail: raw.recoveryEmail } : {}),
     fullName:
       raw.fullName ||
       (isBootstrappedAdmin ? 'Administrateur MS-Bukata' : 'Utilisateur MS-Bukata'),
-    role: isBootstrappedAdmin ? 'admin' : raw.role,
+    role: resolvedRole,
     ...(raw.niameyZone ? { niameyZone: raw.niameyZone } : {}),
     ...(raw.gpsLocation ? { gpsLocation: raw.gpsLocation } : {}),
     ...(raw.mustChangePassword === true ? { mustChangePassword: true } : {}),
@@ -219,6 +259,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             profile = sanitizeProfileFromFirestore(raw, fbUser, isBootstrappedAdmin);
             if (isBootstrappedAdmin && (raw.role !== 'admin' || 'password' in raw)) {
               await setDoc(userDocRef, profile);
+            } else if (raw.phone !== profile.phone) {
+              await updateDoc(userDocRef, { phone: profile.phone }).catch(() => {});
             }
           } else {
             const partnerSnap = await getDocFromServer(doc(db, 'partners', fbUser.uid)).catch(() =>
@@ -228,17 +270,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               ? (partnerSnap.data() as Partial<PartnerProfile>)
               : null;
 
+            const resolvedRole: 'client' | 'partner' | 'admin' = isBootstrappedAdmin
+              ? 'admin'
+              : partnerData
+              ? 'partner'
+              : 'client';
+            const resolvedSyntheticEmail = fbUser.email || `${fbUser.uid}@bukata.app`;
+            const resolvedPhone = resolveSafeUserPhone({
+              rawPhone: partnerData?.phone,
+              role: resolvedRole,
+              syntheticEmail: resolvedSyntheticEmail,
+              fbPhoneNumber: fbUser.phoneNumber,
+            });
+
             profile = {
               uid: fbUser.uid,
-              phone:
-                partnerData?.phone ||
-                (fbUser.phoneNumber ? normalizeNigerPhone(fbUser.phoneNumber) : '22790000000'),
-              syntheticEmail: fbUser.email || `${fbUser.uid}@bukata.app`,
+              phone: resolvedPhone,
+              syntheticEmail: resolvedSyntheticEmail,
               ...(fbUser.email ? { recoveryEmail: fbUser.email } : {}),
               fullName: isBootstrappedAdmin
                 ? 'Administrateur MS-Bukata'
                 : partnerData?.fullName || fbUser.displayName || 'Utilisateur MS-Bukata',
-              role: isBootstrappedAdmin ? 'admin' : partnerData ? 'partner' : 'client',
+              role: resolvedRole,
               niameyZone: partnerData?.zones?.[0] || 'Plateau (Commune I)',
               createdAt: partnerData?.createdAt || new Date().toISOString(),
             };
@@ -345,7 +398,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  const loginWithGoogle = async (): Promise<UserProfile | null> => {
+  const loginWithGoogle = async (
+    optionalProfile?: GoogleOptionalProfile
+  ): Promise<UserProfile | null> => {
     const provider = new GoogleAuthProvider();
     let cred;
     try {
@@ -380,12 +435,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const isBootstrappedAdmin =
       (cred.user.email || '').toLowerCase() === 'mslawali85@gmail.com';
+    const optionalPhoneNorm =
+      optionalProfile?.phone &&
+      isRealNigerPhone(normalizeNigerPhone(optionalProfile.phone), 'client')
+        ? normalizeNigerPhone(optionalProfile.phone)
+        : undefined;
 
     if (snap.exists()) {
       const raw = snap.data() as UserProfile & { password?: string };
       let profile = sanitizeProfileFromFirestore(raw, cred.user, isBootstrappedAdmin);
-      if (isBootstrappedAdmin && (raw.role !== 'admin' || 'password' in raw)) {
+      if (
+        profile.role !== 'admin' &&
+        optionalPhoneNorm &&
+        !isRealNigerPhone(profile.phone, profile.role, profile.syntheticEmail)
+      ) {
+        profile = { ...profile, phone: optionalPhoneNorm };
+        await updateDoc(userDocRef, { phone: optionalPhoneNorm }).catch(() => {});
+      } else if (isBootstrappedAdmin && (raw.role !== 'admin' || 'password' in raw)) {
         await setDoc(userDocRef, profile);
+      } else if (raw.phone !== profile.phone) {
+        await updateDoc(userDocRef, { phone: profile.phone }).catch(() => {});
       }
       if (profile.mustChangePassword !== true) {
         const hasPendingLookupReset = await checkActivePasswordResetFlag(
@@ -422,16 +491,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ? (partnerSnap.data() as Partial<PartnerProfile>)
       : null;
 
+    const resolvedRole: 'client' | 'partner' | 'admin' = isBootstrappedAdmin
+      ? 'admin'
+      : partnerData
+      ? 'partner'
+      : 'client';
+    const resolvedSyntheticEmail = cred.user.email || `${cred.user.uid}@bukata.app`;
+    const resolvedPhone = resolveSafeUserPhone({
+      rawPhone: partnerData?.phone || optionalPhoneNorm,
+      role: resolvedRole,
+      syntheticEmail: resolvedSyntheticEmail,
+      fbPhoneNumber: cred.user.phoneNumber,
+    });
+
     const newProfile: UserProfile = {
       uid: cred.user.uid,
-      phone: partnerData?.phone || '22790000000',
-      syntheticEmail: cred.user.email || `${cred.user.uid}@bukata.app`,
+      phone: resolvedPhone,
+      syntheticEmail: resolvedSyntheticEmail,
       ...(cred.user.email ? { recoveryEmail: cred.user.email } : {}),
       fullName: isBootstrappedAdmin
         ? 'Administrateur MS-Bukata'
-        : partnerData?.fullName || cred.user.displayName || 'Client Google',
-      role: isBootstrappedAdmin ? 'admin' : partnerData ? 'partner' : 'client',
-      niameyZone: partnerData?.zones?.[0] || 'Plateau (Commune I)',
+        : partnerData?.fullName ||
+          optionalProfile?.fullName?.trim() ||
+          cred.user.displayName ||
+          'Client Google',
+      role: resolvedRole,
+      niameyZone:
+        partnerData?.zones?.[0] ||
+        optionalProfile?.niameyZone?.trim() ||
+        'Plateau (Commune I)',
       createdAt: partnerData?.createdAt || new Date().toISOString(),
     };
 
@@ -538,6 +626,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   ): Promise<UserProfile> => {
     let profile = await fetchUserProfileFromFirestore(fbUser.uid);
     const isBootstrappedAdmin = (fbUser.email || '').toLowerCase() === 'mslawali85@gmail.com';
+    const cleanInputPhone =
+      cleanInput && !cleanInput.includes('@') && normalizeNigerPhone(cleanInput).length >= 11
+        ? normalizeNigerPhone(cleanInput)
+        : undefined;
+    const resolvedSyntheticEmail = fbUser.email || fallbackAuthEmail;
 
     if (!profile) {
       const partnerSnap = await getDocFromServer(doc(db, 'partners', fbUser.uid)).catch(() =>
@@ -547,24 +640,47 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ? (partnerSnap.data() as Partial<PartnerProfile>)
         : null;
 
+      const resolvedRole: 'client' | 'partner' | 'admin' = isBootstrappedAdmin
+        ? 'admin'
+        : partnerData
+        ? 'partner'
+        : 'client';
+      const resolvedPhone = resolveSafeUserPhone({
+        rawPhone: partnerData?.phone || cleanInputPhone,
+        role: resolvedRole,
+        syntheticEmail: resolvedSyntheticEmail,
+        fbPhoneNumber: fbUser.phoneNumber,
+      });
+
       profile = {
         uid: fbUser.uid,
-        phone:
-          partnerData?.phone ||
-          (fbUser.phoneNumber ? normalizeNigerPhone(fbUser.phoneNumber) : '22790000000'),
-        syntheticEmail: fbUser.email || fallbackAuthEmail,
-        ...(fbUser.email ? { recoveryEmail: fbUser.email } : {}),
+        phone: resolvedPhone,
+        syntheticEmail: resolvedSyntheticEmail,
+        ...(fbUser.email && !fbUser.email.endsWith('@bukata.app')
+          ? { recoveryEmail: fbUser.email }
+          : {}),
         fullName: isBootstrappedAdmin
           ? 'Administrateur MS-Bukata'
           : partnerData?.fullName || fbUser.displayName || 'Utilisateur MS-Bukata',
-        role: isBootstrappedAdmin ? 'admin' : partnerData ? 'partner' : 'client',
+        role: resolvedRole,
         niameyZone: partnerData?.zones?.[0] || 'Plateau (Commune I)',
         createdAt: partnerData?.createdAt || new Date().toISOString(),
       };
       await setDoc(doc(db, 'users', fbUser.uid), profile);
-    } else if (isBootstrappedAdmin && profile.role !== 'admin') {
-      profile = { ...profile, role: 'admin' };
-      await setDoc(doc(db, 'users', fbUser.uid), profile);
+    } else {
+      const sanitized = sanitizeProfileFromFirestore(profile, fbUser, isBootstrappedAdmin);
+      const needsPhoneRepair =
+        sanitized.role !== 'admin' &&
+        !isRealNigerPhone(sanitized.phone, sanitized.role, sanitized.syntheticEmail) &&
+        cleanInputPhone &&
+        isRealNigerPhone(cleanInputPhone, sanitized.role, sanitized.syntheticEmail);
+      const finalPhone = needsPhoneRepair && cleanInputPhone ? cleanInputPhone : sanitized.phone;
+      const shouldUpdateDoc =
+        (isBootstrappedAdmin && profile.role !== 'admin') || profile.phone !== finalPhone;
+      profile = { ...sanitized, phone: finalPhone };
+      if (shouldUpdateDoc) {
+        await setDoc(doc(db, 'users', fbUser.uid), profile);
+      }
     }
 
     if (profile.mustChangePassword !== true) {
@@ -703,6 +819,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     const normPhone = normalizeNigerPhone(params.phone);
+    if (normPhone.length < 11) {
+      throw new Error(
+        'Numéro de téléphone invalide. Saisissez un numéro nigérien à 8 chiffres (ex: 96 11 22 33).'
+      );
+    }
+    if (normPhone === ADMIN_SUPPORT_PHONE) {
+      throw new Error(
+        'Ce numéro est réservé au support MS-Bukata. Veuillez saisir votre numéro personnel.'
+      );
+    }
     const syntheticEmail = phoneToSyntheticEmail(normPhone);
 
     isRegisteringRef.current = true;
@@ -895,6 +1021,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return updated;
   };
 
+  const updateClientPhone = async (rawPhone: string): Promise<UserProfile> => {
+    if (!currentUser) {
+      throw new Error('Vous devez être connecté pour enregistrer votre numéro.');
+    }
+    const updated = await updateSelfPhoneNumber(currentUser, rawPhone);
+    setCurrentUser(updated);
+    localStorage.setItem('msbukata_session', JSON.stringify(updated));
+    return updated;
+  };
+
   const changePassword = async (oldPassword: string, newPassword: string): Promise<void> => {
     if (!currentUser) throw new Error('Vous devez être connecté pour changer votre mot de passe.');
 
@@ -1079,6 +1215,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isAuthReady,
         loginWithGoogle,
         loginWithPhone,
+        updateClientPhone,
         changePassword,
         completeForcedPasswordChange,
         completePendingTempPasswordReset,

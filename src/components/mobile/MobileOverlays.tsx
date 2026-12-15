@@ -48,6 +48,8 @@ export const MobileOverlays: React.FC = () => {
     setBookingsSubTab,
     toastMessage,
     showToast,
+    clientRequests,
+    openReviewModalForRequest,
   } = useAppStore();
 
   const matchingPartners = selectedServiceDetail
@@ -189,26 +191,60 @@ export const MobileOverlays: React.FC = () => {
                   Aucune notification pour le moment.
                 </p>
               ) : (
-                notifications.map((n) => (
-                  <div
-                    key={n.id}
-                    onClick={() => markLocalNotifRead(n.id)}
-                    className={`p-3 rounded-2xl border space-y-1 cursor-pointer ${
-                      n.read ? 'bg-white border-slate-100' : 'bg-[#EBF4FF] border-[#0C74C9]/20'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#1E293B]">{n.title}</span>
-                      <span className="text-[10px] text-[#64748B] tabular-nums">
-                        {new Date(n.createdAt).toLocaleTimeString('fr-FR', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
+                notifications.map((n) => {
+                  const linkedReq =
+                    currentUser?.role === 'client' && n.requestId
+                      ? clientRequests.find((r) => r.id === n.requestId)
+                      : undefined;
+                  const canRate = Boolean(
+                    linkedReq && linkedReq.status === 'terminee' && !linkedReq.hasReview
+                  );
+                  const alreadyRated = Boolean(
+                    linkedReq && linkedReq.status === 'terminee' && linkedReq.hasReview
+                  );
+                  return (
+                    <div
+                      key={n.id}
+                      onClick={() => markLocalNotifRead(n.id)}
+                      className={`p-3 rounded-2xl border space-y-2 cursor-pointer ${
+                        n.read ? 'bg-white border-slate-100' : 'bg-[#EBF4FF] border-[#0C74C9]/20'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#1E293B]">{n.title}</span>
+                        <span className="text-[10px] text-[#64748B] tabular-nums shrink-0">
+                          {new Date(n.createdAt).toLocaleTimeString('fr-FR', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#64748B] leading-relaxed">{n.message}</p>
+
+                      {canRate && linkedReq && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIsNotificationsOpen(false);
+                            openReviewModalForRequest(linkedReq.id, n.id);
+                          }}
+                          className="min-h-[34px] px-3 py-1.5 rounded-xl bg-[#FF9800] hover:bg-[#F59E0B] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <Star className="w-3.5 h-3.5 fill-white" />
+                          <span>Évaluer le service</span>
+                        </button>
+                      )}
+
+                      {alreadyRated && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg">
+                          <Check className="w-3 h-3" />
+                          <span>Évaluation publiée</span>
+                        </span>
+                      )}
                     </div>
-                    <p className="text-xs text-[#64748B] leading-relaxed">{n.message}</p>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -277,7 +313,9 @@ export const MobileOverlays: React.FC = () => {
                 </h3>
                 <div className="flex items-baseline gap-2">
                   <span className="text-lg font-bold text-[#0C74C9] tabular-nums">
-                    {formatCfa(selectedServiceDetail.priceFcfa)}
+                    {selectedServiceDetail.priceFcfa > 0
+                      ? formatCfa(selectedServiceDetail.priceFcfa)
+                      : 'Sur devis'}
                   </span>
                   <span className="text-xs text-[#64748B]">
                     · {selectedServiceDetail.unitLabel}

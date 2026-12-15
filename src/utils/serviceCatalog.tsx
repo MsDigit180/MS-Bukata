@@ -21,7 +21,7 @@ import {
   Wrench,
   Zap,
 } from 'lucide-react';
-import { DEFAULT_SERVICE_CATEGORIES } from '../data/seedData';
+import { MobileCategoryId } from '../data/mobileCatalog';
 import { ServiceCategory, ServiceCategoryMeta, ServiceVertical } from '../types/models';
 
 export interface ServiceCategoryGroup {
@@ -29,18 +29,49 @@ export interface ServiceCategoryGroup {
   services: ServiceVertical[];
 }
 
+export function mapFirestoreCategoryToVisualId(categoryId?: string): MobileCategoryId {
+  switch (categoryId) {
+    case 'tech_digital':
+    case 'administratif_freelance':
+      return 'administratif_freelance';
+    case 'home_building':
+    case 'bricolage':
+      return 'bricolage';
+    case 'electricite':
+      return 'electricite';
+    case 'btp':
+      return 'btp';
+    case 'education_training':
+    case 'academique':
+      return 'academique';
+    case 'home_daily':
+    case 'menage_entretien':
+      return 'menage_entretien';
+    case 'auto_logistics':
+    case 'transport_logistique':
+      return 'transport_logistique';
+    case 'events_wellness':
+    case 'entretien_corporel':
+      return 'entretien_corporel';
+    default:
+      return 'bricolage';
+  }
+}
+
 /**
- * Construit la liste ordonnée des catégories disponibles à partir des catégories Firestore
- * (`serviceCategories`), des catégories par défaut et des prestations existantes.
+ * Construit la liste ordonnée des catégories disponibles uniquement à partir des catégories Firestore
+ * (`serviceCategories`) et des prestations enregistrées dans Firestore (`services`).
  */
 export function buildServiceCategoriesList(
   services: ServiceVertical[],
   firestoreCategories?: ServiceCategory[]
 ): ServiceCategoryMeta[] {
-  const sourceCategories =
-    firestoreCategories && firestoreCategories.length > 0
-      ? [...firestoreCategories].filter((c) => c.isActive !== false).sort((a, b) => a.order - b.order)
-      : DEFAULT_SERVICE_CATEGORIES;
+  const inactiveIds = new Set(
+    (firestoreCategories || []).filter((c) => c.isActive === false).map((c) => c.id)
+  );
+  const sourceCategories = firestoreCategories
+    ? [...firestoreCategories].filter((c) => c.isActive !== false).sort((a, b) => a.order - b.order)
+    : [];
 
   const map = new Map<string, ServiceCategoryMeta>();
   for (const cat of sourceCategories) {
@@ -52,6 +83,7 @@ export function buildServiceCategoriesList(
   }
   for (const srv of services) {
     const catId = srv.categoryId || 'autres';
+    if (inactiveIds.has(catId)) continue;
     const catLabel = srv.categoryLabel || 'Autres prestations';
     if (!map.has(catId)) {
       map.set(catId, {

@@ -56,10 +56,13 @@ import {
   VerticalId,
 } from '../types/models';
 import {
+  ADMIN_SUPPORT_PHONE,
   OperationType,
+  UNSET_PHONE_PLACEHOLDER,
   auth,
   db,
   handleFirestoreError,
+  isRealNigerPhone,
   normalizeNigerPhone,
   phoneToSyntheticEmail,
   secondaryPartnerAuth,
@@ -625,53 +628,69 @@ export async function initFirestoreConfiguration(
     lastInitError = null;
     try {
       if (isAdminUser && authenticatedUser && auth.currentUser) {
-        let needsBaseInit = false;
-        let needsStarterBusinessInit = false;
+        const authUid = auth.currentUser.uid;
+        const now = new Date().toISOString();
         try {
-          const [
-            commissionsSnap,
-            adminSnap,
-            categoriesSnap,
-            servicesSnap,
-            zonesSnap,
-            requestsSnap,
-            reviewsSnap,
-          ] = await Promise.all([
-            getDocFromServer(doc(db, 'settings', 'commissions')),
-            getDocFromServer(doc(db, 'admins', auth.currentUser.uid)),
-            getDocsFromServer(collection(db, 'serviceCategories')),
-            getDocsFromServer(collection(db, 'services')),
-            getDocsFromServer(collection(db, 'zones')),
-            getDocsFromServer(collection(db, 'requests')),
-            getDocsFromServer(collection(db, 'reviews')),
+          const [commissionsSnap, adminSnap, userSnap, zonesSnap] = await Promise.all([
+            getDocFromServer(doc(db, 'settings', 'commissions')).catch(() =>
+              getDoc(doc(db, 'settings', 'commissions'))
+            ),
+            getDocFromServer(doc(db, 'admins', authUid)).catch(() =>
+              getDoc(doc(db, 'admins', authUid))
+            ),
+            getDocFromServer(doc(db, 'users', authUid)).catch(() =>
+              getDoc(doc(db, 'users', authUid))
+            ),
+            getDocsFromServer(collection(db, 'zones')).catch(() =>
+              getDocs(collection(db, 'zones'))
+            ),
           ]);
-          const hasMissingServiceCategories = servicesSnap.docs.some((d) => {
-            const data = d.data() as Record<string, unknown>;
-            return !data.categoryId || !data.categoryLabel;
-          });
-          needsBaseInit =
-            !commissionsSnap.exists() ||
-            !adminSnap.exists() ||
-            categoriesSnap.empty ||
-            categoriesSnap.size < DEFAULT_SERVICE_CATEGORIES.length ||
-            servicesSnap.empty ||
-            servicesSnap.size < DEFAULT_SERVICES.length ||
-            hasMissingServiceCategories ||
-            zonesSnap.empty;
-          needsStarterBusinessInit = requestsSnap.empty || reviewsSnap.empty;
-        } catch {
-          needsBaseInit = true;
-          needsStarterBusinessInit = true;
-        }
 
-        if (needsBaseInit) {
-          await initializeAllBaseCollections(authenticatedUser);
-        }
-        if (needsStarterBusinessInit) {
-          await createStarterCollectionRecords(authenticatedUser, { skipBaseInit: true });
-        }
-        if (needsBaseInit || needsStarterBusinessInit) {
-          return;
+          if (!adminSnap.exists()) {
+            await setDoc(doc(db, 'admins', authUid), {
+              uid: authUid,
+              email: auth.currentUser.email || authenticatedUser.syntheticEmail,
+              fullName: authenticatedUser.fullName || 'Administrateur MS-Bukata',
+              role: 'admin',
+              createdAt: now,
+            });
+          }
+
+          if (!userSnap.exists()) {
+            await setDoc(
+              doc(db, 'users', authUid),
+              stripUndefined<UserProfile>({
+                uid: authUid,
+                phone: authenticatedUser.phone || '22790000000',
+                syntheticEmail:
+                  authenticatedUser.syntheticEmail ||
+                  auth.currentUser.email ||
+                  `${authUid}@bukata.app`,
+                recoveryEmail:
+                  authenticatedUser.recoveryEmail || auth.currentUser.email || undefined,
+                fullName: authenticatedUser.fullName || 'Administrateur MS-Bukata',
+                role: 'admin',
+                niameyZone: authenticatedUser.niameyZone || 'Plateau (Commune I)',
+                createdAt: now,
+              })
+            );
+          }
+
+          if (!commissionsSnap.exists()) {
+            await setDoc(doc(db, 'settings', 'commissions'), {
+              ...DEFAULT_COMMISSION_SETTINGS,
+              updatedAt: now,
+              updatedByUid: authUid,
+            });
+          }
+
+          if (zonesSnap.empty) {
+            for (const z of DEFAULT_NIAMEY_ZONES) {
+              await setDoc(doc(db, 'zones', z.id), { ...z, createdAt: now });
+            }
+          }
+        } catch (setupErr) {
+          console.warn('Vérification configuration admin Firestore :', setupErr);
         }
       }
 
@@ -1277,11 +1296,9 @@ export async function createServiceVertical(
   const rawId = service.id || normalizedSlug || `srv_${Date.now()}`;
   const id = rawId as VerticalId;
 
-  const knownCategories =
-    memoryState.serviceCategories.length > 0
-      ? memoryState.serviceCategories
-      : DEFAULT_SERVICE_CATEGORIES;
-  const matchedCategory = knownCategories.find((c) => c.id === service.categoryId);
+  const matchedCategory = memoryState.serviceCategories.find(
+    (c) => c.id === service.categoryId
+  );
   const categoryLabel = (
     service.categoryLabel ||
     matchedCategory?.label ||
@@ -2740,34 +2757,104 @@ export async function submitClientReview(params: {
 }): Promise<Review> {
   const { client, requestId, rating, comment } = params;
 
-  const reqIdx = memoryState.requests.findIndex((r) => r.id === requestId);
-  if (reqIdx === -1) throw new Error('Demande introuvable.');
-  const req = memoryState.requests[reqIdx];
+  let reqIdx = memoryState.requests.findIndex((r) => r.id === requestId);
+  let req = reqIdx !== -1 ? memoryState.requests[reqIdx] : undefined;
+
+  if (!req) {
+    try {
+      const reqSnap = await getDoc(doc(db, 'requests', requestId));
+      if (reqSnap.exists()) {
+        req = reqSnap.data() as ServiceRequest;
+        memoryState.requests = [req, ...memoryState.requests.filter((r) => r.id !== requestId)];
+        reqIdx = 0;
+      }
+    } catch {
+      // Handled below
+    }
+  }
+
+  const authUid = auth.currentUser?.uid || client.uid;
+  if (!req) throw new Error('Demande introuvable.');
+  if (req.clientId !== authUid && req.clientId !== client.uid) {
+    throw new Error('Accès refusé : vous ne pouvez évaluer que vos propres interventions.');
+  }
+  if (req.status !== 'terminee') {
+    throw new Error('Vous pourrez évaluer cette prestation dès que l’intervention sera marquée terminée.');
+  }
+  if (req.hasReview) {
+    throw new Error('Vous avez déjà publié une évaluation pour cette intervention.');
+  }
+
+  const cleanComment = comment.trim().slice(0, 600);
+  if (!cleanComment) {
+    throw new Error('Veuillez ajouter un commentaire pour publier votre évaluation.');
+  }
+  const safeRating = Math.min(5, Math.max(1, Math.round(rating)));
+  const safeClientName = (client.fullName || 'Client MS-Bukata').trim().slice(0, 100) || 'Client MS-Bukata';
 
   const now = new Date().toISOString();
   const review: Review = {
     id: requestId,
     requestId,
-    clientId: client.uid,
-    clientName: client.fullName,
+    clientId: authUid,
+    clientName: safeClientName,
     partnerId: req.partnerId,
     verticalId: req.verticalId,
-    rating,
-    comment: comment.trim(),
+    rating: safeRating,
+    comment: cleanComment,
     createdAt: now,
   };
 
   try {
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'reviews', requestId), review);
-    batch.update(doc(db, 'requests', requestId), { hasReview: true, updatedAt: now });
-    await batch.commit();
+    await setDoc(doc(db, 'reviews', requestId), review);
   } catch (e) {
     handleFirestoreError(e, OperationType.WRITE, `reviews/${requestId}`);
   }
 
+  try {
+    await updateDoc(doc(db, 'requests', requestId), { hasReview: true, updatedAt: now });
+  } catch (e) {
+    handleFirestoreError(e, OperationType.UPDATE, `requests/${requestId}`);
+  }
+
   memoryState.reviews.unshift(review);
-  memoryState.requests[reqIdx] = { ...req, hasReview: true, updatedAt: now };
+  if (reqIdx !== -1) {
+    memoryState.requests[reqIdx] = { ...req, hasReview: true, updatedAt: now };
+  }
+
+  // Marquer comme lues les notifications client liées à l'évaluation de cette demande
+  const matchingClientNotifs = memoryState.notifications.filter(
+    (n) => n.recipientId === client.uid && n.requestId === requestId && !n.read
+  );
+  if (matchingClientNotifs.length > 0) {
+    memoryState.notifications = memoryState.notifications.map((n) =>
+      n.recipientId === client.uid && n.requestId === requestId ? { ...n, read: true } : n
+    );
+    for (const notif of matchingClientNotifs) {
+      updateDoc(doc(db, 'notifications', notif.id), { read: true }).catch(() => {});
+    }
+  }
+
+  // Notifier le prestataire qu'un nouvel avis client a été publié
+  const senderUid = auth.currentUser?.uid || client.uid;
+  const partnerNotifId = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-rev`;
+  const partnerNotif: AppNotification = {
+    id: partnerNotifId,
+    recipientId: req.partnerId,
+    senderId: senderUid,
+    requestId,
+    title: `Nouvel avis client · ${safeRating}/5 ★`.slice(0, 120),
+    message: `${safeClientName} a noté votre intervention #${requestId} (${safeRating}/5) : "${cleanComment.slice(0, 220)}"`.slice(0, 500),
+    read: false,
+    createdAt: now,
+  };
+  try {
+    await setDoc(doc(db, 'notifications', partnerNotifId), partnerNotif);
+    memoryState.notifications.unshift(partnerNotif);
+  } catch {
+    // Non bloquant
+  }
+
   notifyLocalListeners();
   return review;
 }
@@ -3128,8 +3215,27 @@ export async function completeRequestWithDeclaredAmount(params: {
     updatedAt: now,
   };
 
+  const serviceTitle =
+    memoryState.services.find((s) => s.id === current.verticalId)?.shortTitle ||
+    memoryState.services.find((s) => s.id === current.verticalId)?.title ||
+    current.verticalId;
+
+  const senderUid = auth.currentUser?.uid || partnerUser.uid;
+  const clientNotifId = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-eval`;
+  const clientNotif: AppNotification = {
+    id: clientNotifId,
+    recipientId: current.clientId,
+    senderId: senderUid,
+    requestId,
+    title: `Intervention terminée · Évaluez ${current.partnerBusinessName}`.slice(0, 120),
+    message: `Votre intervention #${requestId} (${serviceTitle}) est terminée (${declaredAmountFcfa.toLocaleString('fr-FR')} FCFA). Cliquez pour noter la prestation et laisser votre avis.`.slice(0, 500),
+    read: false,
+    createdAt: now,
+  };
+
   try {
-    await updateDoc(doc(db, 'requests', requestId), {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'requests', requestId), {
       status: 'terminee',
       declaredAmount: declaredAmountFcfa,
       commissionRate: finalRate,
@@ -3138,11 +3244,14 @@ export async function completeRequestWithDeclaredAmount(params: {
       completedAt: now,
       updatedAt: now,
     });
+    batch.set(doc(db, 'notifications', clientNotifId), clientNotif);
+    await batch.commit();
   } catch (e) {
     handleFirestoreError(e, OperationType.UPDATE, `requests/${requestId}`);
   }
 
   memoryState.requests[idx] = updated;
+  memoryState.notifications.unshift(clientNotif);
   notifyLocalListeners();
 
   await createLogEntry({
@@ -3258,6 +3367,178 @@ export async function markAllPartnerCommissionsPaidByAdmin(
 
   notifyLocalListeners();
   return count;
+}
+
+export async function confirmCommissionPaidByPartner(
+  partnerUser: UserProfile,
+  requestId: string
+): Promise<ServiceRequest> {
+  if (partnerUser.role !== 'partner') {
+    throw new Error('Action réservée au compte partenaire.');
+  }
+
+  let idx = memoryState.requests.findIndex((r) => r.id === requestId);
+  let req = idx !== -1 ? memoryState.requests[idx] : undefined;
+
+  if (!req) {
+    try {
+      const snap = await getDoc(doc(db, 'requests', requestId));
+      if (snap.exists()) {
+        req = snap.data() as ServiceRequest;
+        memoryState.requests = [req, ...memoryState.requests.filter((r) => r.id !== requestId)];
+        idx = 0;
+      }
+    } catch {
+      // Handled below
+    }
+  }
+
+  if (!req) throw new Error('Intervention introuvable.');
+  if (req.partnerId !== partnerUser.uid) {
+    throw new Error('Accès refusé : cette intervention ne vous est pas assignée.');
+  }
+  if (req.status !== 'terminee') {
+    throw new Error('Le règlement ne peut être confirmé que pour une intervention terminée.');
+  }
+  if (req.commissionPaid) {
+    return req;
+  }
+
+  const now = new Date().toISOString();
+  const updated: ServiceRequest = {
+    ...req,
+    commissionPaid: true,
+    commissionPaidAt: now,
+    updatedAt: now,
+  };
+
+  try {
+    await updateDoc(doc(db, 'requests', requestId), {
+      commissionPaid: true,
+      commissionPaidAt: now,
+      updatedAt: now,
+    });
+  } catch (e) {
+    handleFirestoreError(e, OperationType.UPDATE, `requests/${requestId}`);
+  }
+
+  if (idx !== -1) {
+    memoryState.requests[idx] = updated;
+  }
+
+  const senderUid = auth.currentUser?.uid || partnerUser.uid;
+  const adminNotifId = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-settle`;
+  const adminNotif: AppNotification = {
+    id: adminNotifId,
+    recipientId: 'admins',
+    senderId: senderUid,
+    requestId,
+    title: `Règlement confirmé · #${requestId}`.slice(0, 120),
+    message: `${req.partnerBusinessName} a confirmé le règlement de la commission (${(req.commissionAmount || 0).toLocaleString('fr-FR')} FCFA) pour l’intervention #${requestId}.`.slice(0, 500),
+    read: false,
+    createdAt: now,
+  };
+  try {
+    await setDoc(doc(db, 'notifications', adminNotifId), adminNotif);
+    memoryState.notifications.unshift(adminNotif);
+  } catch {
+    // Non bloquant
+  }
+
+  notifyLocalListeners();
+
+  await createLogEntry({
+    action: 'REGLEMENT_COMMISSION_PARTENAIRE',
+    actorUid: partnerUser.uid,
+    actorName: partnerUser.fullName,
+    actorRole: 'partner',
+    targetCollection: 'requests',
+    targetId: requestId,
+    details: `${req.partnerBusinessName} a confirmé le règlement de ${(req.commissionAmount || 0).toLocaleString('fr-FR')} FCFA pour la demande #${requestId}.`,
+    metadata: { requestId, commissionAmount: req.commissionAmount },
+  });
+
+  return updated;
+}
+
+export async function confirmAllPartnerCommissionsPaidByPartner(
+  partnerUser: UserProfile
+): Promise<{ count: number; totalFcfa: number }> {
+  if (partnerUser.role !== 'partner') {
+    throw new Error('Action réservée au compte partenaire.');
+  }
+
+  const targets = memoryState.requests.filter(
+    (r) => r.partnerId === partnerUser.uid && r.status === 'terminee' && !r.commissionPaid
+  );
+  if (targets.length === 0) {
+    return { count: 0, totalFcfa: 0 };
+  }
+
+  const now = new Date().toISOString();
+  let count = 0;
+  let totalFcfa = 0;
+
+  for (const target of targets) {
+    try {
+      await updateDoc(doc(db, 'requests', target.id), {
+        commissionPaid: true,
+        commissionPaidAt: now,
+        updatedAt: now,
+      });
+      count += 1;
+      totalFcfa += target.commissionAmount || 0;
+      const idx = memoryState.requests.findIndex((r) => r.id === target.id);
+      if (idx !== -1) {
+        memoryState.requests[idx] = {
+          ...memoryState.requests[idx],
+          commissionPaid: true,
+          commissionPaidAt: now,
+          updatedAt: now,
+        };
+      }
+    } catch (e) {
+      if (count === 0) {
+        handleFirestoreError(e, OperationType.UPDATE, `requests/${target.id}`);
+      }
+    }
+  }
+
+  if (count > 0) {
+    const businessName = targets[0].partnerBusinessName || partnerUser.fullName;
+    const senderUid = auth.currentUser?.uid || partnerUser.uid;
+    const adminNotifId = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-settleall`;
+    const adminNotif: AppNotification = {
+      id: adminNotifId,
+      recipientId: 'admins',
+      senderId: senderUid,
+      requestId: targets[0].id,
+      title: `Règlement groupé confirmé · ${businessName}`.slice(0, 120),
+      message: `${businessName} a confirmé le règlement de ${count} commission(s) pour un total de ${totalFcfa.toLocaleString('fr-FR')} FCFA.`.slice(0, 500),
+      read: false,
+      createdAt: now,
+    };
+    try {
+      await setDoc(doc(db, 'notifications', adminNotifId), adminNotif);
+      memoryState.notifications.unshift(adminNotif);
+    } catch {
+      // Non bloquant
+    }
+
+    await createLogEntry({
+      action: 'REGLEMENT_GROUPE_PARTENAIRE',
+      actorUid: partnerUser.uid,
+      actorName: partnerUser.fullName,
+      actorRole: 'partner',
+      targetCollection: 'partners',
+      targetId: partnerUser.uid,
+      details: `${businessName} a confirmé le règlement de ${count} commission(s) (${totalFcfa.toLocaleString('fr-FR')} FCFA).`,
+      metadata: { count, totalFcfa },
+    });
+  }
+
+  notifyLocalListeners();
+  return { count, totalFcfa };
 }
 
 // =============================================================================
@@ -4353,8 +4634,8 @@ export async function updateUserPassword(params: {
 
   const updatedUser: UserProfile = user || {
     uid,
-    phone: '22790000000',
-    syntheticEmail: '22790000000@bukata.app',
+    phone: UNSET_PHONE_PLACEHOLDER,
+    syntheticEmail: `${uid}@bukata.app`,
     fullName: 'Utilisateur',
     role: 'client',
     createdAt: new Date().toISOString(),
@@ -4377,6 +4658,112 @@ export function validateDeliverableRecoveryEmail(rawEmail: string): string {
     );
   }
   return cleanEmail;
+}
+
+export async function updateSelfPhoneNumber(
+  user: UserProfile,
+  rawPhone: string
+): Promise<UserProfile> {
+  if (!auth.currentUser || auth.currentUser.uid !== user.uid) {
+    throw new Error('Session expirée : veuillez vous reconnecter.');
+  }
+  const normPhone = normalizeNigerPhone(rawPhone);
+  if (normPhone.length < 11 || normPhone.length > 20) {
+    throw new Error(
+      'Numéro de téléphone invalide. Saisissez un numéro nigérien à 8 chiffres (ex: 96 11 22 33).'
+    );
+  }
+  if (user.role !== 'admin' && normPhone === ADMIN_SUPPORT_PHONE) {
+    throw new Error('Veuillez saisir votre propre numéro de téléphone nigérien (+227).');
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', user.uid), {
+      phone: normPhone,
+    });
+  } catch (e) {
+    handleFirestoreError(e, OperationType.UPDATE, `users/${user.uid}`);
+  }
+
+  const updatedUser: UserProfile = {
+    ...user,
+    phone: normPhone,
+  };
+  const idx = memoryState.users.findIndex((u) => u.uid === user.uid);
+  if (idx >= 0) {
+    memoryState.users[idx] = updatedUser;
+  } else {
+    memoryState.users.push(updatedUser);
+  }
+  await syncPasswordResetDirectoryForUser({
+    uid: updatedUser.uid,
+    phone: updatedUser.phone,
+    syntheticEmail: updatedUser.syntheticEmail,
+    recoveryEmail: updatedUser.recoveryEmail,
+    fullName: updatedUser.fullName,
+    role: updatedUser.role,
+  }).catch(() => {});
+
+  localStorage.setItem('msbukata_session', JSON.stringify(updatedUser));
+  notifyLocalListeners();
+  return updatedUser;
+}
+
+export async function updateClientPhoneByAdmin(
+  adminUser: UserProfile,
+  clientUid: string,
+  rawPhone: string
+): Promise<UserProfile> {
+  if (adminUser.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+  const normPhone = normalizeNigerPhone(rawPhone);
+  if (normPhone.length < 11 || normPhone.length > 20) {
+    throw new Error(
+      'Numéro de téléphone invalide. Saisissez un numéro nigérien à 8 chiffres (ex: 96 11 22 33).'
+    );
+  }
+
+  const userRef = doc(db, 'users', clientUid);
+  let targetUser = memoryState.users.find((u) => u.uid === clientUid) || null;
+  if (!targetUser) {
+    const snap = await getDocFromServer(userRef).catch(() => getDoc(userRef));
+    if (snap.exists()) {
+      targetUser = snap.data() as UserProfile;
+    }
+  }
+  if (!targetUser) {
+    throw new Error('Compte client introuvable dans Firestore.');
+  }
+
+  try {
+    await updateDoc(userRef, { phone: normPhone });
+  } catch (e) {
+    handleFirestoreError(e, OperationType.UPDATE, `users/${clientUid}`);
+  }
+
+  const updatedUser: UserProfile = {
+    ...targetUser,
+    phone: normPhone,
+  };
+  const idx = memoryState.users.findIndex((u) => u.uid === clientUid);
+  if (idx >= 0) {
+    memoryState.users[idx] = updatedUser;
+  } else {
+    memoryState.users.push(updatedUser);
+  }
+
+  await syncPasswordResetDirectoryForUser({
+    uid: updatedUser.uid,
+    phone: updatedUser.phone,
+    syntheticEmail: updatedUser.syntheticEmail,
+    recoveryEmail: updatedUser.recoveryEmail,
+    fullName: updatedUser.fullName,
+    role: updatedUser.role,
+  }).catch(() => {});
+
+  notifyLocalListeners();
+  return updatedUser;
 }
 
 export async function updateSelfRecoveryEmail(
@@ -4433,7 +4820,9 @@ export async function saveUserRecoveryEmailByAdmin(params: {
   }
 
   const cleanEmail = validateDeliverableRecoveryEmail(recoveryEmail);
-  const normPhone = normalizeNigerPhone(targetPhone || '22790000000');
+  const normPhone = isRealNigerPhone(targetPhone, targetRole)
+    ? normalizeNigerPhone(targetPhone)
+    : UNSET_PHONE_PLACEHOLDER;
 
   try {
     const userRef = doc(db, 'users', targetUid);
@@ -4449,7 +4838,9 @@ export async function saveUserRecoveryEmailByAdmin(params: {
       const createdUser: UserProfile = {
         uid: targetUid,
         phone: normPhone,
-        syntheticEmail: phoneToSyntheticEmail(normPhone),
+        syntheticEmail: isRealNigerPhone(normPhone, targetRole)
+          ? phoneToSyntheticEmail(normPhone)
+          : cleanEmail,
         recoveryEmail: cleanEmail,
         fullName: (targetName || 'Utilisateur MS-Bukata').trim().slice(0, 100),
         role: targetRole,

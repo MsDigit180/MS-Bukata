@@ -107,6 +107,7 @@ import {
   subscribeZones,
   updateAdminByAdmin,
   updateCommissionSettings,
+  updateClientPhoneByAdmin,
   updatePartnerByAdmin,
   updatePartnerCatalogItem,
   updatePartnerStatusByAdmin,
@@ -135,7 +136,11 @@ import {
   UserProfile,
   VerticalId,
 } from '../types/models';
-import { formatNigerPhoneDisplay } from '../services/firebaseClient';
+import {
+  extractPhoneFromSyntheticEmail,
+  formatNigerPhoneDisplay,
+  isRealNigerPhone,
+} from '../services/firebaseClient';
 import { playPartnerAlertChime } from '../services/fcmService';
 import {
   getAdminToPartnerNewRequestAlertWhatsAppUrl,
@@ -143,7 +148,6 @@ import {
 } from '../utils/whatsapp';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
-  DEFAULT_SERVICE_CATEGORIES,
   DEFAULT_SERVICES,
   FIRESTORE_COLLECTIONS_CATALOG,
 } from '../data/seedData';
@@ -170,6 +174,52 @@ const inputBaseClass =
 
 const textareaBaseClass =
   'w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600';
+
+function resolveClientPhoneNumber(
+  client: Pick<UserProfile, 'uid' | 'phone' | 'role' | 'syntheticEmail'>,
+  requests: ServiceRequest[]
+): string | null {
+  if (isRealNigerPhone(client.phone, client.role, client.syntheticEmail)) {
+    return client.phone;
+  }
+  const fromSynthetic = extractPhoneFromSyntheticEmail(client.syntheticEmail);
+  if (fromSynthetic && isRealNigerPhone(fromSynthetic, client.role, client.syntheticEmail)) {
+    return fromSynthetic;
+  }
+  const reqWithPhone = requests.find(
+    (r) => r.clientId === client.uid && isRealNigerPhone(r.clientPhone, 'client')
+  );
+  if (reqWithPhone) {
+    return reqWithPhone.clientPhone;
+  }
+  return null;
+}
+
+function resolveRequestClientPhoneDisplay(
+  req: ServiceRequest,
+  users: UserProfile[]
+): string {
+  if (isRealNigerPhone(req.clientPhone, 'client')) {
+    return formatNigerPhoneDisplay(req.clientPhone);
+  }
+  const linkedClient = users.find((u) => u.uid === req.clientId);
+  if (
+    linkedClient &&
+    isRealNigerPhone(linkedClient.phone, linkedClient.role, linkedClient.syntheticEmail)
+  ) {
+    return formatNigerPhoneDisplay(linkedClient.phone);
+  }
+  if (linkedClient) {
+    const fromSynthetic = extractPhoneFromSyntheticEmail(linkedClient.syntheticEmail);
+    if (
+      fromSynthetic &&
+      isRealNigerPhone(fromSynthetic, linkedClient.role, linkedClient.syntheticEmail)
+    ) {
+      return formatNigerPhoneDisplay(fromSynthetic);
+    }
+  }
+  return 'Numéro non renseigné';
+}
 
 export const AdminSpace: React.FC = () => {
   const { currentUser } = useAuth();
@@ -220,6 +270,10 @@ export const AdminSpace: React.FC = () => {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [zonesDocs, setZonesDocs] = useState<NiameyZoneDoc[]>(() => getZones());
   const [inspectingClient, setInspectingClient] = useState<UserProfile | null>(null);
+  const [editingClientPhone, setEditingClientPhone] = useState(false);
+  const [clientPhoneInput, setClientPhoneInput] = useState('');
+  const [savingClientPhone, setSavingClientPhone] = useState(false);
+  const [clientPhoneError, setClientPhoneError] = useState<string | null>(null);
   const [disputes, setDisputes] = useState<Dispute[]>([]);
   const [commSettings, setCommSettings] = useState<CommissionSettings>(() =>
     getCommissionSettings()
@@ -486,19 +540,14 @@ export const AdminSpace: React.FC = () => {
   }, [zonesDocs]);
 
   const categoriesList = useMemo(
-    () =>
-      buildServiceCategoriesList(
-        services.length > 0 ? services : DEFAULT_SERVICES,
-        serviceCategories
-      ),
+    () => buildServiceCategoriesList(services, serviceCategories),
     [services, serviceCategories]
   );
 
-  const orderedCategoriesForAdmin = useMemo(() => {
-    const base =
-      serviceCategories.length > 0 ? serviceCategories : DEFAULT_SERVICE_CATEGORIES;
-    return [...base].sort((a, b) => a.order - b.order);
-  }, [serviceCategories]);
+  const orderedCategoriesForAdmin = useMemo(
+    () => [...serviceCategories].sort((a, b) => a.order - b.order),
+    [serviceCategories]
+  );
 
   const filteredAdminServices = useMemo(() => {
     const list =
@@ -509,11 +558,7 @@ export const AdminSpace: React.FC = () => {
   }, [services, serviceCategoryFilter]);
 
   const partnerModalServiceGroups = useMemo(
-    () =>
-      groupServicesByCategory(
-        services.length > 0 ? services : DEFAULT_SERVICES,
-        serviceCategories
-      ),
+    () => groupServicesByCategory(services, serviceCategories),
     [services, serviceCategories]
   );
 
@@ -985,7 +1030,7 @@ export const AdminSpace: React.FC = () => {
   const getServiceShortTitle = (verticalId: VerticalId): string => {
     return (
       services.find((s) => s.id === verticalId)?.shortTitle ||
-      DEFAULT_SERVICES.find((s) => s.id === verticalId)?.shortTitle ||
+      services.find((s) => s.id === verticalId)?.title ||
       verticalId
     );
   };
@@ -1471,6 +1516,33 @@ export const AdminSpace: React.FC = () => {
       );
     } finally {
       setDeletingClientBusy(false);
+    }
+  };
+
+  const handleSaveClientPhoneByAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inspectingClient || savingClientPhone) return;
+    setClientPhoneError(null);
+    setSavingClientPhone(true);
+    try {
+      const updated = await updateClientPhoneByAdmin(
+        effectiveAdmin,
+        inspectingClient.uid,
+        clientPhoneInput
+      );
+      setInspectingClient(updated);
+      setEditingClientPhone(false);
+      setBanner({
+        type: 'success',
+        text: `Numéro ${formatNigerPhoneDisplay(updated.phone)} enregistré pour ${updated.fullName}.`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setClientPhoneError(
+        err instanceof Error ? err.message : 'Impossible de mettre à jour le numéro.'
+      );
+    } finally {
+      setSavingClientPhone(false);
     }
   };
 
@@ -2052,7 +2124,7 @@ export const AdminSpace: React.FC = () => {
                           <span>
                             <strong>Client :</strong> {linkedReq.clientName} (
                             <span className="font-mono tabular-nums">
-                              +{linkedReq.clientPhone}
+                              {resolveRequestClientPhoneDisplay(linkedReq, users)}
                             </span>
                             )
                           </span>
@@ -2484,6 +2556,12 @@ export const AdminSpace: React.FC = () => {
               type="button"
               onClick={() => {
                 setCreatePartnerError(null);
+                if (
+                  services.length > 0 &&
+                  !services.some((s) => s.id === newPartnerVerticalId)
+                ) {
+                  setNewPartnerVerticalId(services[0].id);
+                }
                 setShowCreatePartnerModal(true);
               }}
               className="min-h-[42px] px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl flex items-center gap-2 cursor-pointer shrink-0"
@@ -3051,14 +3129,16 @@ export const AdminSpace: React.FC = () => {
         const allClientUsers = users.filter((u) => u.role === 'client');
         const q = clientSearch.trim().toLowerCase();
         const filteredClients = q
-          ? allClientUsers.filter(
-              (c) =>
+          ? allClientUsers.filter((c) => {
+              const resolvedPhone = resolveClientPhoneNumber(c, requests);
+              return (
                 c.fullName.toLowerCase().includes(q) ||
-                c.phone.toLowerCase().includes(q) ||
+                (resolvedPhone || '').toLowerCase().includes(q) ||
                 c.syntheticEmail.toLowerCase().includes(q) ||
                 (c.recoveryEmail || '').toLowerCase().includes(q) ||
                 (c.niameyZone || '').toLowerCase().includes(q)
-            )
+              );
+            })
           : allClientUsers;
 
         return (
@@ -3096,6 +3176,7 @@ export const AdminSpace: React.FC = () => {
               ) : (
                 filteredClients.map((client) => {
                   const clientReqs = requests.filter((r) => r.clientId === client.uid);
+                  const resolvedPhone = resolveClientPhoneNumber(client, requests);
                   return (
                     <div
                       key={client.uid}
@@ -3105,15 +3186,25 @@ export const AdminSpace: React.FC = () => {
                         <div className="flex items-center gap-2 flex-wrap">
                           <button
                             type="button"
-                            onClick={() => setInspectingClient(client)}
+                            onClick={() => {
+                              setEditingClientPhone(false);
+                              setClientPhoneError(null);
+                              setInspectingClient(client);
+                            }}
                             className="font-bold text-slate-900 dark:text-slate-100 text-sm hover:underline text-left cursor-pointer"
                           >
                             {client.fullName}
                           </button>
                           <span className="text-slate-400">·</span>
-                          <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                            +{client.phone}
-                          </span>
+                          {resolvedPhone ? (
+                            <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200 font-semibold">
+                              {formatNigerPhoneDisplay(resolvedPhone)}
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 font-medium">
+                              Numéro non renseigné
+                            </span>
+                          )}
                           {client.niameyZone && (
                             <>
                               <span className="text-slate-400">·</span>
@@ -3125,7 +3216,12 @@ export const AdminSpace: React.FC = () => {
                         </div>
                         <p className="text-slate-500 dark:text-slate-400">
                           Email : {client.syntheticEmail}{' '}
-                          {client.recoveryEmail ? `(${client.recoveryEmail})` : ''} · Inscription :{' '}
+                          {client.recoveryEmail &&
+                          client.recoveryEmail.toLowerCase() !==
+                            client.syntheticEmail.toLowerCase()
+                            ? `(${client.recoveryEmail})`
+                            : ''}{' '}
+                          · Inscription :{' '}
                           {client.createdAt
                             ? new Date(client.createdAt).toLocaleDateString('fr-FR')
                             : 'Session active'}
@@ -3145,7 +3241,7 @@ export const AdminSpace: React.FC = () => {
                               uid: client.uid,
                               role: 'client',
                               fullName: client.fullName,
-                              phone: client.phone,
+                              phone: resolvedPhone || client.phone,
                               syntheticEmail: client.syntheticEmail,
                               recoveryEmail: client.recoveryEmail,
                             })
@@ -3157,7 +3253,11 @@ export const AdminSpace: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setInspectingClient(client)}
+                          onClick={() => {
+                            setEditingClientPhone(false);
+                            setClientPhoneError(null);
+                            setInspectingClient(client);
+                          }}
                           className="min-h-[38px] px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold rounded-lg cursor-pointer whitespace-nowrap"
                         >
                           Voir profil &amp; avis
@@ -3194,9 +3294,7 @@ export const AdminSpace: React.FC = () => {
               </p>
             </div>
             <div className="flex items-center flex-wrap gap-2">
-              {(services.length < DEFAULT_SERVICES.length ||
-                serviceCategories.length < DEFAULT_SERVICE_CATEGORIES.length ||
-                services.some((s) => !s.categoryId || !s.categoryLabel)) && (
+              {services.length === 0 && serviceCategories.length === 0 && (
                 <button
                   type="button"
                   onClick={handleInitializeCollections}
@@ -3204,7 +3302,7 @@ export const AdminSpace: React.FC = () => {
                   className="min-h-[38px] px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Database className="w-4 h-4" />
-                  <span>Synchroniser catégories &amp; {DEFAULT_SERVICES.length} prestations</span>
+                  <span>Initialiser catégories &amp; {DEFAULT_SERVICES.length} prestations</span>
                 </button>
               )}
               <button
@@ -3445,7 +3543,7 @@ export const AdminSpace: React.FC = () => {
                           )}
                         </div>
                         <p className="text-slate-700 dark:text-slate-300">
-                          <strong>Client :</strong> {req.clientName} (+{req.clientPhone}) →{' '}
+                          <strong>Client :</strong> {req.clientName} ({resolveRequestClientPhoneDisplay(req, users)}) →{' '}
                           <strong>Partenaire :</strong> {req.partnerBusinessName} (+{req.partnerPhone})
                         </p>
                         <p className="text-slate-500 dark:text-slate-400 italic">
@@ -3802,17 +3900,22 @@ export const AdminSpace: React.FC = () => {
                   <select
                     value={newPartnerVerticalId}
                     onChange={(e) => setNewPartnerVerticalId(e.target.value as VerticalId)}
+                    required
                     className={inputBaseClass}
                   >
-                    {partnerModalServiceGroups.map(({ category, services: groupSvcs }) => (
-                      <optgroup key={category.id} label={category.label}>
-                        {groupSvcs.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.shortTitle}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
+                    {partnerModalServiceGroups.length === 0 ? (
+                      <option value="">Aucun service enregistré en base</option>
+                    ) : (
+                      partnerModalServiceGroups.map(({ category, services: groupSvcs }) => (
+                        <optgroup key={category.id} label={category.label}>
+                          {groupSvcs.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.shortTitle}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))
+                    )}
                   </select>
                 </div>
                 <div>
@@ -4736,9 +4839,64 @@ export const AdminSpace: React.FC = () => {
                 </div>
                 <div>
                   <p className="text-slate-500 dark:text-slate-400">Téléphone portable</p>
-                  <p className="font-mono font-bold text-slate-900 dark:text-slate-100 mt-0.5">
-                    +{inspectingClient.phone}
-                  </p>
+                  {(() => {
+                    const resolvedInspectPhone = resolveClientPhoneNumber(
+                      inspectingClient,
+                      requests
+                    );
+                    return !editingClientPhone ? (
+                      <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                        <p className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                          {resolvedInspectPhone
+                            ? formatNigerPhoneDisplay(resolvedInspectPhone)
+                            : 'Non renseigné'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClientPhoneError(null);
+                            setClientPhoneInput(resolvedInspectPhone || '');
+                            setEditingClientPhone(true);
+                          }}
+                          className="text-[11px] font-semibold text-sky-700 dark:text-sky-400 hover:underline cursor-pointer"
+                        >
+                          {resolvedInspectPhone ? 'Modifier' : 'Renseigner'}
+                        </button>
+                      </div>
+                    ) : (
+                      <form onSubmit={handleSaveClientPhoneByAdmin} className="mt-1 space-y-1.5">
+                        {clientPhoneError && (
+                          <p className="text-[11px] text-rose-600 font-medium">
+                            {clientPhoneError}
+                          </p>
+                        )}
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="tel"
+                            required
+                            value={clientPhoneInput}
+                            onChange={(e) => setClientPhoneInput(e.target.value)}
+                            placeholder="Ex: 96 11 22 33"
+                            className="flex-1 min-w-0 min-h-[34px] px-2.5 py-1 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-slate-100"
+                          />
+                          <button
+                            type="submit"
+                            disabled={savingClientPhone}
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            {savingClientPhone ? '...' : 'OK'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingClientPhone(false)}
+                            className="min-h-[34px] px-2 py-1 rounded-lg text-[11px] text-slate-500 cursor-pointer"
+                          >
+                            Annuler
+                          </button>
+                        </div>
+                      </form>
+                    );
+                  })()}
                 </div>
                 <div>
                   <p className="text-slate-500 dark:text-slate-400">Email synthétique</p>
@@ -4862,7 +5020,9 @@ export const AdminSpace: React.FC = () => {
                       uid: inspectingClient.uid,
                       role: 'client',
                       fullName: inspectingClient.fullName,
-                      phone: inspectingClient.phone,
+                      phone:
+                        resolveClientPhoneNumber(inspectingClient, requests) ||
+                        inspectingClient.phone,
                       syntheticEmail: inspectingClient.syntheticEmail,
                       recoveryEmail: inspectingClient.recoveryEmail,
                     })
@@ -5246,7 +5406,13 @@ export const AdminSpace: React.FC = () => {
                     {resetTarget.businessName || resetTarget.fullName}
                   </h3>
                   <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                    +{resetTarget.phone}
+                    {isRealNigerPhone(
+                      resetTarget.phone,
+                      resetTarget.role,
+                      resetTarget.syntheticEmail
+                    )
+                      ? formatNigerPhoneDisplay(resetTarget.phone)
+                      : 'Numéro non renseigné'}
                   </p>
                 </div>
               </div>
@@ -5263,7 +5429,9 @@ export const AdminSpace: React.FC = () => {
               <p className="text-slate-600 dark:text-slate-300">
                 Identifiant Auth actuel :{' '}
                 <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
-                  {resetTarget.syntheticEmail || `${resetTarget.phone}@bukata.app`}
+                  {resetTarget.syntheticEmail ||
+                    resetTarget.recoveryEmail ||
+                    'Non renseigné'}
                 </span>
               </p>
               <p className="text-slate-600 dark:text-slate-300">
@@ -5460,7 +5628,11 @@ export const AdminSpace: React.FC = () => {
                 {deletingClientTarget.fullName}
               </p>
               <p className="font-mono text-slate-600 dark:text-slate-300">
-                +{deletingClientTarget.phone} · {deletingClientTarget.syntheticEmail}
+                {(() => {
+                  const delPhone = resolveClientPhoneNumber(deletingClientTarget, requests);
+                  return delPhone ? formatNigerPhoneDisplay(delPhone) : 'Numéro non renseigné';
+                })()}{' '}
+                · {deletingClientTarget.syntheticEmail}
               </p>
               {deletingClientTarget.recoveryEmail && (
                 <p className="text-slate-500 dark:text-slate-400">

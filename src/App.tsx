@@ -4,6 +4,8 @@ import { Layout } from './components/Layout';
 import { MobileAppShell } from './components/mobile/MobileAppShell';
 import { RoleGuard } from './components/RoleGuard';
 import { ForcePasswordChangeGate } from './components/ForcePasswordChangeGate';
+import { ClientPhonePromptModal } from './components/ClientPhonePromptModal';
+import { ClientReviewModal } from './components/ClientReviewModal';
 import { AppStoreProvider } from './context/AppStoreContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { LanguageProvider } from './context/LanguageContext';
@@ -61,14 +63,17 @@ const AppRoutes: React.FC = () => {
   }
 
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen flex items-center justify-center bg-[#EEF2F6] text-xs text-[#64748B] font-medium">
-          Chargement de MS-Bukata...
-        </div>
-      }
-    >
-      <Routes>
+    <>
+      <ClientPhonePromptModal />
+      <ClientReviewModal />
+      <Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center bg-[#EEF2F6] text-xs text-[#64748B] font-medium">
+            Chargement de MS-Bukata...
+          </div>
+        }
+      >
+        <Routes>
         {/* Shell PWA Mobile-First principal */}
         <Route path="/" element={<MobileAppShell />} />
         <Route path="/accueil" element={<MobileAppShell />} />
@@ -147,6 +152,7 @@ const AppRoutes: React.FC = () => {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Suspense>
+    </>
   );
 };
 

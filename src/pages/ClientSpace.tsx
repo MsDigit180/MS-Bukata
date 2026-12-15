@@ -10,6 +10,7 @@ import {
   LogOut,
   MapPin,
   MessageCircle,
+  Phone,
   Send,
   ShieldCheck,
   Star,
@@ -22,11 +23,11 @@ import { CardSkeleton } from '../components/Skeleton';
 import { useAppStore } from '../context/AppStoreContext';
 import { useAuth } from '../context/AuthContext';
 import { formatCfa } from '../data/mobileCatalog';
-import { DEFAULT_SERVICES } from '../data/seedData';
 import {
   cancelRequestByClient,
   createDispute,
   createServiceRequest,
+  fetchServicesCatalogFromFirestore,
   getRequestsForUser,
   getReviewsForPartner,
   getServiceCategories,
@@ -37,6 +38,11 @@ import {
   subscribeServiceCategories,
   subscribeServices,
 } from '../services/dataService';
+import {
+  formatNigerPhoneDisplay,
+  isRealNigerPhone,
+  normalizeNigerPhone,
+} from '../services/firebaseClient';
 import {
   NIAMEY_ZONES,
   PartnerAggregatedStats,
@@ -65,7 +71,7 @@ const STATUS_BADGES: Record<RequestStatus, { label: string; className: string }>
 };
 
 export const ClientSpace: React.FC = () => {
-  const { currentUser, logout } = useAuth();
+  const { currentUser, logout, updateClientPhone } = useAuth();
   const {
     searchQuery,
     setSearchQuery,
@@ -90,9 +96,13 @@ export const ClientSpace: React.FC = () => {
   const [serviceCategories, setServiceCategories] = useState<ServiceCategory[]>(() =>
     getServiceCategories()
   );
+  const inactiveCategoryIds = useMemo(
+    () => new Set(serviceCategories.filter((c) => c.isActive === false).map((c) => c.id)),
+    [serviceCategories]
+  );
   const catalogServices = useMemo(
-    () => (services.length > 0 ? services : DEFAULT_SERVICES),
-    [services]
+    () => services.filter((svc) => !inactiveCategoryIds.has(svc.categoryId)),
+    [services, inactiveCategoryIds]
   );
   const categoriesList = useMemo(
     () => buildServiceCategoriesList(catalogServices, serviceCategories),
@@ -100,13 +110,11 @@ export const ClientSpace: React.FC = () => {
   );
 
   const [selectedVertical, setSelectedVertical] = useState<VerticalId>(
-    incomingState.targetVertical || 'it_services'
+    incomingState.targetVertical || getServices()[0]?.id || ''
   );
   const [selectedCategory, setSelectedCategory] = useState<string>(() => {
     if (!incomingState.targetVertical) return 'all';
-    const match = (getServices().length > 0 ? getServices() : DEFAULT_SERVICES).find(
-      (s) => s.id === incomingState.targetVertical
-    );
+    const match = getServices().find((s) => s.id === incomingState.targetVertical);
     return match?.categoryId || 'all';
   });
 
@@ -121,6 +129,13 @@ export const ClientSpace: React.FC = () => {
 
   const [description, setDescription] = useState(incomingState.draft || '');
   const [urgency, setUrgency] = useState<UrgencyLevel>('normale');
+  const [contactPhone, setContactPhone] = useState<string>(() =>
+    currentUser && isRealNigerPhone(currentUser.phone, currentUser.role, currentUser.syntheticEmail)
+      ? currentUser.phone
+      : ''
+  );
+  const [inlinePhoneInput, setInlinePhoneInput] = useState<string>('');
+  const [savingInlinePhone, setSavingInlinePhone] = useState<boolean>(false);
   const [niameyZone, setNiameyZone] = useState<string>(() => {
     if (selectedLocation && (NIAMEY_ZONES as readonly string[]).includes(selectedLocation)) {
       return selectedLocation;
@@ -151,6 +166,15 @@ export const ClientSpace: React.FC = () => {
       setNiameyZone(selectedLocation);
     }
   }, [selectedLocation]);
+
+  useEffect(() => {
+    if (
+      currentUser &&
+      isRealNigerPhone(currentUser.phone, currentUser.role, currentUser.syntheticEmail)
+    ) {
+      setContactPhone((prev) => prev || currentUser.phone);
+    }
+  }, [currentUser]);
 
   useEffect(() => {
     if (searchQuery.trim() && activeView !== 'nouvelle') {
@@ -187,6 +211,15 @@ export const ClientSpace: React.FC = () => {
       });
     }
 
+    if (getServices().length === 0) {
+      fetchServicesCatalogFromFirestore()
+        .then((res) => {
+          setServices(res.services);
+          setServiceCategories(res.categories);
+        })
+        .catch(() => {});
+    }
+
     const handler = () => loadData();
     window.addEventListener('bukata-db-updated', handler);
     return () => {
@@ -198,6 +231,16 @@ export const ClientSpace: React.FC = () => {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedVertical, currentUser, statusFilter]);
+
+  useEffect(() => {
+    if (catalogServices.length === 0) {
+      if (selectedVertical) setSelectedVertical('');
+      return;
+    }
+    if (!catalogServices.some((s) => s.id === selectedVertical)) {
+      setSelectedVertical(catalogServices[0].id);
+    }
+  }, [catalogServices, selectedVertical]);
 
   const filteredCatalogServices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -262,6 +305,14 @@ export const ClientSpace: React.FC = () => {
       return;
     }
 
+    if (!activeService) {
+      setFeedbackBanner({
+        type: 'error',
+        text: 'Aucun service disponible dans la base de données pour le moment.',
+      });
+      return;
+    }
+
     if (!selectedPartner) {
       setFeedbackBanner({
         type: 'error',
@@ -270,9 +321,39 @@ export const ClientSpace: React.FC = () => {
       return;
     }
 
+    const normContact = normalizeNigerPhone(contactPhone);
+    const hasValidContact = isRealNigerPhone(normContact, currentUser.role);
+    const hasProfilePhone = isRealNigerPhone(
+      currentUser.phone,
+      currentUser.role,
+      currentUser.syntheticEmail
+    );
+    const effectivePhone = hasValidContact
+      ? normContact
+      : hasProfilePhone
+      ? normalizeNigerPhone(currentUser.phone)
+      : '';
+
+    if (!effectivePhone) {
+      setFeedbackBanner({
+        type: 'error',
+        text: 'Veuillez saisir un numéro de téléphone nigérien valide (+227, 8 chiffres) pour que le prestataire puisse vous contacter.',
+      });
+      return;
+    }
+
     try {
+      let syncedClient = { ...currentUser, phone: effectivePhone };
+      if (!hasProfilePhone || effectivePhone !== normalizeNigerPhone(currentUser.phone)) {
+        try {
+          syncedClient = await updateClientPhone(effectivePhone);
+        } catch {
+          // Continuer la création de demande avec le numéro saisi
+        }
+      }
+
       const created = await createServiceRequest({
-        client: currentUser,
+        client: syncedClient,
         partnerId: selectedPartner.uid,
         verticalId: selectedVertical,
         description,
@@ -445,6 +526,63 @@ export const ClientSpace: React.FC = () => {
             Mes demandes ({myRequests.length})
           </button>
         </div>
+
+        {/* Alerte si le client Google n'a pas encore enregistré son numéro +227 */}
+        {currentUser &&
+          currentUser.role === 'client' &&
+          !isRealNigerPhone(currentUser.phone, currentUser.role, currentUser.syntheticEmail) && (
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 text-xs text-amber-900">
+                <Phone className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Numéro de téléphone manquant sur votre profil</p>
+                  <p className="text-[11px] text-amber-800 mt-0.5">
+                    Ajoutez votre numéro nigérien (+227) pour qu’il apparaisse auprès des prestataires et de l’administrateur.
+                  </p>
+                </div>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setFeedbackBanner(null);
+                  setSavingInlinePhone(true);
+                  try {
+                    const updated = await updateClientPhone(inlinePhoneInput);
+                    setContactPhone(updated.phone);
+                    setInlinePhoneInput('');
+                    setFeedbackBanner({
+                      type: 'success',
+                      text: `Numéro ${formatNigerPhoneDisplay(updated.phone)} enregistré sur votre profil.`,
+                    });
+                  } catch (err) {
+                    setFeedbackBanner({
+                      type: 'error',
+                      text: err instanceof Error ? err.message : 'Numéro invalide.',
+                    });
+                  } finally {
+                    setSavingInlinePhone(false);
+                  }
+                }}
+                className="flex items-center gap-2 shrink-0"
+              >
+                <input
+                  type="tel"
+                  required
+                  value={inlinePhoneInput}
+                  onChange={(e) => setInlinePhoneInput(e.target.value)}
+                  placeholder="96 11 22 33"
+                  className="w-36 min-h-[38px] px-3 py-1.5 text-xs font-mono bg-white border border-amber-300 rounded-xl text-[#1E293B] focus:outline-none focus:border-[#0C74C9]"
+                />
+                <button
+                  type="submit"
+                  disabled={savingInlinePhone}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  {savingInlinePhone ? 'Enreg...' : 'Enregistrer'}
+                </button>
+              </form>
+            </div>
+          )}
 
         {/* Feedback Banner */}
         {feedbackBanner && (
@@ -631,9 +769,9 @@ export const ClientSpace: React.FC = () => {
                         <div className="px-2.5 sm:px-3 pb-2.5 sm:pb-3 pt-1.5 flex items-end justify-between gap-2">
                           <div className="min-w-0">
                             <div className="text-[13px] sm:text-sm font-bold text-[#0C74C9] tabular-nums leading-tight truncate">
-                              {visualItem
+                              {visualItem && visualItem.priceFcfa > 0
                                 ? formatCfa(visualItem.priceFcfa)
-                                : service.billingModelLabel}
+                                : service.billingModelLabel || 'Sur devis'}
                             </div>
                             <div className="text-[10px] sm:text-[11px] text-[#64748B] truncate">
                               {visualItem ? visualItem.unitLabel : service.settlementCycleLabel}
@@ -885,6 +1023,23 @@ export const ClientSpace: React.FC = () => {
                           {level}
                         </button>
                       ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#1E293B] mb-1.5">
+                      Téléphone de contact (+227) *
+                    </label>
+                    <div className="relative">
+                      <Phone className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3.5" />
+                      <input
+                        type="tel"
+                        required
+                        value={contactPhone}
+                        onChange={(e) => setContactPhone(e.target.value)}
+                        placeholder="Ex: 96 11 22 33"
+                        className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm border border-slate-200 rounded-xl bg-[#F2F6FA] text-[#1E293B] font-mono focus:outline-none focus:bg-white focus:border-[#0C74C9]"
+                      />
                     </div>
                   </div>
 

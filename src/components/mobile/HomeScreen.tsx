@@ -7,12 +7,12 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStoreContext';
 import {
-  MOBILE_CATEGORIES,
   MobileServiceItem,
   PROMO_BANNERS,
   PromoBannerItem,
   formatCfa,
 } from '../../data/mobileCatalog';
+import { mapFirestoreCategoryToVisualId } from '../../utils/serviceCatalog';
 import { CategoryIllustration, ServiceVisual } from '../ServiceVisual';
 
 export const HomeScreen: React.FC = () => {
@@ -21,6 +21,8 @@ export const HomeScreen: React.FC = () => {
     setSearchQuery,
     selectedCategoryId,
     setSelectedCategoryId,
+    serviceCategoriesList,
+    catalogLoaded,
     servicesCatalog,
     setSelectedServiceDetail,
     addToCart,
@@ -52,11 +54,19 @@ export const HomeScreen: React.FC = () => {
     return map;
   }, [cart]);
 
+  const availableCategories = useMemo(
+    () =>
+      serviceCategoriesList.filter((cat) =>
+        servicesCatalog.some((s) => (s.firestoreCategoryId || s.categoryId) === cat.id)
+      ),
+    [serviceCategoriesList, servicesCatalog]
+  );
+
   const filteredServices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return servicesCatalog.filter((svc) => {
-      const catOk =
-        selectedCategoryId === 'all' || svc.categoryId === selectedCategoryId;
+      const catKey = svc.firestoreCategoryId || svc.categoryId;
+      const catOk = selectedCategoryId === 'all' || catKey === selectedCategoryId;
       if (!catOk) return false;
       if (!q) return true;
       return (
@@ -89,9 +99,9 @@ export const HomeScreen: React.FC = () => {
     return filteredServices.slice(0, 8);
   }, [filteredServices, showAllServices, searchQuery, selectedCategoryId]);
 
-  const activeCategoryObj = MOBILE_CATEGORIES.find((c) => c.id === selectedCategoryId);
+  const activeCategoryObj = availableCategories.find((c) => c.id === selectedCategoryId);
 
-  const handleCategoryClick = (catId: (typeof MOBILE_CATEGORIES)[number]['id']) => {
+  const handleCategoryClick = (catId: string) => {
     if (selectedCategoryId === catId) {
       setSelectedCategoryId('all');
     } else {
@@ -105,7 +115,12 @@ export const HomeScreen: React.FC = () => {
     if (banner.targetCategory === 'offres') {
       setActiveTab('offres');
     } else if (banner.targetCategory) {
-      setSelectedCategoryId(banner.targetCategory);
+      const match = availableCategories.find(
+        (c) =>
+          c.id === banner.targetCategory ||
+          mapFirestoreCategoryToVisualId(c.id) === banner.targetCategory
+      );
+      setSelectedCategoryId(match ? match.id : 'all');
       setShowAllServices(true);
       allServicesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
@@ -220,7 +235,7 @@ export const HomeScreen: React.FC = () => {
         <div className="px-2.5 sm:px-3 pb-2.5 sm:pb-3 pt-1.5 flex items-end justify-between gap-2">
           <div className="min-w-0">
             <div className="text-[13px] sm:text-sm font-bold text-[#0C74C9] tabular-nums leading-tight truncate">
-              {formatCfa(svc.priceFcfa)}
+              {svc.priceFcfa > 0 ? formatCfa(svc.priceFcfa) : 'Sur devis'}
             </div>
             <div className="text-[10px] sm:text-[11px] text-[#64748B] truncate">
               {svc.unitLabel}
@@ -291,105 +306,112 @@ export const HomeScreen: React.FC = () => {
         </section>
 
         {/* Section « Toutes les catégories » */}
-        <section className="space-y-3 sm:space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-[15px] sm:text-lg font-bold text-[#1E293B]">
-              Toutes les catégories
-            </h2>
-            <button
-              type="button"
-              onClick={() => setShowAllCategoriesGrid(!showAllCategoriesGrid)}
-              className="text-xs sm:text-sm font-semibold text-[#0C74C9] hover:underline cursor-pointer"
-            >
-              {showAllCategoriesGrid ? 'Réduire' : 'Voir tout'}
-            </button>
-          </div>
+        {availableCategories.length > 0 && (
+          <section className="space-y-3 sm:space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-[15px] sm:text-lg font-bold text-[#1E293B]">
+                Toutes les catégories
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowAllCategoriesGrid(!showAllCategoriesGrid)}
+                className="text-xs sm:text-sm font-semibold text-[#0C74C9] hover:underline cursor-pointer"
+              >
+                {showAllCategoriesGrid ? 'Réduire' : 'Voir tout'}
+              </button>
+            </div>
 
-          <div className="grid grid-cols-3 min-[380px]:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2 min-[380px]:gap-2.5 sm:gap-3 lg:gap-4">
-            {MOBILE_CATEGORIES.map((cat) => {
-              const isSelected = selectedCategoryId === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => handleCategoryClick(cat.id)}
-                  className="flex flex-col items-center gap-1.5 group cursor-pointer focus:outline-none min-w-0"
-                >
-                  <div
-                    className={`w-full aspect-square rounded-2xl flex items-center justify-center p-2 sm:p-3 transition-all relative ${
-                      isSelected
-                        ? 'bg-[#E5F2FC] ring-2 ring-[#0C74C9]'
-                        : 'bg-[#F2F6FA] group-hover:bg-[#E7F0F9]'
-                    }`}
-                  >
-                    <CategoryIllustration
-                      categoryId={cat.id}
-                      className="w-9 h-9 min-[380px]:w-10 min-[380px]:h-10 sm:w-11 sm:h-11"
-                    />
-                    {isSelected && (
-                      <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#0C74C9] text-white flex items-center justify-center">
-                        <Check className="w-2.5 h-2.5 stroke-[3]" />
-                      </span>
-                    )}
-                  </div>
-                  <span
-                    className={`text-[11px] sm:text-xs text-center leading-tight line-clamp-2 w-full break-words ${
-                      isSelected ? 'font-bold text-[#0C74C9]' : 'font-medium text-[#1E293B]'
-                    }`}
-                  >
-                    {cat.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {showAllCategoriesGrid && (
-            <div className="bg-[#F2F6FA] rounded-2xl p-3 sm:p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs sm:text-sm font-bold text-[#1E293B]">
-                  Détail des 8 catégories à Niamey
-                </span>
-                {selectedCategoryId !== 'all' && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCategoryId('all')}
-                    className="text-xs font-semibold text-[#0C74C9] hover:underline cursor-pointer"
-                  >
-                    Tout afficher
-                  </button>
-                )}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                {MOBILE_CATEGORIES.map((cat) => (
+            <div className="grid grid-cols-3 min-[380px]:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2 min-[380px]:gap-2.5 sm:gap-3 lg:gap-4">
+              {availableCategories.map((cat) => {
+                const isSelected = selectedCategoryId === cat.id;
+                const visualCatId = mapFirestoreCategoryToVisualId(cat.id);
+                return (
                   <button
                     key={cat.id}
                     type="button"
-                    onClick={() => {
-                      setSelectedCategoryId(cat.id);
-                      setShowAllCategoriesGrid(false);
-                      allServicesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }}
-                    className="w-full text-left bg-white rounded-xl p-2.5 sm:p-3 flex items-center gap-2.5 hover:bg-slate-50 transition-colors cursor-pointer"
+                    onClick={() => handleCategoryClick(cat.id)}
+                    className="flex flex-col items-center gap-1.5 group cursor-pointer focus:outline-none min-w-0"
                   >
-                    <CategoryIllustration categoryId={cat.id} className="w-9 h-9 shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-bold text-[#1E293B] truncate">
-                        {cat.label}
-                      </div>
-                      <div className="text-[11px] text-[#64748B] line-clamp-1">
-                        {cat.description}
-                      </div>
+                    <div
+                      className={`w-full aspect-square rounded-2xl flex items-center justify-center p-2 sm:p-3 transition-all relative ${
+                        isSelected
+                          ? 'bg-[#E5F2FC] ring-2 ring-[#0C74C9]'
+                          : 'bg-[#F2F6FA] group-hover:bg-[#E7F0F9]'
+                      }`}
+                    >
+                      <CategoryIllustration
+                        categoryId={visualCatId}
+                        className="w-9 h-9 min-[380px]:w-10 min-[380px]:h-10 sm:w-11 sm:h-11"
+                      />
+                      {isSelected && (
+                        <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#0C74C9] text-white flex items-center justify-center">
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </span>
+                      )}
                     </div>
+                    <span
+                      className={`text-[11px] sm:text-xs text-center leading-tight line-clamp-2 w-full break-words ${
+                        isSelected ? 'font-bold text-[#0C74C9]' : 'font-medium text-[#1E293B]'
+                      }`}
+                    >
+                      {cat.label}
+                    </span>
                   </button>
-                ))}
-              </div>
+                );
+              })}
             </div>
-          )}
-        </section>
+
+            {showAllCategoriesGrid && (
+              <div className="bg-[#F2F6FA] rounded-2xl p-3 sm:p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs sm:text-sm font-bold text-[#1E293B]">
+                    Détail des {availableCategories.length} catégorie
+                    {availableCategories.length > 1 ? 's' : ''} à Niamey
+                  </span>
+                  {selectedCategoryId !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCategoryId('all')}
+                      className="text-xs font-semibold text-[#0C74C9] hover:underline cursor-pointer"
+                    >
+                      Tout afficher
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {availableCategories.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategoryId(cat.id);
+                        setShowAllCategoriesGrid(false);
+                        allServicesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
+                      className="w-full text-left bg-white rounded-xl p-2.5 sm:p-3 flex items-center gap-2.5 hover:bg-slate-50 transition-colors cursor-pointer"
+                    >
+                      <CategoryIllustration
+                        categoryId={mapFirestoreCategoryToVisualId(cat.id)}
+                        className="w-9 h-9 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold text-[#1E293B] truncate">
+                          {cat.label}
+                        </div>
+                        <div className="text-[11px] text-[#64748B] line-clamp-1">
+                          {cat.description}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Section « Services populaires » */}
-        {!searchQuery.trim() && selectedCategoryId === 'all' && (
+        {!searchQuery.trim() && selectedCategoryId === 'all' && allPopularServices.length > 0 && (
           <section className="space-y-3 sm:space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-[15px] sm:text-lg font-bold text-[#1E293B]">
@@ -441,33 +463,54 @@ export const HomeScreen: React.FC = () => {
                 </button>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => setShowAllServices(!showAllServices)}
-              className="text-xs sm:text-sm font-semibold text-[#0C74C9] hover:underline shrink-0 cursor-pointer"
-            >
-              {showAllServices ? 'Afficher moins' : 'Voir tout'}
-            </button>
-          </div>
-
-          {displayedServices.length === 0 ? (
-            <div className="bg-[#F2F6FA] rounded-2xl p-8 sm:p-10 text-center space-y-3">
-              <p className="text-sm sm:text-base font-bold text-[#1E293B]">
-                Aucun service trouvé
-              </p>
-              <p className="text-xs sm:text-sm text-[#64748B]">
-                Essayez un autre mot-clé ou affichez toutes les catégories.
-              </p>
+            {filteredServices.length > 8 && (
               <button
                 type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setSelectedCategoryId('all');
-                }}
-                className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-semibold cursor-pointer"
+                onClick={() => setShowAllServices(!showAllServices)}
+                className="text-xs sm:text-sm font-semibold text-[#0C74C9] hover:underline shrink-0 cursor-pointer"
               >
-                Tout afficher
+                {showAllServices ? 'Afficher moins' : 'Voir tout'}
               </button>
+            )}
+          </div>
+
+          {!catalogLoaded && servicesCatalog.length === 0 ? (
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-5">
+              {Array.from({ length: 4 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="bg-white rounded-2xl border border-slate-100 p-3 space-y-3 animate-pulse"
+                >
+                  <div className="aspect-[4/3] w-full rounded-xl bg-slate-100" />
+                  <div className="h-4 w-3/4 rounded bg-slate-100" />
+                  <div className="h-4 w-1/2 rounded bg-slate-100" />
+                </div>
+              ))}
+            </div>
+          ) : displayedServices.length === 0 ? (
+            <div className="bg-[#F2F6FA] rounded-2xl p-8 sm:p-10 text-center space-y-3">
+              <p className="text-sm sm:text-base font-bold text-[#1E293B]">
+                {servicesCatalog.length === 0
+                  ? 'Aucun service enregistré dans la base de données'
+                  : 'Aucun service trouvé'}
+              </p>
+              <p className="text-xs sm:text-sm text-[#64748B]">
+                {servicesCatalog.length === 0
+                  ? 'Les services ajoutés dans la base de données s’afficheront ici automatiquement.'
+                  : 'Essayez un autre mot-clé ou affichez toutes les catégories.'}
+              </p>
+              {(selectedCategoryId !== 'all' || searchQuery.trim()) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSelectedCategoryId('all');
+                  }}
+                  className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0C74C9] hover:bg-[#0072CE] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Tout afficher
+                </button>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-5">

@@ -12,7 +12,6 @@ import {
   Star,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { DEFAULT_SERVICES } from '../data/seedData';
 import {
   getReviewsForPartner,
   getServiceCategories,
@@ -73,9 +72,14 @@ export const PublicHomePage: React.FC = () => {
     };
   }, []);
 
+  const inactiveCategoryIds = useMemo(
+    () => new Set(serviceCategories.filter((c) => c.isActive === false).map((c) => c.id)),
+    [serviceCategories]
+  );
+
   const catalogServices = useMemo(
-    () => (services.length > 0 ? services : DEFAULT_SERVICES),
-    [services]
+    () => services.filter((svc) => !inactiveCategoryIds.has(svc.categoryId)),
+    [services, inactiveCategoryIds]
   );
 
   const categoriesList = useMemo(

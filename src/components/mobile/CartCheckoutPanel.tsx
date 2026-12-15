@@ -13,6 +13,7 @@ import {
 import { useAppStore } from '../../context/AppStoreContext';
 import { useAuth } from '../../context/AuthContext';
 import { formatCfa } from '../../data/mobileCatalog';
+import { isRealNigerPhone, normalizeNigerPhone } from '../../services/firebaseClient';
 import { NIAMEY_ZONES, UrgencyLevel } from '../../types/models';
 import { ServiceVisual } from '../ServiceVisual';
 
@@ -72,8 +73,8 @@ export const CartCheckoutPanel: React.FC<CartCheckoutPanelProps> = ({
   useEffect(() => {
     if (
       isAuthenticated &&
-      currentUser?.phone &&
-      currentUser.phone !== '22790000000' &&
+      currentUser &&
+      isRealNigerPhone(currentUser.phone, currentUser.role, currentUser.syntheticEmail) &&
       !contactPhone
     ) {
       setContactPhone(currentUser.phone);
@@ -101,13 +102,20 @@ export const CartCheckoutPanel: React.FC<CartCheckoutPanelProps> = ({
       return;
     }
     if (cart.length === 0) return;
+    const normContact = normalizeNigerPhone(contactPhone);
+    if (!isRealNigerPhone(normContact, currentUser?.role)) {
+      setCheckoutError(
+        'Veuillez saisir un numéro de téléphone nigérien valide à 8 chiffres (ex: 96 11 22 33).'
+      );
+      return;
+    }
     setSubmitting(true);
     try {
       await placeBooking({
         location: zone,
         urgency,
         note,
-        contactPhone: contactPhone || currentUser?.phone || '+227 96 00 00 00',
+        contactPhone: normContact,
       });
       setNote('');
       onBookingCompleted?.();
@@ -187,7 +195,7 @@ export const CartCheckoutPanel: React.FC<CartCheckoutPanelProps> = ({
                     {svc.title}
                   </h3>
                   <div className="text-xs sm:text-sm font-bold text-[#0C74C9] tabular-nums">
-                    {formatCfa(svc.priceFcfa * item.quantity)}
+                    {svc.priceFcfa > 0 ? formatCfa(svc.priceFcfa * item.quantity) : 'Sur devis'}
                   </div>
                 </div>
 

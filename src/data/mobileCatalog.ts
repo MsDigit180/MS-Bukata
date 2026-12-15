@@ -133,6 +133,7 @@ export interface MobileServiceItem {
   id: string;
   verticalId: string;
   categoryId: MobileCategoryId;
+  firestoreCategoryId?: string;
   categoryLabel: string;
   title: string;
   priceFcfa: number;

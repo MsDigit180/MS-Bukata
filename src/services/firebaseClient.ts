@@ -122,6 +122,9 @@ export async function testConnection(): Promise<boolean> {
   }
 }
 
+export const ADMIN_SUPPORT_PHONE = '22790000000';
+export const UNSET_PHONE_PLACEHOLDER = 'non_renseigne';
+
 /**
  * Normalise un numéro de téléphone nigérien au format 227XXXXXXXX
  */
@@ -140,10 +143,50 @@ export function normalizeNigerPhone(rawInput: string): string {
 }
 
 /**
+ * Extrait le numéro de téléphone depuis un e-mail synthétique @bukata.app (ex: 22796112233@bukata.app).
+ */
+export function extractPhoneFromSyntheticEmail(email?: string | null): string | null {
+  if (!email) return null;
+  const match = email.trim().toLowerCase().match(/^(\d{8,15})@bukata\.app$/);
+  if (!match) return null;
+  const norm = normalizeNigerPhone(match[1]);
+  if (norm.length < 11) return null;
+  return norm;
+}
+
+/**
+ * Vérifie si un numéro correspond à un vrai numéro nigérien (et non au numéro par défaut de l'admin ou au marqueur non renseigné).
+ */
+export function isRealNigerPhone(
+  phone?: string | null,
+  role?: string,
+  syntheticEmail?: string | null
+): boolean {
+  if (!phone) return false;
+  const trimmed = phone.trim().toLowerCase();
+  if (!trimmed || trimmed === UNSET_PHONE_PLACEHOLDER) return false;
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length < 8) return false;
+  const norm = normalizeNigerPhone(digits);
+  if (norm.length < 11) return false;
+  if (role !== 'admin' && norm === ADMIN_SUPPORT_PHONE) {
+    return syntheticEmail?.trim().toLowerCase() === `${ADMIN_SUPPORT_PHONE}@bukata.app`;
+  }
+  return true;
+}
+
+/**
  * Formate un numéro 227XXXXXXXX en affichage lisible : +227 96 11 22 33
  */
 export function formatNigerPhoneDisplay(phone: string): string {
-  const norm = normalizeNigerPhone(phone);
+  if (!phone || phone.trim().toLowerCase() === UNSET_PHONE_PLACEHOLDER) {
+    return 'Non renseigné';
+  }
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 8) {
+    return 'Non renseigné';
+  }
+  const norm = normalizeNigerPhone(digits);
   const local = norm.startsWith('227') ? norm.slice(3) : norm;
   if (local.length === 8) {
     return `+227 ${local.slice(0, 2)} ${local.slice(2, 4)} ${local.slice(4, 6)} ${local.slice(6, 8)}`;

@@ -22,9 +22,12 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { DEFAULT_SERVICES } from '../data/seedData';
-import { fetchServicesCatalogFromFirestore, getServices } from '../services/dataService';
-import { normalizeNigerPhone } from '../services/firebaseClient';
+import {
+  fetchServicesCatalogFromFirestore,
+  getServices,
+  subscribeServices,
+} from '../services/dataService';
+import { isRealNigerPhone, normalizeNigerPhone } from '../services/firebaseClient';
 import { NIAMEY_ZONES, ServiceVertical, UserProfile, VerticalId } from '../types/models';
 
 export const LoginPage: React.FC = () => {
@@ -67,14 +70,10 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [businessName, setBusinessName] = useState('');
-  const [servicesList, setServicesList] = useState<ServiceVertical[]>(() => {
-    const loaded = getServices();
-    return loaded.length > 0 ? loaded : DEFAULT_SERVICES;
-  });
-  const [verticalId, setVerticalId] = useState<VerticalId>(() => {
-    const loaded = getServices();
-    return (loaded[0]?.id || DEFAULT_SERVICES[0]?.id || 'it_services') as VerticalId;
-  });
+  const [servicesList, setServicesList] = useState<ServiceVertical[]>(() => getServices());
+  const [verticalId, setVerticalId] = useState<VerticalId>(
+    () => (getServices()[0]?.id || '') as VerticalId
+  );
   const [indicativePriceLabel, setIndicativePriceLabel] = useState('');
   const [bio, setBio] = useState('');
   const [recoveryEmail, setRecoveryEmail] = useState('');
@@ -103,18 +102,23 @@ export const LoginPage: React.FC = () => {
     accountType === 'partner';
 
   useEffect(() => {
+    const unsub = subscribeServices((services) => {
+      setServicesList(services);
+      setVerticalId((prev) =>
+        services.some((s) => s.id === prev) ? prev : ((services[0]?.id || '') as VerticalId)
+      );
+    });
     if (mode === 'register' && accountType === 'partner') {
       fetchServicesCatalogFromFirestore()
         .then(({ services }) => {
-          if (services.length > 0) {
-            setServicesList(services);
-            setVerticalId((prev) =>
-              services.some((s) => s.id === prev) ? prev : services[0].id
-            );
-          }
+          setServicesList(services);
+          setVerticalId((prev) =>
+            services.some((s) => s.id === prev) ? prev : ((services[0]?.id || '') as VerticalId)
+          );
         })
         .catch(() => {});
     }
+    return () => unsub();
   }, [mode, accountType]);
 
   useEffect(() => {
@@ -126,7 +130,7 @@ export const LoginPage: React.FC = () => {
           : currentUser.niameyZone || 'Plateau (Commune I)'
       );
       setRecoveryEmail((prev) => prev || currentUser.recoveryEmail || '');
-      if (currentUser.phone && currentUser.phone !== '22790000000') {
+      if (isRealNigerPhone(currentUser.phone, currentUser.role, currentUser.syntheticEmail)) {
         setPhone((prev) => prev || currentUser.phone);
       }
     }
@@ -201,7 +205,8 @@ export const LoginPage: React.FC = () => {
         }
         const effectivePhone =
           phone.trim() ||
-          (isUpgradingClient && currentUser?.phone !== '22790000000'
+          (isUpgradingClient &&
+          isRealNigerPhone(currentUser?.phone, currentUser?.role, currentUser?.syntheticEmail)
             ? currentUser?.phone || ''
             : '');
         const normPhone = normalizeNigerPhone(effectivePhone);
@@ -281,7 +286,8 @@ export const LoginPage: React.FC = () => {
         }
         const effectivePhone =
           phone.trim() ||
-          (isUpgradingClient && currentUser?.phone !== '22790000000'
+          (isUpgradingClient &&
+          isRealNigerPhone(currentUser?.phone, currentUser?.role, currentUser?.syntheticEmail)
             ? currentUser?.phone || ''
             : '');
         const normPhone = normalizeNigerPhone(effectivePhone);
@@ -320,7 +326,21 @@ export const LoginPage: React.FC = () => {
         return;
       }
 
-      const user = await loginWithGoogle();
+      const optionalPhone =
+        phone.trim() &&
+        !phone.includes('@') &&
+        isRealNigerPhone(normalizeNigerPhone(phone), 'client')
+          ? normalizeNigerPhone(phone)
+          : undefined;
+      const user = await loginWithGoogle(
+        optionalPhone || (mode === 'register' && (fullName.trim() || niameyZone.trim()))
+          ? {
+              ...(optionalPhone ? { phone: optionalPhone } : {}),
+              ...(mode === 'register' && fullName.trim() ? { fullName: fullName.trim() } : {}),
+              ...(mode === 'register' && niameyZone.trim() ? { niameyZone: niameyZone.trim() } : {}),
+            }
+          : undefined
+      );
       if (user) {
         routeByUserRole(user);
       }
@@ -709,14 +729,21 @@ export const LoginPage: React.FC = () => {
                           required
                           value={verticalId}
                           onChange={(e) => setVerticalId(e.target.value as VerticalId)}
-                          className="w-full min-h-[42px] px-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
+                          disabled={servicesList.length === 0}
+                          className="w-full min-h-[42px] px-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors disabled:opacity-60"
                         >
-                          {servicesList.map((srv) => (
-                            <option key={srv.id} value={srv.id}>
-                              {srv.title || srv.shortTitle}
-                              {srv.categoryLabel ? ` · ${srv.categoryLabel}` : ''}
+                          {servicesList.length === 0 ? (
+                            <option value="">
+                              Aucun service disponible dans la base de données
                             </option>
-                          ))}
+                          ) : (
+                            servicesList.map((srv) => (
+                              <option key={srv.id} value={srv.id}>
+                                {srv.title || srv.shortTitle}
+                                {srv.categoryLabel ? ` · ${srv.categoryLabel}` : ''}
+                              </option>
+                            ))
+                          )}
                         </select>
                       </div>
                     </>

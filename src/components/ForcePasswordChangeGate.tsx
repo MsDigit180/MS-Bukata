@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, KeyRound, Lock, LogOut, ShieldAlert } from 'lucide-react';
 import { useAppStore } from '../context/AppStoreContext';
 import { useAuth } from '../context/AuthContext';
-import { formatNigerPhoneDisplay } from '../services/firebaseClient';
+import { formatNigerPhoneDisplay, isRealNigerPhone } from '../services/firebaseClient';
 import { UserRole } from '../types/models';
 
 function getDashboardPathForRole(role: UserRole): string {
@@ -151,10 +151,13 @@ export const ForcePasswordChangeGate: React.FC = () => {
     navigate('/connexion', { replace: true });
   };
 
-  const displayIdentifier =
-    targetPhone && targetPhone !== '22790000000'
-      ? formatNigerPhoneDisplay(targetPhone)
-      : targetRecoveryEmail || targetSyntheticEmail;
+  const displayIdentifier = isRealNigerPhone(
+    targetPhone,
+    targetRole,
+    targetSyntheticEmail
+  )
+    ? formatNigerPhoneDisplay(targetPhone)
+    : targetRecoveryEmail || targetSyntheticEmail;
 
   return (
     <div

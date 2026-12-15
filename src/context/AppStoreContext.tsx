@@ -1,22 +1,47 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import {
   DEMO_OFFERS,
   DemoOffer,
   MOBILE_SERVICES,
-  MobileCategoryId,
   MobileServiceItem,
 } from '../data/mobileCatalog';
 import {
   createServiceRequest,
+  fetchServicesCatalogFromFirestore,
   getNotificationsForUser,
+  getRequestsForUser,
   getReviewsForPartner,
+  getServiceCategories,
+  getServices,
   getVisiblePartnersForClient,
   markAllNotificationsRead,
   markNotificationRead,
+  submitClientReview,
   subscribeNotificationsForUser,
+  subscribePartners,
+  subscribeRequestsForUser,
+  subscribeServiceCategories,
+  subscribeServices,
 } from '../services/dataService';
-import { AppNotification, NIAMEY_ZONES, UrgencyLevel } from '../types/models';
+import {
+  isRealNigerPhone,
+  normalizeNigerPhone,
+} from '../services/firebaseClient';
+import {
+  AppNotification,
+  NIAMEY_ZONES,
+  PartnerProfile,
+  ServiceCategory,
+  ServiceCategoryMeta,
+  ServiceRequest,
+  ServiceVertical,
+  UrgencyLevel,
+} from '../types/models';
+import {
+  buildServiceCategoriesList,
+  mapFirestoreCategoryToVisualId,
+} from '../utils/serviceCatalog';
 
 export type AppTab = 'accueil' | 'reservations' | 'offres';
 export type BookingsSubTab = 'panier' | 'historique';
@@ -57,12 +82,15 @@ export interface LocalBooking {
   discountFcfa: number;
   totalFcfa: number;
   couponCode?: string;
+  firestoreRequestId?: string;
   rating?: number;
   reviewComment?: string;
 }
 
 export interface AppLocalNotification {
   id: string;
+  requestId?: string;
+  senderId?: string;
   title: string;
   message: string;
   createdAt: string;
@@ -97,11 +125,13 @@ interface AppStoreContextValue {
 
   searchQuery: string;
   setSearchQuery: (q: string) => void;
-  selectedCategoryId: MobileCategoryId | 'all';
-  setSelectedCategoryId: (cat: MobileCategoryId | 'all') => void;
+  selectedCategoryId: string;
+  setSelectedCategoryId: (cat: string) => void;
   showAllCategoriesGrid: boolean;
   setShowAllCategoriesGrid: (v: boolean) => void;
 
+  serviceCategoriesList: ServiceCategoryMeta[];
+  catalogLoaded: boolean;
   servicesCatalog: MobileServiceItem[];
   selectedServiceDetail: MobileServiceItem | null;
   setSelectedServiceDetail: (svc: MobileServiceItem | null) => void;
@@ -137,6 +167,12 @@ interface AppStoreContextValue {
 
   toastMessage: string | null;
   showToast: (msg: string) => void;
+
+  clientRequests: ServiceRequest[];
+  reviewTargetRequest: ServiceRequest | null;
+  reviewSourceNotifId: string | null;
+  openReviewModalForRequest: (requestId: string, notifId?: string) => void;
+  closeReviewModal: () => void;
 }
 
 const AppStoreContext = createContext<AppStoreContextValue | undefined>(undefined);
@@ -165,7 +201,7 @@ const INITIAL_NOTIFICATIONS: AppLocalNotification[] = [
 ];
 
 export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { currentUser, firebaseUser } = useAuth();
+  const { currentUser, firebaseUser, updateClientPhone } = useAuth();
 
   const [activeTab, setActiveTab] = useState<AppTab>('accueil');
   const [bookingsSubTab, setBookingsSubTab] = useState<BookingsSubTab>('panier');
@@ -195,9 +231,18 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [firestoreNotifs, setFirestoreNotifs] = useState<AppNotification[]>([]);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategoryId, setSelectedCategoryId] = useState<MobileCategoryId | 'all'>('all');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [showAllCategoriesGrid, setShowAllCategoriesGrid] = useState(false);
   const [selectedServiceDetail, setSelectedServiceDetail] = useState<MobileServiceItem | null>(null);
+
+  const [firestoreServices, setFirestoreServices] = useState<ServiceVertical[]>(() => getServices());
+  const [firestoreCategories, setFirestoreCategories] = useState<ServiceCategory[]>(() =>
+    getServiceCategories()
+  );
+  const [firestorePartners, setFirestorePartners] = useState<PartnerProfile[]>(() =>
+    getVisiblePartnersForClient()
+  );
+  const [catalogLoaded, setCatalogLoaded] = useState<boolean>(() => getServices().length > 0);
 
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
@@ -229,6 +274,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [appliedCoupon, setAppliedCoupon] = useState<DemoOffer | null>(null);
   const [showDemoOffers, setShowDemoOffers] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [clientRequests, setClientRequests] = useState<ServiceRequest[]>([]);
+  const [reviewTargetRequest, setReviewTargetRequest] = useState<ServiceRequest | null>(null);
+  const [reviewSourceNotifId, setReviewSourceNotifId] = useState<string | null>(null);
+  const knownClientNotifIdsRef = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_CART_KEY, JSON.stringify(cart));
@@ -247,13 +296,114 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [localNotifs]);
 
   useEffect(() => {
+    let active = true;
+    fetchServicesCatalogFromFirestore()
+      .then((res) => {
+        if (!active) return;
+        setFirestoreCategories(res.categories);
+        setFirestoreServices(res.services);
+        setFirestorePartners(res.partners);
+      })
+      .catch(() => {
+        // Fallback géré par les abonnements temps réel ci-dessous
+      })
+      .finally(() => {
+        if (active) setCatalogLoaded(true);
+      });
+
+    const unsubServices = subscribeServices((list) => {
+      setFirestoreServices(list);
+      setCatalogLoaded(true);
+    });
+    const unsubCategories = subscribeServiceCategories((cats) => {
+      setFirestoreCategories(cats);
+    });
+    const unsubPartners = subscribePartners((list) => {
+      setFirestorePartners(list);
+    });
+    const handleDbUpdated = () => {
+      setFirestoreServices(getServices());
+      setFirestoreCategories(getServiceCategories());
+      setFirestorePartners(getVisiblePartnersForClient());
+    };
+    window.addEventListener('bukata-db-updated', handleDbUpdated);
+
+    return () => {
+      active = false;
+      unsubServices();
+      unsubCategories();
+      unsubPartners();
+      window.removeEventListener('bukata-db-updated', handleDbUpdated);
+    };
+  }, []);
+
+  useEffect(() => {
+    knownClientNotifIdsRef.current = null;
     if (!currentUser) {
       setFirestoreNotifs([]);
+      setClientRequests([]);
+      setReviewTargetRequest(null);
+      setReviewSourceNotifId(null);
       return;
     }
+
     setFirestoreNotifs(getNotificationsForUser(currentUser.uid));
-    const unsub = subscribeNotificationsForUser(currentUser.uid, setFirestoreNotifs);
-    return () => unsub();
+    const unsubNotifs = subscribeNotificationsForUser(currentUser.uid, (incoming) => {
+      if (currentUser.role === 'client') {
+        if (knownClientNotifIdsRef.current === null) {
+          knownClientNotifIdsRef.current = new Set(incoming.map((n) => n.id));
+        } else {
+          const freshEvalNotifs = incoming.filter(
+            (n) =>
+              !knownClientNotifIdsRef.current!.has(n.id) &&
+              !n.read &&
+              Boolean(n.requestId) &&
+              (n.title.toLowerCase().includes('terminée') ||
+                n.title.toLowerCase().includes('évaluez'))
+          );
+          incoming.forEach((n) => knownClientNotifIdsRef.current!.add(n.id));
+          if (freshEvalNotifs.length > 0) {
+            const latest = freshEvalNotifs[0];
+            setToastMessage('Intervention terminée ! Vous pouvez maintenant évaluer le service.');
+            window.setTimeout(() => {
+              setToastMessage((prev) =>
+                prev === 'Intervention terminée ! Vous pouvez maintenant évaluer le service.'
+                  ? null
+                  : prev
+              );
+            }, 3500);
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              try {
+                new Notification(latest.title, { body: latest.message });
+              } catch {
+                // Ignorer si les notifications navigateur sont bloquées
+              }
+            }
+          }
+        }
+      }
+      setFirestoreNotifs(incoming);
+    });
+
+    let unsubReqs: (() => void) | undefined;
+    const syncLocalReqs = () => {
+      if (currentUser.role === 'client') {
+        setClientRequests(getRequestsForUser(currentUser));
+      }
+    };
+    if (currentUser.role === 'client') {
+      syncLocalReqs();
+      unsubReqs = subscribeRequestsForUser(currentUser, setClientRequests);
+      window.addEventListener('bukata-db-updated', syncLocalReqs);
+    } else {
+      setClientRequests([]);
+    }
+
+    return () => {
+      unsubNotifs();
+      if (unsubReqs) unsubReqs();
+      window.removeEventListener('bukata-db-updated', syncLocalReqs);
+    };
   }, [currentUser]);
 
   const setSelectedLocation = (loc: string) => {
@@ -298,23 +448,68 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   };
 
-  // Combine dynamic partner ratings from Firestore if available
+  const inactiveCategoryIds = useMemo(
+    () => new Set(firestoreCategories.filter((c) => c.isActive === false).map((c) => c.id)),
+    [firestoreCategories]
+  );
+
+  const visibleFirestoreServices = useMemo(
+    () =>
+      [...firestoreServices]
+        .filter((svc) => !inactiveCategoryIds.has(svc.categoryId))
+        .sort((a, b) => (a.order ?? 999) - (b.order ?? 999)),
+    [firestoreServices, inactiveCategoryIds]
+  );
+
+  const serviceCategoriesList = useMemo(
+    () => buildServiceCategoriesList(visibleFirestoreServices, firestoreCategories),
+    [visibleFirestoreServices, firestoreCategories]
+  );
+
+  // Catalogue affiché strictement à partir des services insérés dans Firestore
   const servicesCatalog = useMemo(() => {
-    const partners = getVisiblePartnersForClient();
-    return MOBILE_SERVICES.map((svc) => {
-      const matchingPartners = partners.filter((p) => p.verticalId === svc.verticalId);
-      if (matchingPartners.length === 0) return svc;
+    const activePartners = firestorePartners.filter((p) => p.status === 'actif');
+    return visibleFirestoreServices.map((svc): MobileServiceItem => {
+      const preset = MOBILE_SERVICES.find((m) => m.verticalId === svc.id);
+      const matchingPartners = activePartners.filter((p) => p.verticalId === svc.id);
       const allReviews = matchingPartners.flatMap((p) => getReviewsForPartner(p.uid, 20));
-      if (allReviews.length === 0) return svc;
-      const avg =
-        allReviews.reduce((acc, r) => acc + r.rating, 0) / allReviews.length;
+      const avgRating =
+        allReviews.length > 0
+          ? Number(
+              (
+                allReviews.reduce((acc, r) => acc + r.rating, 0) / allReviews.length
+              ).toFixed(1)
+            )
+          : 0;
+      const partnerMinPrice = matchingPartners
+        .map((p) => p.basePriceFcfa)
+        .filter((price) => Number.isFinite(price) && price > 0)
+        .sort((a, b) => a - b)[0];
+      const resolvedPrice = partnerMinPrice ?? preset?.priceFcfa ?? 0;
+
       return {
-        ...svc,
-        rating: Number(avg.toFixed(1)),
+        id: svc.id,
+        verticalId: svc.id,
+        categoryId: mapFirestoreCategoryToVisualId(svc.categoryId),
+        firestoreCategoryId: svc.categoryId || 'autres',
+        categoryLabel: svc.categoryLabel || preset?.categoryLabel || 'Autres prestations',
+        title: svc.title,
+        priceFcfa: resolvedPrice,
+        unitLabel: svc.billingModelLabel || preset?.unitLabel || 'sur devis',
+        rating: avgRating,
         reviewCount: allReviews.length,
+        duration: preset?.duration || svc.settlementCycleLabel || 'Selon intervention',
+        isPopular: preset?.isPopular ?? true,
+        image: preset?.image,
+        visualType: preset?.visualType || 'laptop',
+        description: svc.description,
+        included:
+          svc.examples && svc.examples.length > 0
+            ? svc.examples
+            : preset?.included || [],
       };
     });
-  }, [currentUser]);
+  }, [visibleFirestoreServices, firestorePartners]);
 
   const addToCart = (serviceId: string) => {
     const svc = servicesCatalog.find((s) => s.id === serviceId);
@@ -418,6 +613,35 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       throw new Error('Votre panier est vide.');
     }
 
+    const rawContact = params.contactPhone.trim();
+    const normContact = rawContact ? normalizeNigerPhone(rawContact) : '';
+    const hasValidContact = isRealNigerPhone(normContact, currentUser.role);
+    const hasExistingProfilePhone = isRealNigerPhone(
+      currentUser.phone,
+      currentUser.role,
+      currentUser.syntheticEmail
+    );
+    const effectivePhone = hasValidContact
+      ? normContact
+      : hasExistingProfilePhone
+      ? normalizeNigerPhone(currentUser.phone)
+      : '';
+
+    if (!effectivePhone) {
+      throw new Error(
+        'Veuillez saisir votre numéro de téléphone nigérien (+227) pour confirmer la réservation.'
+      );
+    }
+
+    let syncedClient = { ...currentUser, phone: effectivePhone };
+    if (!hasExistingProfilePhone && currentUser.role === 'client') {
+      try {
+        syncedClient = await updateClientPhone(effectivePhone);
+      } catch {
+        // Continuer la réservation même si la mise à jour du profil échoue hors-ligne
+      }
+    }
+
     const bookingId = `BK-${Date.now().toString().slice(-6)}`;
     const now = new Date().toISOString();
     const newBooking: LocalBooking = {
@@ -427,7 +651,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       location: params.location || NIAMEY_ZONES[0],
       urgency: params.urgency,
       note: params.note.trim(),
-      contactPhone: params.contactPhone.trim() || currentUser.phone || '+227 96 00 00 00',
+      contactPhone: effectivePhone,
       items,
       subtotalFcfa: cartSubtotalFcfa,
       discountFcfa: cartDiscountFcfa,
@@ -447,14 +671,15 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         .join(', ');
       const desc = `${summaryText}${params.note ? ` — ${params.note}` : ''}`.slice(0, 1100);
       try {
-        await createServiceRequest({
-          client: currentUser,
+        const createdReq = await createServiceRequest({
+          client: syncedClient,
           partnerId: targetPartner.uid,
           verticalId: firstSvc?.verticalId || targetPartner.verticalId,
           description: desc.length >= 10 ? desc : `Demande de service : ${summaryText}`,
           urgency: params.urgency,
           niameyZone: params.location || NIAMEY_ZONES[0],
         });
+        newBooking.firestoreRequestId = createdReq.id;
       } catch {
         // L'enregistrement local reste garanti hors-ligne ou sans partenaire Firestore
       }
@@ -493,12 +718,54 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       showToast('Veuillez vous connecter pour évaluer une réservation.');
       return;
     }
+    const targetBooking = bookings.find((b) => b.id === id);
+    if (targetBooking?.firestoreRequestId) {
+      const linkedReq = clientRequests.find((r) => r.id === targetBooking.firestoreRequestId);
+      if (linkedReq && linkedReq.status === 'terminee' && !linkedReq.hasReview) {
+        submitClientReview({
+          client: currentUser,
+          requestId: linkedReq.id,
+          rating,
+          comment: comment.trim() || `Note ${rating}/5`,
+        }).catch(() => {});
+      }
+    }
     setBookings((prev) =>
       prev.map((b) =>
         b.id === id ? { ...b, rating, reviewComment: comment.trim(), status: 'terminee' } : b
       )
     );
     showToast('Merci pour votre évaluation !');
+  };
+
+  const openReviewModalForRequest = (requestId: string, notifId?: string) => {
+    if (!currentUser || currentUser.role !== 'client') return;
+    const found =
+      clientRequests.find((r) => r.id === requestId) ||
+      getRequestsForUser(currentUser).find((r) => r.id === requestId) ||
+      null;
+    if (!found) {
+      showToast('Intervention introuvable pour le moment.');
+      return;
+    }
+    if (found.status !== 'terminee') {
+      showToast('Vous pourrez noter cette prestation une fois l’intervention terminée.');
+      return;
+    }
+    if (found.hasReview) {
+      showToast('Vous avez déjà évalué cette intervention.');
+      if (notifId) {
+        markLocalNotifRead(notifId);
+      }
+      return;
+    }
+    setReviewTargetRequest(found);
+    setReviewSourceNotifId(notifId || null);
+  };
+
+  const closeReviewModal = () => {
+    setReviewTargetRequest(null);
+    setReviewSourceNotifId(null);
   };
 
   const toggleFavorite = (serviceId: string) => {
@@ -513,6 +780,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const notifications = useMemo<AppLocalNotification[]>(() => {
     const mappedFs: AppLocalNotification[] = firestoreNotifs.map((n) => ({
       id: n.id,
+      requestId: n.requestId,
+      senderId: n.senderId,
       title: n.title,
       message: n.message,
       createdAt: n.createdAt,
@@ -573,6 +842,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setSelectedCategoryId,
         showAllCategoriesGrid,
         setShowAllCategoriesGrid,
+        serviceCategoriesList,
+        catalogLoaded,
         servicesCatalog,
         selectedServiceDetail,
         setSelectedServiceDetail,
@@ -598,6 +869,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         toggleFavorite,
         toastMessage,
         showToast,
+        clientRequests,
+        reviewTargetRequest,
+        reviewSourceNotifId,
+        openReviewModalForRequest,
+        closeReviewModal,
       }}
     >
       {children}

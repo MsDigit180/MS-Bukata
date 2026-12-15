@@ -577,7 +577,20 @@ service cloud.firestore {
              incoming().commissionRate is number && incoming().commissionRate >= 0 && incoming().commissionRate <= 100 &&
              incoming().commissionAmount is number && incoming().commissionAmount >= 0 &&
              incoming().commissionPaid == false &&
-             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'declaredAmount', 'commissionRate', 'commissionAmount', 'commissionPaid', 'completedAt', 'updatedAt']))
+             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'declaredAmount', 'commissionRate', 'commissionAmount', 'commissionPaid', 'completedAt', 'updatedAt'])) ||
+            // Partner action: confirm commission settlement on completed request
+            (existing().partnerId == request.auth.uid &&
+             existing().status == 'terminee' &&
+             existing().commissionPaid == false &&
+             incoming().status == 'terminee' &&
+             incoming().commissionPaid == true &&
+             incoming().commissionPaidAt is string &&
+             incoming().commissionPaidAt.size() >= 10 &&
+             incoming().commissionPaidAt.size() <= 64 &&
+             incoming().declaredAmount == existing().declaredAmount &&
+             incoming().commissionRate == existing().commissionRate &&
+             incoming().commissionAmount == existing().commissionAmount &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['commissionPaid', 'commissionPaidAt', 'updatedAt']))
           )
         )
       );
@@ -603,7 +616,17 @@ service cloud.firestore {
           isAdmin()
         );
 
-      allow update: if isAdmin() && isValidId(requestId) && isValidReview(incoming());
+      allow update: if isSignedIn() && isValidId(requestId) && isValidReview(incoming()) && (
+        isAdmin() ||
+        (existing().clientId == request.auth.uid &&
+         incoming().id == existing().id &&
+         incoming().requestId == existing().requestId &&
+         incoming().clientId == existing().clientId &&
+         incoming().partnerId == existing().partnerId &&
+         incoming().verticalId == existing().verticalId &&
+         incoming().createdAt == existing().createdAt &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'clientName']))
+      );
       allow delete: if isAdmin() && isValidId(requestId);
     }
 

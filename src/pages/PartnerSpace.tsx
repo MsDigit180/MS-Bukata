@@ -54,6 +54,8 @@ import { useTheme } from '../context/ThemeContext';
 import {
   calculateCommissionFcfa,
   completeRequestWithDeclaredAmount,
+  confirmAllPartnerCommissionsPaidByPartner,
+  confirmCommissionPaidByPartner,
   createDispute,
   createPartnerCatalogItem,
   deletePartnerCatalogItem,
@@ -114,8 +116,7 @@ import {
   ServiceVertical,
   UrgencyLevel,
 } from '../types/models';
-import { DEFAULT_SERVICE_CATEGORIES, DEFAULT_SERVICES } from '../data/seedData';
-import { MOBILE_SERVICES, formatCfa } from '../data/mobileCatalog';
+import { formatCfa } from '../data/mobileCatalog';
 import {
   getPartnerToAdminSettlementWhatsAppUrl,
   getPartnerToClientWhatsAppUrl,
@@ -341,6 +342,8 @@ export const PartnerSpace: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<DashboardTab>('service');
   const [statusFilter, setStatusFilter] = useState<RequestFilterKey>('all');
+  const [zoneFilter, setZoneFilter] = useState<string>('all');
+  const [urgencyFilter, setUrgencyFilter] = useState<'all' | UrgencyLevel>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [partnerData, setPartnerData] = useState<
@@ -383,6 +386,12 @@ export const PartnerSpace: React.FC = () => {
   const [disputeModalReq, setDisputeModalReq] = useState<ServiceRequest | null>(null);
   const [disputeReason, setDisputeReason] = useState('');
   const [isSubmittingDispute, setIsSubmittingDispute] = useState(false);
+  const [settlingTarget, setSettlingTarget] = useState<
+    | { mode: 'single'; req: ServiceRequest }
+    | { mode: 'all'; count: number; totalFcfa: number }
+    | null
+  >(null);
+  const [isConfirmingSettlement, setIsConfirmingSettlement] = useState(false);
 
   // Catalogue partenaire
   const [partnerCatalogItems, setPartnerCatalogItems] = useState<PartnerCatalogItem[]>(() =>
@@ -763,24 +772,18 @@ export const PartnerSpace: React.FC = () => {
 
   const currentService = useMemo(() => {
     if (!partnerData) return undefined;
-    return (
-      services.find((s) => s.id === partnerData.verticalId) ||
-      DEFAULT_SERVICES.find((s) => s.id === partnerData.verticalId)
-    );
+    return services.find((s) => s.id === partnerData.verticalId);
   }, [partnerData, services]);
 
   const currentCategory = useMemo(() => {
     if (!currentService) return undefined;
-    return (
-      serviceCategories.find((c) => c.id === currentService.categoryId) ||
-      DEFAULT_SERVICE_CATEGORIES.find((c) => c.id === currentService.categoryId)
-    );
+    return serviceCategories.find((c) => c.id === currentService.categoryId);
   }, [currentService, serviceCategories]);
 
-  const serviceCatalogOffers = useMemo(() => {
-    if (!partnerData) return [];
-    return MOBILE_SERVICES.filter((item) => item.verticalId === partnerData.verticalId);
-  }, [partnerData]);
+  const serviceCatalogOffers = useMemo(
+    () => partnerCatalogItems.filter((item) => item.isActive),
+    [partnerCatalogItems]
+  );
 
   const getApplicableRateForVertical = useCallback(
     (verticalId: string): number => {
@@ -854,6 +857,25 @@ export const PartnerSpace: React.FC = () => {
     [allRequests]
   );
 
+  const requestZoneFilterOptions = useMemo(() => {
+    const countsByZone = new Map<string, number>();
+    for (const r of allRequests) {
+      if (r.niameyZone) {
+        countsByZone.set(r.niameyZone, (countsByZone.get(r.niameyZone) || 0) + 1);
+      }
+    }
+    const activeCatalogNames = zonesCatalog.filter((z) => z.isActive).map((z) => z.name);
+    const baseNames = activeCatalogNames.length > 0 ? activeCatalogNames : [...NIAMEY_ZONES];
+    const seen = new Set<string>(baseNames);
+    const extraNames = Array.from(countsByZone.keys())
+      .filter((z) => !seen.has(z))
+      .sort((a, b) => a.localeCompare(b, 'fr'));
+    return [...baseNames, ...extraNames].map((name) => ({
+      name,
+      count: countsByZone.get(name) || 0,
+    }));
+  }, [allRequests, zonesCatalog]);
+
   const filteredRequests = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allRequests.filter((r) => {
@@ -865,6 +887,8 @@ export const PartnerSpace: React.FC = () => {
           : r.status === statusFilter;
 
       if (!matchesStatus) return false;
+      if (zoneFilter !== 'all' && r.niameyZone !== zoneFilter) return false;
+      if (urgencyFilter !== 'all' && r.urgency !== urgencyFilter) return false;
       if (!q) return true;
 
       return (
@@ -875,7 +899,7 @@ export const PartnerSpace: React.FC = () => {
         r.clientPhone.toLowerCase().includes(q)
       );
     });
-  }, [allRequests, statusFilter, searchQuery]);
+  }, [allRequests, statusFilter, zoneFilter, urgencyFilter, searchQuery]);
 
   const completedRequests = useMemo(
     () => allRequests.filter((r) => r.status === 'terminee'),
@@ -1150,7 +1174,7 @@ export const PartnerSpace: React.FC = () => {
       });
       setFeedback({
         type: 'success',
-        text: `Intervention #${closed.id} clôturée à ${closed.declaredAmount?.toLocaleString('fr-FR')} FCFA (commission MS-Bukata : ${closed.commissionAmount?.toLocaleString('fr-FR')} FCFA).`,
+        text: `Intervention #${closed.id} clôturée à ${closed.declaredAmount?.toLocaleString('fr-FR')} FCFA (commission MS-Bukata : ${closed.commissionAmount?.toLocaleString('fr-FR')} FCFA). Le client a été notifié pour évaluer le service.`,
       });
       setClosingReq(null);
     } catch (err) {
@@ -1160,6 +1184,54 @@ export const PartnerSpace: React.FC = () => {
       });
     } finally {
       setIsSubmittingClosure(false);
+      setBusyRequestId(null);
+    }
+  };
+
+  const handleConfirmSettlementSubmit = async () => {
+    if (!settlingTarget || !currentUser || isConfirmingSettlement) return;
+    setFeedback(null);
+    setIsConfirmingSettlement(true);
+
+    try {
+      if (settlingTarget.mode === 'single') {
+        setBusyRequestId(settlingTarget.req.id);
+        const updated = await confirmCommissionPaidByPartner(currentUser, settlingTarget.req.id);
+        setAllRequests((prev) =>
+          prev.map((r) => (r.id === updated.id ? updated : r))
+        );
+        setFeedback({
+          type: 'success',
+          text: `Règlement confirmé pour l’intervention #${updated.id} (${(updated.commissionAmount || 0).toLocaleString('fr-FR')} FCFA).`,
+        });
+      } else {
+        const res = await confirmAllPartnerCommissionsPaidByPartner(currentUser);
+        if (res.count > 0) {
+          const nowIso = new Date().toISOString();
+          setAllRequests((prev) =>
+            prev.map((r) =>
+              r.status === 'terminee' && !r.commissionPaid
+                ? { ...r, commissionPaid: true, commissionPaidAt: nowIso, updatedAt: nowIso }
+                : r
+            )
+          );
+          setFeedback({
+            type: 'success',
+            text: `${res.count} règlement(s) confirmé(s) pour un total de ${res.totalFcfa.toLocaleString('fr-FR')} FCFA.`,
+          });
+        }
+      }
+      setSettlingTarget(null);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Impossible de confirmer le règlement pour le moment.',
+      });
+    } finally {
+      setIsConfirmingSettlement(false);
       setBusyRequestId(null);
     }
   };
@@ -1583,6 +1655,8 @@ export const PartnerSpace: React.FC = () => {
             onClick={() => {
               setActiveTab('requests');
               setStatusFilter('en_cours');
+              setZoneFilter('all');
+              setUrgencyFilter('all');
             }}
             className="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-rose-700 text-white text-xs font-semibold hover:bg-rose-800 shrink-0"
           >
@@ -1607,6 +1681,8 @@ export const PartnerSpace: React.FC = () => {
             onClick={() => {
               setActiveTab('requests');
               setStatusFilter('en_attente');
+              setZoneFilter('all');
+              setUrgencyFilter('all');
             }}
             className="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-semibold hover:bg-amber-800 shrink-0"
           >
@@ -2218,6 +2294,8 @@ export const PartnerSpace: React.FC = () => {
                     onClick={() => {
                       setActiveTab('requests');
                       setStatusFilter('all');
+                      setZoneFilter('all');
+                      setUrgencyFilter('all');
                     }}
                     className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F2F6FA] dark:bg-slate-800 hover:bg-[#EBF4FF] dark:hover:bg-slate-700 text-xs font-bold text-[#1E293B] dark:text-slate-200 cursor-pointer transition-colors"
                   >
@@ -2227,17 +2305,17 @@ export const PartnerSpace: React.FC = () => {
               </div>
             </div>
 
-            {/* Offres du catalogue client associées à ce service */}
+            {/* Offres du catalogue partenaire enregistrées dans Firestore */}
             {serviceCatalogOffers.length > 0 && (
               <section className="space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                   <div>
                     <h3 className="font-display text-sm sm:text-base font-bold text-[#1E293B] dark:text-slate-100 flex items-center gap-2">
                       <Sparkles className="w-4 h-4 text-[#FF9800]" />
-                      <span>Prestations commandables par les clients ({serviceCatalogOffers.length})</span>
+                      <span>Prestations de votre catalogue actif ({serviceCatalogOffers.length})</span>
                     </h3>
                     <p className="text-xs text-[#64748B] dark:text-slate-400">
-                      Fiches tarifaires et durées estimées présentées aux clients dans votre spécialité
+                      Offres et tarifs publiés dans votre catalogue partenaire Firestore
                     </p>
                   </div>
                 </div>
@@ -2250,9 +2328,11 @@ export const PartnerSpace: React.FC = () => {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <p className="text-[11px] font-semibold text-[#0C74C9] dark:text-sky-400">
-                            {offer.categoryLabel}
-                          </p>
+                          {offer.category && (
+                            <p className="text-[11px] font-semibold text-[#0C74C9] dark:text-sky-400">
+                              {offer.category}
+                            </p>
+                          )}
                           <h4 className="text-sm font-bold text-[#1E293B] dark:text-slate-100">
                             {offer.title}
                           </h4>
@@ -2262,25 +2342,16 @@ export const PartnerSpace: React.FC = () => {
                         </span>
                       </div>
 
-                      <p className="text-xs text-[#64748B] dark:text-slate-400 leading-relaxed">
-                        {offer.description}
-                      </p>
+                      {offer.description && (
+                        <p className="text-xs text-[#64748B] dark:text-slate-400 leading-relaxed">
+                          {offer.description}
+                        </p>
+                      )}
 
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#64748B] dark:text-slate-400 pt-1">
-                        <span>Base : {offer.unitLabel}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>Durée : {offer.duration}</span>
-                      </div>
-
-                      {offer.included.length > 0 && (
-                        <ul className="space-y-1 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-[#1E293B] dark:text-slate-300">
-                          {offer.included.slice(0, 3).map((inc) => (
-                            <li key={inc} className="flex items-center gap-1.5">
-                              <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                              <span className="truncate">{inc}</span>
-                            </li>
-                          ))}
-                        </ul>
+                      {offer.priceLabel && (
+                        <div className="text-[11px] text-[#64748B] dark:text-slate-400 pt-1">
+                          <span>Tarif : {offer.priceLabel}</span>
+                        </div>
                       )}
                     </div>
                   ))}
@@ -2467,6 +2538,8 @@ export const PartnerSpace: React.FC = () => {
                           onClick={() => {
                             setActiveTab('requests');
                             setStatusFilter('all');
+                            setZoneFilter('all');
+                            setUrgencyFilter('all');
                             setSearchQuery(req.id);
                           }}
                           className="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-[#F2F6FA] dark:bg-slate-800 hover:bg-[#EBF4FF] text-[#0C74C9] dark:text-sky-300 font-bold shrink-0 cursor-pointer"
@@ -2774,6 +2847,125 @@ export const PartnerSpace: React.FC = () => {
               </div>
             </div>
 
+            {/* Filtres secondaires : Zone de Niamey & Niveau d'urgence */}
+            <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-[#F2F6FA]/70 dark:bg-slate-950/50 px-3.5 py-2.5 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3">
+                {/* Filtre par zone de Niamey */}
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="partner-zone-filter"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#64748B] dark:text-slate-400 shrink-0"
+                  >
+                    <MapPin className="w-3.5 h-3.5 text-[#0C74C9] dark:text-sky-400" />
+                    <span>Zone :</span>
+                  </label>
+                  <select
+                    id="partner-zone-filter"
+                    value={zoneFilter}
+                    onChange={(e) => setZoneFilter(e.target.value)}
+                    className="w-full sm:w-56 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1E293B] dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0C74C9] focus:border-[#0C74C9] cursor-pointer"
+                  >
+                    <option value="all">Toutes les zones ({allRequests.length})</option>
+                    {requestZoneFilterOptions.map((zone) => (
+                      <option key={zone.name} value={zone.name}>
+                        {zone.name}
+                        {zone.count > 0 ? ` (${zone.count})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Filtre par niveau d'urgence */}
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrer par niveau d’urgence">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#64748B] dark:text-slate-400 mr-1">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                    <span>Urgence :</span>
+                  </span>
+                  {(
+                    [
+                      {
+                        key: 'all',
+                        label: 'Toutes',
+                        count: allRequests.length,
+                        activeClass: 'bg-[#0C74C9] border-[#0C74C9] text-white',
+                      },
+                      {
+                        key: 'normale',
+                        label: 'Normale',
+                        count: urgencyBreakdown.normale,
+                        activeClass: 'bg-slate-800 dark:bg-slate-200 border-slate-800 dark:border-slate-200 text-white dark:text-slate-900',
+                      },
+                      {
+                        key: 'urgente',
+                        label: 'Urgente',
+                        count: urgencyBreakdown.urgente,
+                        activeClass: 'bg-amber-600 border-amber-600 text-white',
+                      },
+                      {
+                        key: 'critique',
+                        label: 'Critique',
+                        count: urgencyBreakdown.critique,
+                        activeClass: 'bg-rose-600 border-rose-600 text-white',
+                      },
+                    ] as Array<{
+                      key: 'all' | UrgencyLevel;
+                      label: string;
+                      count: number;
+                      activeClass: string;
+                    }>
+                  ).map((opt) => {
+                    const active = urgencyFilter === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setUrgencyFilter(opt.key)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? opt.activeClass
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-[#1E293B] dark:text-slate-300 hover:bg-[#EBF4FF] dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {opt.label}{' '}
+                        <span
+                          className={`tabular-nums ml-0.5 ${
+                            active ? 'opacity-85' : 'text-[#64748B] dark:text-slate-400'
+                          }`}
+                        >
+                          {opt.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between xl:justify-end gap-3 text-xs">
+                <span className="text-[#64748B] dark:text-slate-400 tabular-nums">
+                  <strong className="text-[#1E293B] dark:text-slate-200">{filteredRequests.length}</strong>{' '}
+                  demande{filteredRequests.length > 1 ? 's' : ''} affichée{filteredRequests.length > 1 ? 's' : ''}
+                </span>
+                {(statusFilter !== 'all' ||
+                  zoneFilter !== 'all' ||
+                  urgencyFilter !== 'all' ||
+                  searchQuery.trim().length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter('all');
+                      setZoneFilter('all');
+                      setUrgencyFilter('all');
+                      setSearchQuery('');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-[#1E293B] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                    Réinitialiser
+                  </button>
+                )}
+              </div>
+            </div>
+
             {/* Liste des demandes */}
             {filteredRequests.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-700 py-12 px-4 text-center space-y-2">
@@ -2786,16 +2978,21 @@ export const PartnerSpace: React.FC = () => {
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
                   {allRequests.length === 0
                     ? 'Dès qu’un client à Niamey sélectionne votre profil, la demande s’affiche ici en temps réel.'
-                    : 'Modifiez votre recherche ou revenez sur l’onglet Toutes pour consulter l’ensemble des demandes.'}
+                    : 'Modifiez la zone, le niveau d’urgence ou revenez sur Toutes pour consulter l’ensemble des demandes.'}
                 </p>
-                {(statusFilter !== 'all' || searchQuery.trim().length > 0) && (
+                {(statusFilter !== 'all' ||
+                  zoneFilter !== 'all' ||
+                  urgencyFilter !== 'all' ||
+                  searchQuery.trim().length > 0) && (
                   <button
                     type="button"
                     onClick={() => {
                       setStatusFilter('all');
+                      setZoneFilter('all');
+                      setUrgencyFilter('all');
                       setSearchQuery('');
                     }}
-                    className="mt-2 inline-flex items-center px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    className="mt-2 inline-flex items-center px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                   >
                     Réinitialiser les filtres
                   </button>
@@ -2969,6 +3166,18 @@ export const PartnerSpace: React.FC = () => {
                             </button>
                           )}
 
+                          {req.status === 'terminee' && !req.commissionPaid && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setSettlingTarget({ mode: 'single', req })}
+                              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer transition-colors"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Confirmer le règlement
+                            </button>
+                          )}
+
                           {req.status !== 'refusee' && req.status !== 'annulee' && (
                             <a
                               href={getPartnerToClientWhatsAppUrl(req)}
@@ -3028,18 +3237,34 @@ export const PartnerSpace: React.FC = () => {
                 </p>
               </div>
               {counts.unpaidCommissionFcfa > 0 && (
-                <a
-                  href={getPartnerToAdminSettlementWhatsAppUrl(
-                    partnerData.businessName,
-                    counts.unpaidCommissionFcfa
-                  )}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FF9800] hover:bg-[#F59E0B] text-white text-xs font-bold shrink-0 transition-colors"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  Confirmer un règlement via WhatsApp
-                </a>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSettlingTarget({
+                        mode: 'all',
+                        count: completedRequests.filter((r) => !r.commissionPaid).length,
+                        totalFcfa: counts.unpaidCommissionFcfa,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Confirmer tout le règlement
+                  </button>
+                  <a
+                    href={getPartnerToAdminSettlementWhatsAppUrl(
+                      partnerData.businessName,
+                      counts.unpaidCommissionFcfa
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FF9800] hover:bg-[#F59E0B] text-white text-xs font-bold transition-colors"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    Via WhatsApp
+                  </a>
+                </div>
               )}
             </div>
 
@@ -3100,14 +3325,31 @@ export const PartnerSpace: React.FC = () => {
                           </td>
                           <td className="py-3 px-4 whitespace-nowrap">
                             {req.commissionPaid ? (
-                              <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                Réglée
-                              </span>
+                              <div className="space-y-0.5">
+                                <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Réglée
+                                </span>
+                                {req.commissionPaidAt && (
+                                  <p className="text-[10px] text-slate-400 dark:text-slate-500 tabular-nums">
+                                    Le {formatShortDate(req.commissionPaidAt)}
+                                  </p>
+                                )}
+                              </div>
                             ) : (
-                              <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-semibold">
-                                <Clock className="w-3.5 h-3.5" />À régler
-                              </span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-semibold">
+                                  <Clock className="w-3.5 h-3.5" />À régler
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={busyRequestId === req.id}
+                                  onClick={() => setSettlingTarget({ mode: 'single', req })}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer transition-colors"
+                                >
+                                  Confirmer règlement
+                                </button>
+                              </div>
                             )}
                           </td>
                         </tr>
@@ -3716,6 +3958,81 @@ export const PartnerSpace: React.FC = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Modale de confirmation de règlement de commission */}
+      {settlingTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settlement-modal-title"
+        >
+          <div className="bg-white dark:bg-slate-900 rounded-xl max-w-md w-full p-6 border border-slate-200 dark:border-slate-800 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <Coins className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 id="settlement-modal-title" className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    Confirmer le règlement
+                  </h2>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    {settlingTarget.mode === 'single'
+                      ? `Intervention #${settlingTarget.req.id} · ${settlingTarget.req.clientName}`
+                      : `${settlingTarget.count} commission(s) en attente`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isConfirmingSettlement}
+                onClick={() => setSettlingTarget(null)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                aria-label="Fermer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-[#F2F6FA] dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 p-4 space-y-1.5 text-xs">
+              <div className="flex justify-between text-[#64748B] dark:text-slate-400">
+                <span>Montant de commission réglé</span>
+                <strong className="text-emerald-700 dark:text-emerald-400 text-sm tabular-nums">
+                  {(settlingTarget.mode === 'single'
+                    ? settlingTarget.req.commissionAmount || 0
+                    : settlingTarget.totalFcfa
+                  ).toLocaleString('fr-FR')}{' '}
+                  FCFA
+                </strong>
+              </div>
+              <p className="text-[11px] text-[#64748B] dark:text-slate-400 pt-1">
+                En confirmant, le statut passera immédiatement à « Réglée » et l’administrateur MS-Bukata recevra une notification.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isConfirmingSettlement}
+                onClick={() => setSettlingTarget(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#64748B] dark:text-slate-300 hover:bg-[#F2F6FA] dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={isConfirmingSettlement}
+                onClick={() => void handleConfirmSettlementSubmit()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer transition-colors"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {isConfirmingSettlement ? 'Confirmation...' : 'Confirmer le règlement'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

@@ -13,6 +13,7 @@ import {
   Phone,
   Plus,
   ShieldCheck,
+  Star,
   Tag,
   Trash2,
   User,
@@ -21,7 +22,7 @@ import { useAppStore } from '../../context/AppStoreContext';
 import { useAuth } from '../../context/AuthContext';
 import { Language, useLanguage } from '../../context/LanguageContext';
 import { DEMO_OFFERS, formatCfa } from '../../data/mobileCatalog';
-import { formatNigerPhoneDisplay } from '../../services/firebaseClient';
+import { formatNigerPhoneDisplay, isRealNigerPhone } from '../../services/firebaseClient';
 import { buildWhatsAppUrl } from '../../utils/whatsapp';
 import { PWAInstallButton } from '../PWAInstallButton';
 import { ServiceVisual } from '../ServiceVisual';
@@ -57,11 +58,18 @@ export const MoreSectionModal: React.FC = () => {
     selectedLocation,
     setIsLocationPickerOpen,
     showToast,
+    clientRequests,
+    openReviewModalForRequest,
   } = useAppStore();
 
-  const { currentUser, logout } = useAuth();
+  const { currentUser, logout, updateClientPhone } = useAuth();
   const { language, setLanguage } = useLanguage();
   const navigate = useNavigate();
+
+  const [editingPhone, setEditingPhone] = React.useState(false);
+  const [phoneDraft, setPhoneDraft] = React.useState('');
+  const [savingPhone, setSavingPhone] = React.useState(false);
+  const [phoneError, setPhoneError] = React.useState<string | null>(null);
 
   if (!activeMoreSection) return null;
 
@@ -104,11 +112,111 @@ export const MoreSectionModal: React.FC = () => {
                 </div>
                 <div className="text-xs text-[#64748B] truncate">
                   {currentUser
-                    ? `${formatNigerPhoneDisplay(currentUser.phone)} · Rôle ${currentUser.role}`
+                    ? `${
+                        isRealNigerPhone(
+                          currentUser.phone,
+                          currentUser.role,
+                          currentUser.syntheticEmail
+                        )
+                          ? formatNigerPhoneDisplay(currentUser.phone)
+                          : 'Numéro non renseigné'
+                      } · Rôle ${currentUser.role}`
                     : 'Connectez-vous pour synchroniser vos réservations'}
                 </div>
               </div>
             </div>
+
+            {currentUser && (
+              <div className="bg-white rounded-2xl border border-slate-100 p-4 space-y-2.5">
+                <div className="flex items-center justify-between text-xs gap-2">
+                  <span className="text-[#64748B] flex items-center gap-1.5">
+                    <Phone className="w-3.5 h-3.5 text-[#0C74C9]" />
+                    <span>Téléphone (+227)</span>
+                  </span>
+                  {!editingPhone ? (
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-bold text-[#1E293B]">
+                        {isRealNigerPhone(
+                          currentUser.phone,
+                          currentUser.role,
+                          currentUser.syntheticEmail
+                        )
+                          ? formatNigerPhoneDisplay(currentUser.phone)
+                          : 'Non renseigné'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPhoneError(null);
+                          setPhoneDraft(
+                            isRealNigerPhone(
+                              currentUser.phone,
+                              currentUser.role,
+                              currentUser.syntheticEmail
+                            )
+                              ? currentUser.phone
+                              : ''
+                          );
+                          setEditingPhone(true);
+                        }}
+                        className="text-[11px] font-bold text-[#0C74C9] hover:underline cursor-pointer"
+                      >
+                        Modifier
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+                {editingPhone && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setPhoneError(null);
+                      setSavingPhone(true);
+                      try {
+                        await updateClientPhone(phoneDraft);
+                        setEditingPhone(false);
+                        showToast('Numéro de téléphone enregistré');
+                      } catch (err) {
+                        setPhoneError(
+                          err instanceof Error ? err.message : 'Numéro invalide.'
+                        );
+                      } finally {
+                        setSavingPhone(false);
+                      }
+                    }}
+                    className="space-y-2 pt-1"
+                  >
+                    {phoneError && (
+                      <p className="text-[11px] text-rose-600 font-medium">{phoneError}</p>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="tel"
+                        required
+                        value={phoneDraft}
+                        onChange={(e) => setPhoneDraft(e.target.value)}
+                        placeholder="Ex: 96 11 22 33"
+                        className="flex-1 min-w-0 min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F2F6FA] border border-slate-200 text-xs font-mono text-[#1E293B]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingPhone}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0C74C9] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {savingPhone ? '...' : 'Sauver'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingPhone(false)}
+                        className="min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs text-[#64748B] cursor-pointer"
+                      >
+                        Annuler
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
 
             <div className="bg-white rounded-2xl border border-slate-100 p-4 space-y-3">
               <div className="flex items-center justify-between text-xs">
@@ -212,26 +320,60 @@ export const MoreSectionModal: React.FC = () => {
                 Tout marquer comme lu
               </button>
             </div>
-            {notifications.map((n) => (
-              <div
-                key={n.id}
-                onClick={() => markLocalNotifRead(n.id)}
-                className={`p-3.5 rounded-2xl border space-y-1 cursor-pointer ${
-                  n.read ? 'bg-white border-slate-100' : 'bg-[#EBF4FF] border-[#0C74C9]/20'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[#1E293B]">{n.title}</span>
-                  <span className="text-[10px] text-[#64748B] tabular-nums">
-                    {new Date(n.createdAt).toLocaleDateString('fr-FR', {
-                      day: 'numeric',
-                      month: 'short',
-                    })}
-                  </span>
+            {notifications.map((n) => {
+              const linkedReq =
+                currentUser?.role === 'client' && n.requestId
+                  ? clientRequests.find((r) => r.id === n.requestId)
+                  : undefined;
+              const canRate = Boolean(
+                linkedReq && linkedReq.status === 'terminee' && !linkedReq.hasReview
+              );
+              const alreadyRated = Boolean(
+                linkedReq && linkedReq.status === 'terminee' && linkedReq.hasReview
+              );
+              return (
+                <div
+                  key={n.id}
+                  onClick={() => markLocalNotifRead(n.id)}
+                  className={`p-3.5 rounded-2xl border space-y-2 cursor-pointer ${
+                    n.read ? 'bg-white border-slate-100' : 'bg-[#EBF4FF] border-[#0C74C9]/20'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#1E293B]">{n.title}</span>
+                    <span className="text-[10px] text-[#64748B] tabular-nums shrink-0">
+                      {new Date(n.createdAt).toLocaleDateString('fr-FR', {
+                        day: 'numeric',
+                        month: 'short',
+                      })}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#64748B] leading-relaxed">{n.message}</p>
+
+                  {canRate && linkedReq && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveMoreSection(null);
+                        openReviewModalForRequest(linkedReq.id, n.id);
+                      }}
+                      className="min-h-[34px] px-3 py-1.5 rounded-xl bg-[#FF9800] hover:bg-[#F59E0B] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Star className="w-3.5 h-3.5 fill-white" />
+                      <span>Évaluer le service</span>
+                    </button>
+                  )}
+
+                  {alreadyRated && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg">
+                      <CheckCircle2 className="w-3 h-3" />
+                      <span>Évaluation publiée</span>
+                    </span>
+                  )}
                 </div>
-                <p className="text-xs text-[#64748B] leading-relaxed">{n.message}</p>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -384,7 +526,7 @@ export const MoreSectionModal: React.FC = () => {
                     <div className="text-[10px] text-[#64748B]">{svc.categoryLabel}</div>
                     <div className="text-xs font-bold text-[#1E293B] truncate">{svc.title}</div>
                     <div className="text-xs font-bold text-[#0C74C9] tabular-nums mt-0.5">
-                      {formatCfa(svc.priceFcfa)}
+                      {svc.priceFcfa > 0 ? formatCfa(svc.priceFcfa) : 'Sur devis'}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">

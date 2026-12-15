@@ -12,9 +12,12 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  ADMIN_SUPPORT_PHONE,
+  UNSET_PHONE_PLACEHOLDER,
   auth,
   db,
   formatNigerPhoneDisplay,
+  isRealNigerPhone,
   normalizeNigerPhone,
   phoneToSyntheticEmail,
   secondaryPartnerAuth,
@@ -179,9 +182,11 @@ function collectLookupKeysForUser(params: {
   recoveryEmail?: string;
 }): string[] {
   const keys = new Set<string>();
-  const normPhone = normalizeNigerPhone(params.phone || '');
-  if (normPhone && normPhone !== '22790000000' && normPhone.length >= 8 && normPhone.length <= 20) {
-    keys.add(normPhone);
+  if (isRealNigerPhone(params.phone, 'client', params.syntheticEmail)) {
+    const normPhone = normalizeNigerPhone(params.phone || '');
+    if (normPhone && normPhone.length >= 8 && normPhone.length <= 20) {
+      keys.add(normPhone);
+    }
   }
   const cleanRecovery = (params.recoveryEmail || '').trim().toLowerCase();
   if (cleanRecovery && isValidEmail(cleanRecovery) && !cleanRecovery.endsWith('@bukata.app')) {
@@ -241,7 +246,12 @@ export async function syncPasswordResetDirectoryForUser(params: {
   const cleanUid = (params.uid || '').trim();
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cleanUid)) return;
 
-  const normPhone = normalizeNigerPhone(params.phone || '22790000000').slice(0, 20);
+  const hasRealPhone = isRealNigerPhone(params.phone, params.role, params.syntheticEmail);
+  const normPhone = hasRealPhone
+    ? normalizeNigerPhone(params.phone).slice(0, 20)
+    : params.role === 'admin'
+    ? ADMIN_SUPPORT_PHONE
+    : UNSET_PHONE_PLACEHOLDER;
   const syntheticEmail = (params.syntheticEmail || phoneToSyntheticEmail(normPhone))
     .trim()
     .toLowerCase()
@@ -374,7 +384,9 @@ export async function deletePasswordResetDirectoryForUser(params: {
     // Fallback sur les clés hashées ci-dessous si la requête list échoue
   }
 
-  const normPhone = params.phone ? normalizeNigerPhone(params.phone) : '';
+  const normPhone = isRealNigerPhone(params.phone, 'client', params.syntheticEmail)
+    ? normalizeNigerPhone(params.phone || '')
+    : '';
   const syntheticEmail = params.syntheticEmail
     ? params.syntheticEmail.trim().toLowerCase()
     : normPhone
@@ -867,9 +879,20 @@ export async function issueTempPasswordAndSendEmail(
   const safeAppBaseUrl = getSafeAppBaseUrl(data.appBaseUrl);
   const loginUrl = `${safeAppBaseUrl}/connexion`;
 
-  const normPhone = normalizeNigerPhone(targetPhoneRaw || '22790000000').slice(0, 20);
+  const rawPhoneCandidate =
+    targetPhoneRaw && targetPhoneRaw !== UNSET_PHONE_PLACEHOLDER
+      ? normalizeNigerPhone(targetPhoneRaw).slice(0, 20)
+      : '';
+  const normPhone =
+    rawPhoneCandidate && rawPhoneCandidate.length >= 8
+      ? rawPhoneCandidate
+      : UNSET_PHONE_PLACEHOLDER;
   const safeName = (targetNameRaw || 'Utilisateur MS-Bukata').slice(0, 100);
-  const defaultSyntheticEmail = phoneToSyntheticEmail(normPhone).slice(0, 120);
+  const defaultSyntheticEmail = (
+    isRealNigerPhone(normPhone, targetRole)
+      ? phoneToSyntheticEmail(normPhone)
+      : recoveryEmailRaw
+  ).slice(0, 120);
   const tempPassword = generateTempPassword();
   const tempPasswordHash = await sha256Hex(tempPassword);
   const nowMs = Date.now();
