@@ -1,8 +1,10 @@
 import {
   EmailAuthProvider,
+  GoogleAuthProvider,
   createUserWithEmailAndPassword,
   inMemoryPersistence,
   reauthenticateWithCredential,
+  reauthenticateWithPopup,
   setPersistence,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
@@ -4630,17 +4632,45 @@ export async function updateUserPassword(params: {
 
   if (auth.currentUser && auth.currentUser.uid === uid) {
     await updatePassword(auth.currentUser, newPassword.trim());
+    await updateDoc(doc(db, 'users', uid), {
+      mustChangePassword: false,
+      tempPasswordHash: deleteField(),
+      tempPasswordExpiresAt: deleteField(),
+    }).catch(() => {});
   }
 
-  const updatedUser: UserProfile = user || {
+  const {
+    tempPasswordHash: _ignoredHash,
+    tempPasswordExpiresAt: _ignoredExp,
+    ...restBase
+  } = user || {
     uid,
     phone: UNSET_PHONE_PLACEHOLDER,
-    syntheticEmail: `${uid}@bukata.app`,
-    fullName: 'Utilisateur',
-    role: 'client',
+    syntheticEmail: auth.currentUser?.email || `${uid}@bukata.app`,
+    fullName: auth.currentUser?.displayName || 'Utilisateur',
+    role: 'client' as const,
     createdAt: new Date().toISOString(),
   };
 
+  const updatedUser: UserProfile = {
+    ...restBase,
+    mustChangePassword: false,
+  };
+
+  await clearPasswordResetDirectoryForUser({
+    uid: updatedUser.uid,
+    phone: updatedUser.phone,
+    syntheticEmail: updatedUser.syntheticEmail,
+    recoveryEmail: updatedUser.recoveryEmail,
+    fullName: updatedUser.fullName,
+    role: updatedUser.role,
+    extraIdentifiers: [auth.currentUser?.email || ''],
+  }).catch(() => {});
+
+  if (idx >= 0) {
+    memoryState.users[idx] = updatedUser;
+  }
+  localStorage.setItem('msbukata_session', JSON.stringify(updatedUser));
   notifyLocalListeners();
   return updatedUser;
 }
@@ -4974,13 +5004,19 @@ export async function completeForcedPasswordChange(params: {
     const code = (authErr as { code?: string })?.code;
     if (code === 'auth/requires-recent-login') {
       const loginEmail = auth.currentUser.email;
+      const hasGoogleProvider = auth.currentUser.providerData?.some(
+        (p) => p.providerId === 'google.com'
+      );
       if (loginEmail && currentTempPassword && currentTempPassword.trim().length > 0) {
         const cred = EmailAuthProvider.credential(loginEmail, currentTempPassword.trim());
         await reauthenticateWithCredential(auth.currentUser, cred);
         await updatePassword(auth.currentUser, cleanNewPassword);
+      } else if (hasGoogleProvider) {
+        await reauthenticateWithPopup(auth.currentUser, new GoogleAuthProvider());
+        await updatePassword(auth.currentUser, cleanNewPassword);
       } else {
         const err = new Error(
-          'Pour des raisons de sécurité, veuillez confirmer votre mot de passe temporaire reçu.'
+          'Pour des raisons de sécurité, veuillez confirmer votre mot de passe actuel ou temporaire.'
         ) as Error & { code?: string };
         err.code = 'REQUIRES_REAUTH';
         throw err;
@@ -4996,12 +5032,28 @@ export async function completeForcedPasswordChange(params: {
     }
   }
 
+  const userRef = doc(db, 'users', user.uid);
+  const existingSnap = await getDocFromServer(userRef).catch(() => getDoc(userRef));
+  const existingRaw = existingSnap.exists() ? (existingSnap.data() as UserProfile) : null;
+
   try {
-    await updateDoc(doc(db, 'users', user.uid), {
-      mustChangePassword: false,
-      tempPasswordHash: deleteField(),
-      tempPasswordExpiresAt: deleteField(),
-    });
+    if (existingSnap.exists()) {
+      await updateDoc(userRef, {
+        mustChangePassword: false,
+        tempPasswordHash: deleteField(),
+        tempPasswordExpiresAt: deleteField(),
+      });
+    } else {
+      const {
+        tempPasswordHash: _h,
+        tempPasswordExpiresAt: _e,
+        ...cleanBase
+      } = user;
+      await setDoc(userRef, {
+        ...cleanBase,
+        mustChangePassword: false,
+      });
+    }
   } catch (e) {
     handleFirestoreError(e, OperationType.UPDATE, `users/${user.uid}`);
   }
@@ -5010,7 +5062,7 @@ export async function completeForcedPasswordChange(params: {
     tempPasswordHash: _ignoredHash,
     tempPasswordExpiresAt: _ignoredExp,
     ...restUser
-  } = user;
+  } = existingRaw ? { ...user, ...existingRaw } : user;
 
   const updatedUser: UserProfile = {
     ...restUser,
@@ -5024,7 +5076,13 @@ export async function completeForcedPasswordChange(params: {
     recoveryEmail: updatedUser.recoveryEmail,
     fullName: updatedUser.fullName,
     role: updatedUser.role,
-  }).catch(() => {});
+    extraIdentifiers: [
+      auth.currentUser.email || '',
+      user.phone,
+      user.syntheticEmail,
+      user.recoveryEmail || '',
+    ],
+  });
 
   const idx = memoryState.users.findIndex((u) => u.uid === user.uid);
   if (idx >= 0) {

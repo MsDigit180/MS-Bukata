@@ -5,6 +5,7 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   query,
   setDoc,
@@ -180,10 +181,18 @@ function collectLookupKeysForUser(params: {
   phone?: string;
   syntheticEmail?: string;
   recoveryEmail?: string;
+  role?: UserRole;
+  extraIdentifiers?: string[];
 }): string[] {
   const keys = new Set<string>();
-  if (isRealNigerPhone(params.phone, 'client', params.syntheticEmail)) {
+  const effectiveRole = params.role || 'client';
+  if (isRealNigerPhone(params.phone, effectiveRole, params.syntheticEmail)) {
     const normPhone = normalizeNigerPhone(params.phone || '');
+    if (normPhone && normPhone.length >= 8 && normPhone.length <= 20) {
+      keys.add(normPhone);
+    }
+  } else if (effectiveRole === 'admin' && params.phone) {
+    const normPhone = normalizeNigerPhone(params.phone);
     if (normPhone && normPhone.length >= 8 && normPhone.length <= 20) {
       keys.add(normPhone);
     }
@@ -195,6 +204,28 @@ function collectLookupKeysForUser(params: {
   const cleanSynthetic = (params.syntheticEmail || '').trim().toLowerCase();
   if (cleanSynthetic && isValidEmail(cleanSynthetic)) {
     keys.add(cleanSynthetic);
+  }
+  if (Array.isArray(params.extraIdentifiers)) {
+    for (const rawExtra of params.extraIdentifiers) {
+      const extra = (rawExtra || '').trim();
+      if (!extra) continue;
+      if (extra.includes('@')) {
+        const lower = extra.toLowerCase();
+        if (isValidEmail(lower)) {
+          keys.add(lower);
+        }
+      } else {
+        const norm = normalizeNigerPhone(extra);
+        if (
+          norm.length >= 8 &&
+          norm.length <= 20 &&
+          (effectiveRole === 'admin' || isRealNigerPhone(norm, effectiveRole, cleanSynthetic))
+        ) {
+          keys.add(norm);
+          keys.add(phoneToSyntheticEmail(norm).toLowerCase());
+        }
+      }
+    }
   }
   return Array.from(keys);
 }
@@ -242,6 +273,7 @@ export async function syncPasswordResetDirectoryForUser(params: {
   tempPasswordExpiresAt?: string | null;
   mustChangePassword?: boolean;
   clearTempPassword?: boolean;
+  extraIdentifiers?: string[];
 }): Promise<void> {
   const cleanUid = (params.uid || '').trim();
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cleanUid)) return;
@@ -269,6 +301,8 @@ export async function syncPasswordResetDirectoryForUser(params: {
     phone: normPhone,
     syntheticEmail,
     recoveryEmail: deliverableEmail,
+    role: params.role,
+    extraIdentifiers: params.extraIdentifiers,
   });
   if (keys.length === 0) return;
 
@@ -279,7 +313,7 @@ export async function syncPasswordResetDirectoryForUser(params: {
       const resetId = await sha256Hex(key);
       const ref = doc(db, 'passwordResets', resetId);
       try {
-        const existingSnap = await getDoc(ref);
+        const existingSnap = await getDocFromServer(ref).catch(() => getDoc(ref));
         if (existingSnap.exists()) {
           const existingData = existingSnap.data() as PasswordResetRecord;
           if (existingData.uid !== cleanUid && auth.currentUser?.uid === cleanUid) {
@@ -288,10 +322,6 @@ export async function syncPasswordResetDirectoryForUser(params: {
 
           if (params.clearTempPassword) {
             await updateDoc(ref, {
-              phone: normPhone,
-              syntheticEmail,
-              ...(deliverableEmail ? { recoveryEmail: deliverableEmail } : {}),
-              fullName: safeName,
               mustChangePassword: false,
               tempPasswordHash: deleteField(),
               tempPasswordExpiresAt: deleteField(),
@@ -321,7 +351,7 @@ export async function syncPasswordResetDirectoryForUser(params: {
               updatedAt: now,
             });
           }
-        } else {
+        } else if (!params.clearTempPassword) {
           const nextRecord: PasswordResetRecord = {
             id: resetId,
             uid: cleanUid,
@@ -330,11 +360,9 @@ export async function syncPasswordResetDirectoryForUser(params: {
             ...(deliverableEmail ? { recoveryEmail: deliverableEmail } : {}),
             fullName: safeName,
             role: params.role,
-            mustChangePassword: params.clearTempPassword ? false : Boolean(params.mustChangePassword),
-            ...(params.tempPasswordHash && !params.clearTempPassword
-              ? { tempPasswordHash: params.tempPasswordHash }
-              : {}),
-            ...(params.tempPasswordExpiresAt && !params.clearTempPassword
+            mustChangePassword: Boolean(params.mustChangePassword),
+            ...(params.tempPasswordHash ? { tempPasswordHash: params.tempPasswordHash } : {}),
+            ...(params.tempPasswordExpiresAt
               ? { tempPasswordExpiresAt: params.tempPasswordExpiresAt }
               : {}),
             createdAt: now,
@@ -356,6 +384,7 @@ export async function clearPasswordResetDirectoryForUser(params: {
   recoveryEmail?: string;
   fullName: string;
   role: UserRole;
+  extraIdentifiers?: string[];
 }): Promise<void> {
   await syncPasswordResetDirectoryForUser({
     ...params,
@@ -434,7 +463,8 @@ export interface TempPasswordLookupResult {
  */
 export async function verifyTempPasswordInFirestore(
   phoneOrEmail: string,
-  candidatePassword: string
+  candidatePassword: string,
+  expectedUid?: string
 ): Promise<TempPasswordLookupResult> {
   const rawIdentifier = (phoneOrEmail || '').trim();
   const cleanPass = (candidatePassword || '').trim();
@@ -453,9 +483,14 @@ export async function verifyTempPasswordInFirestore(
   for (const key of candidateKeys) {
     try {
       const resetId = await sha256Hex(key);
-      const snap = await getDoc(doc(db, 'passwordResets', resetId));
+      const ref = doc(db, 'passwordResets', resetId);
+      const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
       if (snap.exists()) {
-        record = snap.data() as PasswordResetRecord;
+        const candidate = snap.data() as PasswordResetRecord;
+        if (expectedUid && candidate.uid !== expectedUid) {
+          continue;
+        }
+        record = candidate;
         break;
       }
     } catch {
@@ -492,10 +527,48 @@ export async function verifyTempPasswordInFirestore(
  * (utile après une connexion classique Firebase Auth pour imposer le changement de mot de passe).
  */
 export async function checkActivePasswordResetFlag(
-  phoneOrEmail: string
+  phoneOrEmail: string,
+  expectedUid?: string
 ): Promise<boolean> {
-  const res = await verifyTempPasswordInFirestore(phoneOrEmail, '');
+  const res = await verifyTempPasswordInFirestore(phoneOrEmail, '', expectedUid);
   return res.hasActiveTempReset;
+}
+
+export async function checkActivePasswordResetForUser(params: {
+  uid: string;
+  phone?: string;
+  syntheticEmail?: string;
+  recoveryEmail?: string;
+  role?: UserRole;
+  extraIdentifiers?: string[];
+}): Promise<boolean> {
+  const keys = collectLookupKeysForUser({
+    phone: params.phone,
+    syntheticEmail: params.syntheticEmail,
+    recoveryEmail: params.recoveryEmail,
+    role: params.role,
+    extraIdentifiers: params.extraIdentifiers,
+  });
+  for (const key of keys) {
+    try {
+      const resetId = await sha256Hex(key);
+      const ref = doc(db, 'passwordResets', resetId);
+      const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
+      if (!snap.exists()) continue;
+      const record = snap.data() as PasswordResetRecord;
+      if (record.uid !== params.uid) continue;
+      if (record.mustChangePassword !== true || !record.tempPasswordHash) continue;
+      const expiresMs = record.tempPasswordExpiresAt
+        ? new Date(record.tempPasswordExpiresAt).getTime()
+        : 0;
+      if (expiresMs && !Number.isNaN(expiresMs) && expiresMs > Date.now()) {
+        return true;
+      }
+    } catch {
+      // ignore missing/blocked lookup
+    }
+  }
+  return false;
 }
 
 async function assertAuthorizedAdmin(): Promise<{ uid: string; adminName: string }> {
