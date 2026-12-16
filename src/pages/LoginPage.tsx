@@ -6,6 +6,7 @@ import {
   Briefcase,
   Building2,
   Check,
+  CheckCircle2,
   Copy,
   Crosshair,
   ExternalLink,
@@ -57,6 +58,9 @@ export const LoginPage: React.FC = () => {
     draft?: string;
     accountType?: 'client' | 'partner';
     mode?: 'login' | 'register';
+    passwordResetSuccess?: string;
+    resetEmail?: string;
+    openForgotPassword?: boolean;
   }) || {};
 
   const searchParams = new URLSearchParams(location.search);
@@ -71,7 +75,7 @@ export const LoginPage: React.FC = () => {
   const [accountType, setAccountType] = useState<'client' | 'partner'>(
     requestedPartnerType ? 'partner' : 'client'
   );
-  const [phone, setPhone] = useState('');
+  const [phone, setPhone] = useState(() => state.resetEmail || '');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [businessName, setBusinessName] = useState('');
@@ -88,12 +92,15 @@ export const LoginPage: React.FC = () => {
   const [gpsError, setGpsError] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(false);
+  const [passwordResetBanner, setPasswordResetBanner] = useState<string | null>(
+    () => state.passwordResetSuccess || null
+  );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
   const [emailProviderDisabled, setEmailProviderDisabled] = useState(false);
   const [domainCopied, setDomainCopied] = useState(false);
 
-  const [showResetModal, setShowResetModal] = useState(false);
+  const [showResetModal, setShowResetModal] = useState(() => Boolean(state.openForgotPassword));
   const [resetTab, setResetTab] = useState<'email' | 'phone'>('email');
   const [resetInput, setResetInput] = useState('');
   const [resetPhoneInput, setResetPhoneInput] = useState('');
@@ -208,6 +215,7 @@ export const LoginPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setPasswordResetBanner(null);
     setErrorMessage(null);
     setUnauthorizedDomain(null);
     setEmailProviderDisabled(false);
@@ -576,6 +584,14 @@ export const LoginPage: React.FC = () => {
                 Créer un compte
               </button>
             </div>
+
+            {/* Notification de succès après réinitialisation de mot de passe */}
+            {passwordResetBanner && (
+              <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl text-xs text-emerald-800 flex items-start gap-2 font-semibold">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <span>{passwordResetBanner}</span>
+              </div>
+            )}
 
             {/* Notification d'erreur + aide configuration Firebase */}
             {errorMessage && (

@@ -11,6 +11,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { LanguageProvider } from './context/LanguageContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ClientSpace } from './pages/ClientSpace';
+import { AuthActionPage } from './pages/AuthActionPage';
 import { LoginPage } from './pages/LoginPage';
 import { OfflinePage } from './pages/OfflinePage';
 import { ServicesCatalogPage } from './pages/ServicesCatalogPage';
@@ -94,6 +95,7 @@ const AppRoutes: React.FC = () => {
           }
         />
         <Route path="/connexion" element={<LoginPage />} />
+        <Route path="/auth/action" element={<AuthActionPage />} />
         <Route
           path="/offline"
           element={
