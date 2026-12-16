@@ -698,64 +698,51 @@ async function postToBrevoRelay(data: {
 
   const { relayUrl } = getRelayConfig();
 
-  let response: globalThis.Response;
+  let proxyRes: globalThis.Response;
   try {
-    response = await fetch(relayUrl, {
+    proxyRes = await fetch('/api/email-relay', {
       method: 'POST',
       headers: {
-        'Content-Type': 'text/plain;charset=utf-8',
+        'Content-Type': 'application/json',
         'Authorization': `Bearer ${idToken}`,
       },
       body: JSON.stringify({
+        relayUrl,
         to,
         subject,
         type: 'transactional',
         ...(html ? { html } : {}),
         ...(text ? { text } : {}),
       }),
-      redirect: 'follow',
     });
   } catch {
-    return tryProxyRelayFallback({
-      relayUrl,
-      idToken,
-      to,
-      subject,
-      html,
-      text,
-    });
-  }
-
-  const rawText = await response.text().catch(() => '');
-  if (rawText.trim().startsWith('<')) {
     throw new Error(GAS_DEPLOYMENT_HELP_MSG);
   }
 
-  let result: { success?: boolean; messageId?: string; error?: string; message?: string } = {};
-  if (rawText) {
-    try {
-      result = JSON.parse(rawText) as {
-        success?: boolean;
-        messageId?: string;
-        error?: string;
-        message?: string;
-      };
-    } catch {
-      result = {};
-    }
+  const rawProxy = await proxyRes.text().catch(() => '');
+  if (!rawProxy || rawProxy.trim().startsWith('<')) {
+    throw new Error(GAS_DEPLOYMENT_HELP_MSG);
   }
 
-  if (!response.ok || result.success !== true) {
-    const errMsg =
-      result.error ||
-      result.message ||
-      `Échec de l’envoi via le relais Google Apps Script (HTTP ${response.status}).`;
-    throw new Error(errMsg);
+  let parsed: { success?: boolean; messageId?: string; error?: string; message?: string } = {};
+  try {
+    parsed = JSON.parse(rawProxy) as {
+      success?: boolean;
+      messageId?: string;
+      error?: string;
+      message?: string;
+    };
+  } catch {
+    throw new Error(GAS_DEPLOYMENT_HELP_MSG);
+  }
+
+  if (!proxyRes.ok || parsed.success !== true) {
+    throw new Error(parsed.error || parsed.message || GAS_DEPLOYMENT_HELP_MSG);
   }
 
   return {
     success: true,
-    messageId: result.messageId || `gas-${Date.now()}`,
+    messageId: parsed.messageId || `gas-${Date.now()}`,
     to,
   };
 }
