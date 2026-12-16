@@ -704,13 +704,13 @@ async function postToBrevoRelay(data: {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${idToken}`,
       },
       body: JSON.stringify({
         relayUrl,
         to,
         subject,
         type: 'transactional',
+        idToken,
         ...(html ? { html } : {}),
         ...(text ? { text } : {}),
       }),

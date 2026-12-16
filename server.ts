@@ -186,10 +186,11 @@ async function startServer() {
       html?: unknown;
       text?: unknown;
       type?: unknown;
+      idToken?: unknown;
     };
 
-    const authHeader = req.headers.authorization || '';
-    if (!authHeader) {
+    const idToken = typeof body.idToken === 'string' ? body.idToken.trim() : '';
+    if (!idToken) {
       res.status(401).json({
         success: false,
         error: 'Authentification requise : jeton Firebase manquant.',
@@ -250,12 +251,12 @@ async function startServer() {
         method: 'POST',
         headers: {
           'Content-Type': 'text/plain;charset=utf-8',
-          'Authorization': authHeader,
         },
         body: JSON.stringify({
           to,
           subject,
           type: 'transactional',
+          idToken,
           ...(html ? { html } : {}),
           ...(text ? { text } : {}),
         }),
