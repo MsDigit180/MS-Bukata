@@ -181,37 +181,39 @@ async function startServer() {
   app.post('/api/email-relay', async (req: Request, res: Response) => {
     const body = (req.body || {}) as {
       relayUrl?: unknown;
-      secret?: unknown;
       to?: unknown;
       subject?: unknown;
       html?: unknown;
       text?: unknown;
+      type?: unknown;
     };
 
+    const authHeader = req.headers.authorization || '';
+    if (!authHeader) {
+      res.status(401).json({
+        success: false,
+        error: 'Authentification requise : jeton Firebase manquant.',
+      });
+      return;
+    }
+
     const defaultRelayUrl =
-      process.env.VITE_EMAIL_RELAY_URL?.trim() ||
-      'https://script.google.com/macros/s/AKfycbzLT5S7Zzd0mn4p_XfKAb8O5cxlYUNgeHFlGOySnPlKAexl_R4J4wDV51GMajVxb_ym/exec';
-    const defaultRelaySecret =
-      process.env.VITE_EMAIL_RELAY_SECRET?.trim() || 'bukata-secret-2026';
+      process.env.VITE_EMAIL_RELAY_URL?.trim() || '';
 
     const requestedUrl =
       typeof body.relayUrl === 'string' && body.relayUrl.trim()
         ? body.relayUrl.trim()
         : defaultRelayUrl;
 
-    if (!/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(requestedUrl)) {
+    if (!requestedUrl || !/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(requestedUrl)) {
       res.status(400).json({
         success: false,
         error:
-          'URL de relais Google Apps Script invalide. Format attendu : https://script.google.com/macros/s/.../exec',
+          'URL de relais Google Apps Script non configurée ou invalide. Format attendu : https://script.google.com/macros/s/.../exec',
       });
       return;
     }
 
-    const secret =
-      typeof body.secret === 'string' && body.secret.trim()
-        ? body.secret.trim()
-        : defaultRelaySecret;
     const to = typeof body.to === 'string' ? body.to.trim().toLowerCase() : '';
     const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
     const html = typeof body.html === 'string' ? body.html.trim() : '';
@@ -248,11 +250,12 @@ async function startServer() {
         method: 'POST',
         headers: {
           'Content-Type': 'text/plain;charset=utf-8',
+          'Authorization': authHeader,
         },
         body: JSON.stringify({
-          secret,
           to,
           subject,
+          type: 'transactional',
           ...(html ? { html } : {}),
           ...(text ? { text } : {}),
         }),

@@ -265,7 +265,6 @@ export const AdminSpace: React.FC = () => {
   const [txEmailSuccess, setTxEmailSuccess] = useState<string | null>(null);
   const [showRelayConfig, setShowRelayConfig] = useState(false);
   const [relayUrlInput, setRelayUrlInput] = useState(() => getRelayConfig().relayUrl);
-  const [relaySecretInput, setRelaySecretInput] = useState(() => getRelayConfig().relaySecret);
 
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [zonesDocs, setZonesDocs] = useState<NiameyZoneDoc[]>(() => getZones());
@@ -2237,31 +2236,17 @@ export const AdminSpace: React.FC = () => {
                   <strong>« Exécuter en tant que : Moi »</strong> et{' '}
                   <strong>« Qui a accès : Tout le monde » (Anyone)</strong>. Sinon, Google renvoie une erreur HTTP 401 bloquée par le navigateur.
                 </p>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                  <div className="md:col-span-2">
-                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      URL Web App (/exec)
-                    </label>
-                    <input
-                      type="url"
-                      value={relayUrlInput}
-                      onChange={(e) => setRelayUrlInput(e.target.value)}
-                      placeholder="https://script.google.com/macros/s/.../exec"
-                      className={inputBaseClass}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Secret relais
-                    </label>
-                    <input
-                      type="text"
-                      value={relaySecretInput}
-                      onChange={(e) => setRelaySecretInput(e.target.value)}
-                      placeholder="bukata-secret-2026"
-                      className={inputBaseClass}
-                    />
-                  </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    URL Web App (/exec)
+                  </label>
+                  <input
+                    type="url"
+                    value={relayUrlInput}
+                    onChange={(e) => setRelayUrlInput(e.target.value)}
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                    className={inputBaseClass}
+                  />
                 </div>
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   <button
@@ -2270,7 +2255,6 @@ export const AdminSpace: React.FC = () => {
                       resetRelayUrlOverride();
                       const defaults = getRelayConfig();
                       setRelayUrlInput(defaults.relayUrl);
-                      setRelaySecretInput(defaults.relaySecret);
                       setTxEmailError(null);
                       setTxEmailSuccess('URL du relais réinitialisée sur la valeur par défaut.');
                     }}
@@ -2284,7 +2268,7 @@ export const AdminSpace: React.FC = () => {
                       setTxEmailError(null);
                       setTxEmailSuccess(null);
                       try {
-                        const saved = saveRelayUrlOverride(relayUrlInput, relaySecretInput);
+                        const saved = saveRelayUrlOverride(relayUrlInput);
                         setTxEmailSuccess(`URL du relais enregistrée : ${saved}`);
                       } catch (err) {
                         setTxEmailError(

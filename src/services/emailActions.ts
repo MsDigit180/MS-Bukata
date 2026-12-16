@@ -1,4 +1,4 @@
-import { createUserWithEmailAndPassword, signOut as firebaseSignOut } from 'firebase/auth';
+import { createUserWithEmailAndPassword, signInAnonymously, signOut as firebaseSignOut } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -26,43 +26,31 @@ import {
 import { PasswordResetRecord, UserRole } from '../types/models';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'mslawali85@gmail.com';
-const DEFAULT_RELAY_URL =
-  'https://script.google.com/macros/s/AKfycbzLT5S7Zzd0mn4p_XfKAb8O5cxlYUNgeHFlGOySnPlKAexl_R4J4wDV51GMajVxb_ym/exec';
-const DEFAULT_RELAY_SECRET = 'bukata-secret-2026';
-
 const RELAY_URL_STORAGE_KEY = 'msbukata_email_relay_url';
-const RELAY_SECRET_STORAGE_KEY = 'msbukata_email_relay_secret';
 const GAS_EXEC_URL_PATTERN = /^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/;
 const TEMP_PASSWORD_TTL_MS = 24 * 60 * 60 * 1000;
 
-export function getRelayConfig(): { relayUrl: string; relaySecret: string } {
+export function getRelayConfig(): { relayUrl: string } {
   const storedUrl =
     typeof window !== 'undefined'
       ? (window.localStorage.getItem(RELAY_URL_STORAGE_KEY) || '').trim()
       : '';
-  const storedSecret =
-    typeof window !== 'undefined'
-      ? (window.localStorage.getItem(RELAY_SECRET_STORAGE_KEY) || '').trim()
-      : '';
 
   const envUrl = (import.meta.env.VITE_EMAIL_RELAY_URL as string | undefined)?.trim() || '';
-  const envSecret = (import.meta.env.VITE_EMAIL_RELAY_SECRET as string | undefined)?.trim() || '';
 
   const relayUrl =
     (storedUrl && GAS_EXEC_URL_PATTERN.test(storedUrl) ? storedUrl : '') ||
-    envUrl ||
-    DEFAULT_RELAY_URL;
-  const relaySecret = storedSecret || envSecret || DEFAULT_RELAY_SECRET;
+    envUrl;
 
-  if (!relayUrl || !relaySecret) {
+  if (!relayUrl) {
     throw new Error(
-      'Configuration du relais e-mail manquante (VITE_EMAIL_RELAY_URL / VITE_EMAIL_RELAY_SECRET).'
+      'Configuration du relais e-mail manquante (variable VITE_EMAIL_RELAY_URL non définie).'
     );
   }
-  return { relayUrl, relaySecret };
+  return { relayUrl };
 }
 
-export function saveRelayUrlOverride(url: string, secret?: string): string {
+export function saveRelayUrlOverride(url: string): string {
   const cleanUrl = (url || '').trim();
   if (!GAS_EXEC_URL_PATTERN.test(cleanUrl)) {
     throw new Error(
@@ -71,9 +59,6 @@ export function saveRelayUrlOverride(url: string, secret?: string): string {
   }
   if (typeof window !== 'undefined') {
     window.localStorage.setItem(RELAY_URL_STORAGE_KEY, cleanUrl);
-    if (secret !== undefined && secret.trim()) {
-      window.localStorage.setItem(RELAY_SECRET_STORAGE_KEY, secret.trim());
-    }
   }
   return cleanUrl;
 }
@@ -81,7 +66,6 @@ export function saveRelayUrlOverride(url: string, secret?: string): string {
 export function resetRelayUrlOverride(): void {
   if (typeof window !== 'undefined') {
     window.localStorage.removeItem(RELAY_URL_STORAGE_KEY);
-    window.localStorage.removeItem(RELAY_SECRET_STORAGE_KEY);
   }
 }
 
@@ -615,7 +599,7 @@ const GAS_DEPLOYMENT_HELP_MSG =
 
 async function tryProxyRelayFallback(params: {
   relayUrl: string;
-  relaySecret: string;
+  idToken: string;
   to: string;
   subject: string;
   html: string;
@@ -627,12 +611,13 @@ async function tryProxyRelayFallback(params: {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'Authorization': `Bearer ${params.idToken}`,
       },
       body: JSON.stringify({
         relayUrl: params.relayUrl,
-        secret: params.relaySecret,
         to: params.to,
         subject: params.subject,
+        type: 'transactional',
         ...(params.html ? { html: params.html } : {}),
         ...(params.text ? { text: params.text } : {}),
       }),
@@ -697,7 +682,21 @@ async function postToBrevoRelay(data: {
     throw new Error('Aucune connexion internet détectée sur votre appareil. Vérifiez votre réseau.');
   }
 
-  const { relayUrl, relaySecret } = getRelayConfig();
+  let currentUser = auth.currentUser;
+  if (!currentUser) {
+    try {
+      const cred = await signInAnonymously(auth);
+      currentUser = cred.user;
+    } catch {
+      // ignore anonymous sign in failure
+    }
+  }
+  const idToken = currentUser ? await currentUser.getIdToken() : '';
+  if (!idToken) {
+    throw new Error('Authentification requise pour envoyer un e-mail via le relais.');
+  }
+
+  const { relayUrl } = getRelayConfig();
 
   let response: globalThis.Response;
   try {
@@ -705,11 +704,12 @@ async function postToBrevoRelay(data: {
       method: 'POST',
       headers: {
         'Content-Type': 'text/plain;charset=utf-8',
+        'Authorization': `Bearer ${idToken}`,
       },
       body: JSON.stringify({
-        secret: relaySecret,
         to,
         subject,
+        type: 'transactional',
         ...(html ? { html } : {}),
         ...(text ? { text } : {}),
       }),
@@ -718,7 +718,7 @@ async function postToBrevoRelay(data: {
   } catch {
     return tryProxyRelayFallback({
       relayUrl,
-      relaySecret,
+      idToken,
       to,
       subject,
       html,
