@@ -594,11 +594,16 @@ export interface SendTransactionalEmailResult {
   to: string;
 }
 
-const GAS_DEPLOYMENT_HELP_MSG =
-  'Le relais Google Apps Script a refusé la requête ou bloqué le CORS (HTTP 401 / accès restreint). Dans Google Apps Script : Déployer > Gérer les déploiements > Modifier, sélectionnez « Exécuter en tant que : Moi » et « Qui a accès : Tout le monde » (Anyone), puis collez la nouvelle URL /exec.';
+const GAS_DEPLOYMENT_HELP_MSG = {
+  routeNotFound:
+    'Route /api/email-relay introuvable (HTTP 404). Vérifiez que la fonction serverless api/email-relay.ts est bien déployée sur Vercel et que vercel.json exclut /api/ des réécritures.',
+  accessDenied:
+    'Le relais Google Apps Script a refusé l’accès (HTTP 401/403). Dans Google Apps Script : Déployer > Gérer les déploiements > Modifier, sélectionnez « Exécuter en tant que : Moi » et « Qui a accès : Tout le monde » (Anyone), puis redéployez et mettez à jour VITE_EMAIL_RELAY_URL.',
+  otherError:
+    'Erreur lors de l’envoi via le relais e-mail (/api/email-relay). Vérifiez la variable serveur VITE_EMAIL_RELAY_URL et l’état du déploiement Apps Script.',
+} as const;
 
 async function tryProxyRelayFallback(params: {
-  relayUrl: string;
   idToken: string;
   to: string;
   subject: string;
@@ -611,47 +616,90 @@ async function tryProxyRelayFallback(params: {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${params.idToken}`,
       },
       body: JSON.stringify({
-        relayUrl: params.relayUrl,
         to: params.to,
         subject: params.subject,
         type: 'transactional',
+        idToken: params.idToken,
         ...(params.html ? { html: params.html } : {}),
         ...(params.text ? { text: params.text } : {}),
       }),
     });
-  } catch {
-    throw new Error(GAS_DEPLOYMENT_HELP_MSG);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `Erreur réseau lors de l’appel à /api/email-relay (${msg}). ${GAS_DEPLOYMENT_HELP_MSG.otherError}`
+    );
   }
 
   const rawProxy = await proxyRes.text().catch(() => '');
-  if (!rawProxy || rawProxy.trim().startsWith('<')) {
-    throw new Error(GAS_DEPLOYMENT_HELP_MSG);
-  }
+  const trimmed = rawProxy.trim();
 
-  let parsed: { success?: boolean; messageId?: string; error?: string; message?: string } = {};
-  try {
-    parsed = JSON.parse(rawProxy) as {
+  if (trimmed && !trimmed.startsWith('<')) {
+    let parsed: {
       success?: boolean;
       messageId?: string;
       error?: string;
       message?: string;
-    };
-  } catch {
-    throw new Error(GAS_DEPLOYMENT_HELP_MSG);
+      code?: string;
+    } | null = null;
+    try {
+      parsed = JSON.parse(trimmed) as {
+        success?: boolean;
+        messageId?: string;
+        error?: string;
+        message?: string;
+        code?: string;
+      };
+    } catch {
+      parsed = null;
+    }
+
+    if (parsed) {
+      if (!proxyRes.ok || parsed.success !== true) {
+        const serverError = (parsed.error || parsed.message || '').trim();
+        if (serverError) {
+          throw new Error(serverError);
+        }
+        if (proxyRes.status === 404) {
+          throw new Error(GAS_DEPLOYMENT_HELP_MSG.routeNotFound);
+        }
+        if (
+          parsed.code === 'GAS_ACCESS_DENIED' ||
+          proxyRes.status === 401 ||
+          proxyRes.status === 403
+        ) {
+          throw new Error(GAS_DEPLOYMENT_HELP_MSG.accessDenied);
+        }
+        throw new Error(
+          `Erreur serveur HTTP ${proxyRes.status} — ${GAS_DEPLOYMENT_HELP_MSG.otherError}`
+        );
+      }
+
+      return {
+        success: true,
+        messageId: parsed.messageId || `gas-${Date.now()}`,
+        to: params.to,
+      };
+    }
   }
 
-  if (!proxyRes.ok || parsed.success !== true) {
-    throw new Error(parsed.error || parsed.message || GAS_DEPLOYMENT_HELP_MSG);
+  if (proxyRes.status === 404) {
+    throw new Error(GAS_DEPLOYMENT_HELP_MSG.routeNotFound);
+  }
+  if (proxyRes.status === 401 || proxyRes.status === 403) {
+    throw new Error(GAS_DEPLOYMENT_HELP_MSG.accessDenied);
+  }
+  if (!trimmed || trimmed.startsWith('<')) {
+    throw new Error(
+      `Réponse HTML ou vide reçue de /api/email-relay (HTTP ${proxyRes.status}). ${GAS_DEPLOYMENT_HELP_MSG.otherError}`
+    );
   }
 
-  return {
-    success: true,
-    messageId: parsed.messageId || `gas-${Date.now()}`,
-    to: params.to,
-  };
+  throw new Error(
+    `Réponse invalide du serveur /api/email-relay (HTTP ${proxyRes.status}) : ${trimmed.slice(0, 180)}`
+  );
 }
 
 async function postToBrevoRelay(data: {
@@ -687,8 +735,25 @@ async function postToBrevoRelay(data: {
     try {
       const cred = await signInAnonymously(auth);
       currentUser = cred.user;
-    } catch {
-      // ignore anonymous sign in failure
+    } catch (authErr: unknown) {
+      const code =
+        typeof authErr === 'object' && authErr !== null && 'code' in authErr
+          ? String((authErr as { code?: unknown }).code || '')
+          : '';
+      const message = authErr instanceof Error ? authErr.message : String(authErr || '');
+      if (
+        code === 'auth/admin-restricted-operation' ||
+        code === 'auth/operation-not-allowed' ||
+        message.includes('ADMIN_ONLY_OPERATION') ||
+        message.includes('OPERATION_NOT_ALLOWED')
+      ) {
+        throw new Error(
+          'La connexion anonyme est désactivée dans Firebase. Activez-la dans Firebase Console → Authentication → Sign-in method → Anonyme.'
+        );
+      }
+      throw new Error(
+        `Échec de la connexion anonyme Firebase (${code || message || 'erreur inconnue'}).`
+      );
     }
   }
   const idToken = currentUser ? await currentUser.getIdToken() : '';
@@ -696,55 +761,13 @@ async function postToBrevoRelay(data: {
     throw new Error('Authentification requise pour envoyer un e-mail via le relais.');
   }
 
-  const { relayUrl } = getRelayConfig();
-
-  let proxyRes: globalThis.Response;
-  try {
-    proxyRes = await fetch('/api/email-relay', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        relayUrl,
-        to,
-        subject,
-        type: 'transactional',
-        idToken,
-        ...(html ? { html } : {}),
-        ...(text ? { text } : {}),
-      }),
-    });
-  } catch {
-    throw new Error(GAS_DEPLOYMENT_HELP_MSG);
-  }
-
-  const rawProxy = await proxyRes.text().catch(() => '');
-  if (!rawProxy || rawProxy.trim().startsWith('<')) {
-    throw new Error(GAS_DEPLOYMENT_HELP_MSG);
-  }
-
-  let parsed: { success?: boolean; messageId?: string; error?: string; message?: string } = {};
-  try {
-    parsed = JSON.parse(rawProxy) as {
-      success?: boolean;
-      messageId?: string;
-      error?: string;
-      message?: string;
-    };
-  } catch {
-    throw new Error(GAS_DEPLOYMENT_HELP_MSG);
-  }
-
-  if (!proxyRes.ok || parsed.success !== true) {
-    throw new Error(parsed.error || parsed.message || GAS_DEPLOYMENT_HELP_MSG);
-  }
-
-  return {
-    success: true,
-    messageId: parsed.messageId || `gas-${Date.now()}`,
+  return tryProxyRelayFallback({
+    idToken,
     to,
-  };
+    subject,
+    html,
+    text,
+  });
 }
 
 /**
