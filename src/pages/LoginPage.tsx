@@ -14,6 +14,7 @@ import {
   Lock,
   Mail,
   MapPin,
+  MessageCircle,
   Percent,
   Phone,
   ShieldCheck,
@@ -27,7 +28,11 @@ import {
   getServices,
   subscribeServices,
 } from '../services/dataService';
-import { isRealNigerPhone, normalizeNigerPhone } from '../services/firebaseClient';
+import {
+  formatNigerPhoneDisplay,
+  isRealNigerPhone,
+  normalizeNigerPhone,
+} from '../services/firebaseClient';
 import { NIAMEY_ZONES, ServiceVertical, UserProfile, VerticalId } from '../types/models';
 
 export const LoginPage: React.FC = () => {
@@ -89,11 +94,29 @@ export const LoginPage: React.FC = () => {
   const [domainCopied, setDomainCopied] = useState(false);
 
   const [showResetModal, setShowResetModal] = useState(false);
+  const [resetTab, setResetTab] = useState<'email' | 'phone'>('email');
   const [resetInput, setResetInput] = useState('');
+  const [resetPhoneInput, setResetPhoneInput] = useState('');
   const [resetLoading, setResetLoading] = useState(false);
-  const [resetSuccess, setResetSuccess] = useState(false);
+  const [resetSuccessMessage, setResetSuccessMessage] = useState<string | null>(null);
   const [resetError, setResetError] = useState<string | null>(null);
-  const [resetSentEmail, setResetSentEmail] = useState<string>('');
+  const [resetCooldownSec, setResetCooldownSec] = useState<number>(() => {
+    try {
+      const until = Number(localStorage.getItem('msbukata_pwd_reset_cooldown_until') || '0');
+      const rem = Math.ceil((until - Date.now()) / 1000);
+      return rem > 0 ? rem : 0;
+    } catch {
+      return 0;
+    }
+  });
+
+  useEffect(() => {
+    if (resetCooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setResetCooldownSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resetCooldownSec]);
 
   const isUpgradingClient =
     isAuthReady &&
@@ -897,7 +920,7 @@ export const LoginPage: React.FC = () => {
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder={
                       mode === 'login'
-                        ? '96 11 22 33 ou MsLawali85@gmail.com'
+                        ? '96 11 22 33 ou nom@exemple.com'
                         : '96 11 22 33 ou +227...'
                     }
                     className="w-full min-h-[42px] pl-10 pr-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl font-mono focus:bg-white focus:outline-none focus:border-[#0C74C9] transition-colors"
@@ -920,10 +943,14 @@ export const LoginPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
-                          setShowResetModal(true);
-                          setResetInput(phone);
-                          setResetSuccess(false);
+                          const trimmed = phone.trim();
+                          const looksLikeEmail = trimmed.includes('@');
+                          setResetTab(looksLikeEmail || !trimmed ? 'email' : 'phone');
+                          setResetInput(looksLikeEmail ? trimmed : '');
+                          setResetPhoneInput(!looksLikeEmail ? trimmed : '');
+                          setResetSuccessMessage(null);
                           setResetError(null);
+                          setShowResetModal(true);
                         }}
                         className="text-[11px] font-semibold text-[#0C74C9] hover:underline cursor-pointer"
                       >
@@ -1027,7 +1054,7 @@ export const LoginPage: React.FC = () => {
           <div className="relative z-10 w-full sm:max-w-md rounded-t-[28px] sm:rounded-3xl bg-white p-5 sm:p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <h3 className="font-display text-base font-bold text-[#1E293B]">
-                Réinitialisation de mot de passe
+                Mot de passe oublié
               </h3>
               <button
                 type="button"
@@ -1038,87 +1065,229 @@ export const LoginPage: React.FC = () => {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-[#64748B] leading-relaxed">
-              Saisissez votre numéro de téléphone (<span className="font-mono">+227</span>) ou votre
-              adresse e-mail de récupération. Un mot de passe temporaire aléatoire (
-              <span className="font-mono">Buka-XXXXXXXX</span>, valable 24h) sera envoyé{' '}
-              <strong>directement par e-mail</strong> pour vous connecter sur{' '}
-              <span className="font-mono">/connexion</span>.
-            </p>
 
-            {resetSuccess ? (
-              <div className="p-4 bg-[#EBF4FF] border border-[#0C74C9]/20 rounded-2xl space-y-2 text-xs text-[#1E293B]">
-                <p className="font-bold text-[#0C74C9]">
-                  Mot de passe temporaire envoyé !
-                </p>
-                <p>
-                  Votre mot de passe temporaire (<span className="font-mono font-semibold">Buka-...</span>) vient d’être envoyé par e-mail à{' '}
-                  <strong className="font-mono bg-white px-2 py-0.5 rounded-md text-[#0C74C9] font-bold">
-                    {resetSentEmail}
-                  </strong>
-                  .
-                </p>
-                <p className="text-[11px] text-[#64748B]">
-                  Consultez votre boîte de réception (et vos spams), puis connectez-vous ici avec ce
-                  mot de passe temporaire : il vous sera immédiatement demandé de créer votre nouveau
-                  mot de passe personnel.
-                </p>
-              </div>
-            ) : (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
+            {/* Sélecteur : Compte avec e-mail vérifié / Google vs Compte avec numéro (+227) */}
+            <div className="grid grid-cols-2 gap-1 bg-[#F2F6FA] p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setResetTab('email');
                   setResetError(null);
-                  setResetLoading(true);
-                  try {
-                    const sentEmail = await resetPassword(resetInput);
-                    setResetSentEmail(sentEmail);
-                    setResetSuccess(true);
-                  } catch (err) {
-                    setResetError(
-                      err instanceof Error ? err.message : 'Erreur lors de la réinitialisation.'
-                    );
-                  } finally {
-                    setResetLoading(false);
-                  }
                 }}
-                className="space-y-4"
+                className={`min-h-[38px] rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  resetTab === 'email'
+                    ? 'bg-white text-[#0C74C9] shadow-xs'
+                    : 'text-[#64748B] hover:text-[#1E293B]'
+                }`}
               >
-                {resetError && (
-                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700">
-                    {resetError}
+                Par e-mail
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setResetTab('phone');
+                  setResetError(null);
+                }}
+                className={`min-h-[38px] rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  resetTab === 'phone'
+                    ? 'bg-white text-[#0C74C9] shadow-xs'
+                    : 'text-[#64748B] hover:text-[#1E293B]'
+                }`}
+              >
+                Par téléphone (+227)
+              </button>
+            </div>
+
+            {resetTab === 'email' ? (
+              <>
+                <p className="text-xs text-[#64748B] leading-relaxed">
+                  Si vous avez vérifié une adresse e-mail dans votre profil (ou utilisé Google),
+                  recevez un lien officiel de réinitialisation directement dans votre boîte mail.
+                </p>
+
+                {resetSuccessMessage ? (
+                  <div className="p-4 bg-[#EBF4FF] border border-[#0C74C9]/20 rounded-2xl space-y-2.5 text-xs text-[#1E293B]">
+                    <p className="font-bold text-[#0C74C9]">Demande prise en compte</p>
+                    <p className="leading-relaxed">{resetSuccessMessage}</p>
+                    <p className="text-[11px] text-[#64748B]">
+                      Pensez à vérifier votre dossier Spam ou Courrier indésirable.
+                    </p>
+                    <div className="pt-1 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        disabled={resetCooldownSec > 0}
+                        onClick={() => setResetSuccessMessage(null)}
+                        className="text-[11px] font-semibold text-[#0C74C9] hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {resetCooldownSec > 0
+                          ? `Renvoyer dans ${resetCooldownSec}s`
+                          : 'Renvoyer un lien'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowResetModal(false)}
+                        className="min-h-[36px] px-4 py-1.5 text-xs font-bold text-white bg-[#0C74C9] hover:bg-[#0072CE] rounded-xl cursor-pointer"
+                      >
+                        Fermer
+                      </button>
+                    </div>
                   </div>
+                ) : (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (resetCooldownSec > 0) return;
+                      setResetError(null);
+                      setResetLoading(true);
+                      try {
+                        const neutralMsg = await resetPassword(resetInput);
+                        setResetSuccessMessage(neutralMsg);
+                        try {
+                          localStorage.setItem(
+                            'msbukata_pwd_reset_cooldown_until',
+                            String(Date.now() + 60_000)
+                          );
+                        } catch {
+                          // ignore storage errors
+                        }
+                        setResetCooldownSec(60);
+                      } catch (err) {
+                        setResetError(
+                          err instanceof Error
+                            ? err.message
+                            : 'Impossible d’envoyer le lien de réinitialisation.'
+                        );
+                      } finally {
+                        setResetLoading(false);
+                      }
+                    }}
+                    className="space-y-4"
+                  >
+                    {resetError && (
+                      <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700">
+                        {resetError}
+                      </div>
+                    )}
+                    <div>
+                      <label className="block text-xs font-semibold text-[#1E293B] mb-1">
+                        Adresse e-mail du compte
+                      </label>
+                      <div className="relative">
+                        <Mail className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
+                        <input
+                          type="email"
+                          required
+                          value={resetInput}
+                          onChange={(e) => setResetInput(e.target.value)}
+                          placeholder="nom@gmail.com"
+                          className="w-full min-h-[42px] pl-10 pr-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9]"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowResetModal(false)}
+                        className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#64748B] hover:text-[#1E293B] cursor-pointer"
+                      >
+                        Annuler
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={resetLoading || resetCooldownSec > 0}
+                        className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#0C74C9] hover:bg-[#0072CE] rounded-xl cursor-pointer disabled:opacity-50"
+                      >
+                        {resetLoading
+                          ? 'Envoi...'
+                          : resetCooldownSec > 0
+                          ? `Patientez (${resetCooldownSec}s)`
+                          : 'Envoyer le lien par e-mail'}
+                      </button>
+                    </div>
+                  </form>
                 )}
+              </>
+            ) : (
+              <div className="space-y-4">
+                <div className="p-3.5 bg-[#EBF4FF] border border-[#0C74C9]/20 rounded-2xl text-xs text-[#1E293B] space-y-1.5 leading-relaxed">
+                  <p className="font-bold text-[#0C74C9]">
+                    Compte uniquement téléphone (+227)
+                  </p>
+                  <p className="text-[#64748B]">
+                    Votre compte a été créé uniquement avec un numéro de téléphone (sans e-mail
+                    vérifié). Aucune réinitialisation automatique n’existe pour ces comptes :
+                    contactez notre administration sur <strong>WhatsApp</strong> afin de vérifier votre
+                    identité et connaître la marche à suivre pour retrouver votre accès.
+                  </p>
+                </div>
+
                 <div>
                   <label className="block text-xs font-semibold text-[#1E293B] mb-1">
-                    Téléphone (+227) ou adresse e-mail du compte
+                    Votre numéro de téléphone (+227)
                   </label>
-                  <input
-                    type="text"
-                    required
-                    value={resetInput}
-                    onChange={(e) => setResetInput(e.target.value)}
-                    placeholder="96 11 22 33 ou exemple@gmail.com"
-                    className="w-full min-h-[42px] px-3 py-2 text-xs text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9]"
-                  />
+                  <div className="relative">
+                    <Phone className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
+                    <input
+                      type="tel"
+                      value={resetPhoneInput}
+                      onChange={(e) => setResetPhoneInput(e.target.value)}
+                      placeholder="Ex: 96 11 22 33"
+                      className="w-full min-h-[42px] pl-10 pr-3 py-2 text-xs font-mono text-[#1E293B] bg-[#F2F6FA] border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#0C74C9]"
+                    />
+                  </div>
                 </div>
-                <div className="flex items-center justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowResetModal(false)}
-                    className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#64748B] hover:text-[#1E293B] cursor-pointer"
-                  >
-                    Annuler
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={resetLoading}
-                    className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#0C74C9] hover:bg-[#0072CE] rounded-xl cursor-pointer disabled:opacity-50"
-                  >
-                    {resetLoading ? 'Envoi...' : 'Recevoir mon mot de passe temporaire'}
-                  </button>
-                </div>
-              </form>
+
+                {(() => {
+                  const envWhatsappRaw = (
+                    (import.meta.env.VITE_PLATFORM_ADMIN_WHATSAPP as string | undefined) || ''
+                  ).trim();
+                  const cleanSupportDigits = envWhatsappRaw.replace(/\D/g, '');
+                  const cleanSupport =
+                    cleanSupportDigits.length >= 8
+                      ? normalizeNigerPhone(cleanSupportDigits)
+                      : '';
+                  const cleanUserPhone = resetPhoneInput.trim()
+                    ? formatNigerPhoneDisplay(normalizeNigerPhone(resetPhoneInput))
+                    : 'mon numéro +227';
+                  const waMessage = `Bonjour l'équipe MS-Bukata, j'ai oublié l'accès à mon compte téléphone (${cleanUserPhone}). Pouvez-vous m'expliquer comment retrouver mon accès ?`;
+                  const waUrl = cleanSupport
+                    ? `https://wa.me/${cleanSupport}?text=${encodeURIComponent(waMessage)}`
+                    : '';
+                  return (
+                    <div className="space-y-3">
+                      {!waUrl && (
+                        <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900">
+                          Le numéro WhatsApp du support (variable{' '}
+                          <span className="font-mono font-semibold">
+                            VITE_PLATFORM_ADMIN_WHATSAPP
+                          </span>
+                          ) n’est pas encore configuré.
+                        </div>
+                      )}
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setShowResetModal(false)}
+                          className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#64748B] hover:text-[#1E293B] cursor-pointer"
+                        >
+                          Fermer
+                        </button>
+                        {waUrl && (
+                          <a
+                            href={waUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl inline-flex items-center gap-1.5"
+                          >
+                            <MessageCircle className="w-4 h-4" />
+                            <span>Contacter l’admin sur WhatsApp</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
             )}
           </div>
         </div>

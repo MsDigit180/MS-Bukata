@@ -99,18 +99,3 @@ export function getAdminToPartnerNewRequestAlertWhatsAppUrl(
     getAdminToPartnerNewRequestAlertText(req, serviceTitle, customNote)
   );
 }
-
-export function getAdminToUserPasswordResetWhatsAppUrl(
-  phone: string,
-  fullName: string,
-  resetEmail: string
-): string {
-  const msg = [
-    `Bonjour ${fullName},`,
-    `[Sécurité MS-Bukata] Un lien de réinitialisation de mot de passe vient d'être envoyé par l'administration à votre adresse : ${resetEmail}.`,
-    `Merci de consulter votre boîte de réception (ainsi que le dossier Spams/Courriers indésirables) pour définir votre nouveau mot de passe.`,
-  ].join('\n');
-  return buildWhatsAppUrl(phone, msg);
-}
-
-

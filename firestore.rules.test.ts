@@ -102,9 +102,16 @@ export const DIRTY_DOZEN_CASES = [
   },
   {
     id: 13,
-    name: 'Password Reset Enumeration & Recovery Email Tampering',
+    name: 'Password Reset Lookup & Unauthenticated Get/List/Write on /passwordResets',
     collection: 'passwordResets',
-    operation: 'list',
+    operation: 'get',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 14,
+    name: 'Password Reset Create/Update Even by Admin on /passwordResets',
+    collection: 'passwordResets',
+    operation: 'create',
     expected: 'PERMISSION_DENIED',
   },
 ];

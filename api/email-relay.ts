@@ -101,7 +101,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   }
 
   try {
-    const gasRes = await fetch(relayUrl, {
+    const targetUrl = new URL(relayUrl);
+    targetUrl.searchParams.set('auth', `Bearer ${idToken}`);
+
+    const gasRes = await fetch(targetUrl.toString(), {
       method: 'POST',
       headers: {
         'Content-Type': 'text/plain;charset=utf-8',
@@ -127,19 +130,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       rawText.includes('Sorry, unable to open the file at present') ||
       rawText.includes('ServiceLogin')
     ) {
+      const errorMsg = `Le relais Google Apps Script a refusé l’accès (HTTP ${gasRes.status}). Ouvrez votre projet Google Apps Script > Déployer > Gérer les déploiements > Modifier, réglez « Exécuter en tant que : Moi » et « Qui a accès : Tout le monde » (Anyone), puis redéployez et utilisez la nouvelle URL /exec.`;
+      console.error('Erreur /api/email-relay (GAS_ACCESS_DENIED):', gasRes.status);
       res.status(502).json({
         success: false,
         code: 'GAS_ACCESS_DENIED',
-        error: `Le relais Google Apps Script a refusé l’accès (HTTP ${gasRes.status}). Ouvrez votre projet Google Apps Script > Déployer > Gérer les déploiements > Modifier, réglez « Exécuter en tant que : Moi » et « Qui a accès : Tout le monde » (Anyone), puis redéployez et utilisez la nouvelle URL /exec.`,
+        error: errorMsg,
       });
       return;
     }
 
     if (rawText.trim().startsWith('<')) {
+      const titleMatch = rawText.match(/<title[^>]*>([^<]+)<\/title>/i);
+      const plainExcerpt = rawText
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 180);
+      const detail = (titleMatch?.[1]?.trim() || plainExcerpt).slice(0, 180);
+      const errorMsg =
+        gasRes.status === 404
+          ? `Déploiement Google Apps Script introuvable (HTTP 404). Vérifiez la variable VITE_EMAIL_RELAY_URL sur Vercel.${detail ? ` Détail : ${detail}` : ''}`
+          : `Le relais Google Apps Script a renvoyé une page HTML (HTTP ${gasRes.status}) au lieu d’une réponse JSON. Vérifiez le déploiement Web App (« Qui a accès : Tout le monde ») et la fonction doPost(e).${detail ? ` Détail : ${detail}` : ''}`;
+      console.error('Erreur /api/email-relay (GAS_HTML_RESPONSE):', gasRes.status, detail);
       res.status(502).json({
         success: false,
         code: 'GAS_HTML_RESPONSE',
-        error: `Le relais Google Apps Script a renvoyé une page HTML (HTTP ${gasRes.status}) au lieu d’une réponse JSON. Vérifiez le déploiement Web App (« Qui a accès : Tout le monde ») et la fonction doPost(e).`,
+        error: errorMsg,
       });
       return;
     }
@@ -159,12 +178,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     }
 
     if (!gasRes.ok || parsed.success !== true) {
+      const rawSnippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 180);
+      const errorMsg =
+        parsed.error ||
+        parsed.message ||
+        `Échec du relais Google Apps Script (HTTP ${gasRes.status})${rawSnippet ? ` : ${rawSnippet}` : '.'}`;
+      console.error('Erreur /api/email-relay (GAS_ERROR):', gasRes.status, errorMsg);
       res.status(502).json({
         success: false,
-        error:
-          parsed.error ||
-          parsed.message ||
-          `Échec du relais Google Apps Script (HTTP ${gasRes.status}).`,
+        error: errorMsg,
       });
       return;
     }

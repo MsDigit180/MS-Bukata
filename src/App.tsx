@@ -45,11 +45,9 @@ const AdminSpace = lazyImportWithRetry(() =>
 import { ArchitectureDocsPage } from './pages/ArchitectureDocsPage';
 
 const AppRoutes: React.FC = () => {
-  const { currentUser, pendingTempReset, isAuthReady } = useAuth();
+  const { currentUser, isAuthReady } = useAuth();
 
-  const mustForcePasswordChange =
-    (isAuthReady && currentUser?.mustChangePassword === true) ||
-    pendingTempReset !== null;
+  const mustForcePasswordChange = isAuthReady && currentUser?.mustChangePassword === true;
 
   if (mustForcePasswordChange) {
     return (

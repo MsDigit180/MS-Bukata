@@ -50,8 +50,6 @@ import {
   saveRelayUrlOverride,
 } from '../services/emailActions';
 import {
-  adminIssueTempPasswordByAdmin,
-  AdminTempPasswordResult,
   createAdminByAdmin,
   createPartnerByAdmin,
   createPartnerCatalogItem,
@@ -140,6 +138,7 @@ import {
   extractPhoneFromSyntheticEmail,
   formatNigerPhoneDisplay,
   isRealNigerPhone,
+  normalizeNigerPhone,
 } from '../services/firebaseClient';
 import { playPartnerAlertChime } from '../services/fcmService';
 import {
@@ -439,8 +438,8 @@ export const AdminSpace: React.FC = () => {
     }
   };
 
-  // Réinitialisation mot de passe Client / Partenaire (par e-mail de récupération)
-  const [resetTarget, setResetTarget] = useState<{
+  // Aide manuelle d'accès Client / Partenaire (procédure WhatsApp sans changement de mot de passe)
+  const [supportAccessTarget, setSupportAccessTarget] = useState<{
     uid: string;
     role: 'client' | 'partner';
     fullName: string;
@@ -449,16 +448,6 @@ export const AdminSpace: React.FC = () => {
     syntheticEmail?: string;
     recoveryEmail?: string;
   } | null>(null);
-  const [resetEmailInput, setResetEmailInput] = useState('');
-  const [resetSending, setResetSending] = useState(false);
-  const [resetSavingEmailOnly, setResetSavingEmailOnly] = useState(false);
-  const [resetError, setResetError] = useState<string | null>(null);
-  const [copiedTempPass, setCopiedTempPass] = useState(false);
-  const [resetResult, setResetResult] = useState<
-    | ({ kind: 'temp_password' } & AdminTempPasswordResult)
-    | { kind: 'saved_only'; emailSentTo: string; whatsappUrl: string }
-    | null
-  >(null);
 
   // Gestion Comptes Administrateurs
   const [showCreateAdminModal, setShowCreateAdminModal] = useState(false);
@@ -1205,7 +1194,7 @@ export const AdminSpace: React.FC = () => {
     }
   };
 
-  const openResetPasswordModal = (target: {
+  const openSupportAccessModal = (target: {
     uid: string;
     role: 'client' | 'partner';
     fullName: string;
@@ -1214,49 +1203,7 @@ export const AdminSpace: React.FC = () => {
     syntheticEmail?: string;
     recoveryEmail?: string;
   }) => {
-    const candidateEmail =
-      target.recoveryEmail?.trim() ||
-      (target.syntheticEmail && !target.syntheticEmail.toLowerCase().endsWith('@bukata.app')
-        ? target.syntheticEmail
-        : '');
-    setResetTarget(target);
-    setResetEmailInput(candidateEmail);
-    setResetError(null);
-    setResetResult(null);
-    setCopiedTempPass(false);
-  };
-
-  const handleSaveRecoveryEmailOnly = async () => {
-    if (!resetTarget || resetSavingEmailOnly || resetSending) return;
-    setResetError(null);
-    setResetResult(null);
-    setResetSavingEmailOnly(true);
-    try {
-      const savedEmail = await saveUserRecoveryEmailByAdmin({
-        adminUser: effectiveAdmin,
-        targetUid: resetTarget.uid,
-        targetRole: resetTarget.role,
-        targetName: resetTarget.businessName || resetTarget.fullName,
-        targetPhone: resetTarget.phone,
-        recoveryEmail: resetEmailInput,
-      });
-      setResetTarget((prev) => (prev ? { ...prev, recoveryEmail: savedEmail } : null));
-      setInspectingClient((prev) =>
-        prev && prev.uid === resetTarget.uid ? { ...prev, recoveryEmail: savedEmail } : prev
-      );
-      setResetResult({
-        kind: 'saved_only',
-        emailSentTo: savedEmail,
-        whatsappUrl: '',
-      });
-      loadAdminData();
-    } catch (err) {
-      setResetError(
-        err instanceof Error ? err.message : 'Impossible d’enregistrer l’e-mail de récupération.'
-      );
-    } finally {
-      setResetSavingEmailOnly(false);
-    }
+    setSupportAccessTarget(target);
   };
 
   const handleSendTransactionalEmail = async (e: React.FormEvent) => {
@@ -1290,50 +1237,6 @@ export const AdminSpace: React.FC = () => {
       );
     } finally {
       setTxEmailSending(false);
-    }
-  };
-
-  const handleSendTempPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!resetTarget || resetSending) return;
-    setResetError(null);
-    setResetResult(null);
-    setCopiedTempPass(false);
-    setResetSending(true);
-    try {
-      const result = await adminIssueTempPasswordByAdmin({
-        adminUser: effectiveAdmin,
-        targetUid: resetTarget.uid,
-        targetRole: resetTarget.role,
-        targetName: resetTarget.businessName || resetTarget.fullName,
-        targetPhone: resetTarget.phone,
-        recoveryEmail: resetEmailInput,
-      });
-      setResetTarget((prev) => (prev ? { ...prev, recoveryEmail: result.emailSentTo } : null));
-      setInspectingClient((prev) =>
-        prev && prev.uid === resetTarget.uid
-          ? { ...prev, recoveryEmail: result.emailSentTo, mustChangePassword: true }
-          : prev
-      );
-      setResetResult({
-        kind: 'temp_password',
-        ...result,
-      });
-      setBanner({
-        type: 'success',
-        text: result.emailDispatched
-          ? `Mot de passe temporaire généré et envoyé par e-mail à ${result.emailSentTo} pour ${resetTarget.businessName || resetTarget.fullName}.`
-          : `Mot de passe temporaire généré pour ${resetTarget.businessName || resetTarget.fullName} (à transmettre via e-mail ou WhatsApp).`,
-      });
-      loadAdminData();
-    } catch (err) {
-      setResetError(
-        err instanceof Error
-          ? err.message
-          : 'Impossible de générer le mot de passe temporaire.'
-      );
-    } finally {
-      setResetSending(false);
     }
   };
 
@@ -2722,7 +2625,7 @@ export const AdminSpace: React.FC = () => {
                         type="button"
                         onClick={() => {
                           const linkedPartnerUser = users.find((u) => u.uid === p.uid);
-                          openResetPasswordModal({
+                          openSupportAccessModal({
                             uid: String(p.uid),
                             role: 'partner',
                             fullName: p.fullName || p.businessName,
@@ -2734,8 +2637,8 @@ export const AdminSpace: React.FC = () => {
                         }}
                         className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-sky-800 dark:text-sky-300 bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 border border-sky-200 dark:border-sky-800 rounded-lg flex items-center gap-1 cursor-pointer whitespace-nowrap"
                       >
-                        <KeyRound className="w-3.5 h-3.5" />
-                        <span>Réinitialiser MDP</span>
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>Aide accès</span>
                       </button>
 
                       {p.status !== 'actif' && (
@@ -3150,6 +3053,20 @@ export const AdminSpace: React.FC = () => {
               )}
             </div>
 
+            <div className="rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 p-3.5 text-[11px] text-sky-950 dark:text-sky-200 leading-relaxed space-y-1">
+              <p className="font-bold flex items-center gap-1.5">
+                <MessageCircle className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400 shrink-0" />
+                <span>Support WhatsApp — Procédure manuelle en cas de mot de passe oublié</span>
+              </p>
+              <p>
+                Les comptes avec e-mail vérifié (ou Google) utilisent le lien autonome{' '}
+                <em>« Mot de passe oublié ? &gt; Par e-mail »</em> sur{' '}
+                <span className="font-mono">/connexion</span>. Pour les comptes uniquement téléphone,
+                vérifiez l’identité de l’utilisateur sur WhatsApp puis guidez-le selon la procédure
+                manuelle (aucun changement de mot de passe n’est effectué depuis l’interface admin).
+              </p>
+            </div>
+
             <div className="divide-y divide-slate-200 dark:divide-slate-800">
               {filteredClients.length === 0 ? (
                 <p className="py-6 text-xs text-slate-500 dark:text-slate-400 text-center">
@@ -3221,7 +3138,7 @@ export const AdminSpace: React.FC = () => {
                         <button
                           type="button"
                           onClick={() =>
-                            openResetPasswordModal({
+                            openSupportAccessModal({
                               uid: client.uid,
                               role: 'client',
                               fullName: client.fullName,
@@ -3232,8 +3149,8 @@ export const AdminSpace: React.FC = () => {
                           }
                           className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-sky-800 dark:text-sky-300 bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 border border-sky-200 dark:border-sky-800 rounded-lg flex items-center gap-1 cursor-pointer whitespace-nowrap"
                         >
-                          <KeyRound className="w-3.5 h-3.5" />
-                          <span>Réinitialiser MDP</span>
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          <span>Aide accès</span>
                         </button>
                         <button
                           type="button"
@@ -5000,7 +4917,7 @@ export const AdminSpace: React.FC = () => {
                 <button
                   type="button"
                   onClick={() =>
-                    openResetPasswordModal({
+                    openSupportAccessModal({
                       uid: inspectingClient.uid,
                       role: 'client',
                       fullName: inspectingClient.fullName,
@@ -5013,8 +4930,8 @@ export const AdminSpace: React.FC = () => {
                   }
                   className="min-h-[40px] px-4 py-2 bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-300 font-semibold rounded-xl text-xs inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  <span>Réinitialiser le mot de passe par e-mail</span>
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>Aide accès (WhatsApp)</span>
                 </button>
                 <button
                   type="button"
@@ -5373,36 +5290,36 @@ export const AdminSpace: React.FC = () => {
         </div>
       )}
 
-      {/* Modale de réinitialisation de mot de passe Client / Partenaire */}
-      {resetTarget && (
+      {/* Modale d'aide manuelle à l'accès Client / Partenaire (Option A — Plan Spark) */}
+      {supportAccessTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
           <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 p-6 border border-slate-200 dark:border-slate-800 shadow-xl space-y-4">
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-start gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0">
-                  <KeyRound className="w-4 h-4" />
+                  <MessageCircle className="w-4 h-4" />
                 </div>
                 <div>
                   <p className="text-[11px] font-semibold text-sky-700 dark:text-sky-400">
-                    Réinitialisation mot de passe ({resetTarget.role === 'partner' ? 'Partenaire' : 'Client'})
+                    Aide manuelle d’accès ({supportAccessTarget.role === 'partner' ? 'Partenaire' : 'Client'})
                   </p>
                   <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                    {resetTarget.businessName || resetTarget.fullName}
+                    {supportAccessTarget.businessName || supportAccessTarget.fullName}
                   </h3>
                   <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
                     {isRealNigerPhone(
-                      resetTarget.phone,
-                      resetTarget.role,
-                      resetTarget.syntheticEmail
+                      supportAccessTarget.phone,
+                      supportAccessTarget.role,
+                      supportAccessTarget.syntheticEmail
                     )
-                      ? formatNigerPhoneDisplay(resetTarget.phone)
+                      ? formatNigerPhoneDisplay(supportAccessTarget.phone)
                       : 'Numéro non renseigné'}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => setResetTarget(null)}
+                onClick={() => setSupportAccessTarget(null)}
                 className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold flex items-center justify-center cursor-pointer"
               >
                 ✕
@@ -5413,169 +5330,80 @@ export const AdminSpace: React.FC = () => {
               <p className="text-slate-600 dark:text-slate-300">
                 Identifiant Auth actuel :{' '}
                 <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
-                  {resetTarget.syntheticEmail ||
-                    resetTarget.recoveryEmail ||
+                  {supportAccessTarget.syntheticEmail ||
+                    supportAccessTarget.recoveryEmail ||
                     'Non renseigné'}
                 </span>
               </p>
-              <p className="text-slate-600 dark:text-slate-300">
-                E-mail de récupération enregistré :{' '}
-                <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
-                  {resetTarget.recoveryEmail || 'Non renseigné'}
-                </span>
-              </p>
-            </div>
-
-            <div className="rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 p-3 text-[11px] text-sky-900 dark:text-sky-200 leading-relaxed">
-              Génère un <strong>mot de passe temporaire aléatoire</strong> (<span className="font-mono">Buka-XXXXXXXX</span>, valable 24h),
-              enregistre son empreinte sécurisée dans Firestore, l’envoie directement via{' '}
-              <strong>Google Apps Script + Brevo</strong> avec l’identifiant et le lien{' '}
-              <span className="font-mono">/connexion</span>, et impose au{' '}
-              {resetTarget.role === 'partner' ? 'partenaire' : 'client'} de créer son nouveau mot
-              de passe personnel dès sa connexion.
-            </div>
-
-            {resetError && (
-              <div className="rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 p-3 text-xs text-rose-800 dark:text-rose-200 leading-relaxed whitespace-pre-line">
-                {resetError}
-              </div>
-            )}
-
-            {resetResult && (
-              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 p-3.5 text-xs text-emerald-900 dark:text-emerald-200 space-y-3">
-                <div className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                  <div className="space-y-1 flex-1 min-w-0">
-                    <p className="font-bold">
-                      {resetResult.kind === 'saved_only'
-                        ? 'Adresse e-mail de récupération enregistrée !'
-                        : 'Mot de passe temporaire généré et envoyé !'}
-                    </p>
-                    {resetResult.kind === 'saved_only' ? (
-                      <p className="text-[11px]">
-                        E-mail ciblé :{' '}
-                        <span className="font-mono font-semibold">{resetResult.emailSentTo}</span>
-                      </p>
-                    ) : (
-                      <>
-                        <p className="text-[11px]">
-                          Identifiant de connexion :{' '}
-                          <span className="font-mono font-semibold">{resetResult.loginIdentifier}</span>
-                        </p>
-                        <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 px-3 py-2">
-                          <div className="min-w-0">
-                            <span className="block text-[10px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                              Mot de passe temporaire
-                            </span>
-                            <span className="font-mono text-sm font-bold tracking-wide text-slate-900 dark:text-slate-100 select-all">
-                              {resetResult.tempPassword}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard?.writeText(resetResult.tempPassword).then(() => {
-                                setCopiedTempPass(true);
-                                setTimeout(() => setCopiedTempPass(false), 2000);
-                              });
-                            }}
-                            className="min-h-[34px] px-2.5 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/60 dark:hover:bg-emerald-900 text-emerald-800 dark:text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                          >
-                            {copiedTempPass ? (
-                              <>
-                                <Check className="w-3.5 h-3.5" />
-                                <span>Copié</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3.5 h-3.5" />
-                                <span>Copier</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                        <p className="text-[11px] text-emerald-800 dark:text-emerald-300 leading-relaxed pt-1">
-                          {resetResult.emailNote}
-                        </p>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {resetResult.kind !== 'saved_only' && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {resetResult.kind === 'temp_password' && resetResult.mailtoUrl && (
-                      <a
-                        href={resetResult.mailtoUrl}
-                        className="min-h-[38px] px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-lg inline-flex items-center gap-1.5"
-                      >
-                        <Mail className="w-3.5 h-3.5" />
-                        <span>Ouvrir dans l’e-mail</span>
-                      </a>
-                    )}
-                    {resetResult.whatsappUrl && (
-                      <a
-                        href={resetResult.whatsappUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="min-h-[38px] px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg inline-flex items-center gap-1.5"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        <span>Envoyer sur WhatsApp</span>
-                      </a>
-                    )}
-                  </div>
+              {supportAccessTarget.recoveryEmail &&
+                !supportAccessTarget.recoveryEmail.endsWith('@bukata.app') && (
+                  <p className="text-slate-600 dark:text-slate-300">
+                    E-mail renseigné :{' '}
+                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                      {supportAccessTarget.recoveryEmail}
+                    </span>
+                  </p>
                 )}
-              </div>
-            )}
+            </div>
 
-            <form onSubmit={handleSendTempPassword} className="space-y-3.5 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
-                  <Mail className="w-3.5 h-3.5 text-sky-600" />
-                  <span>Adresse e-mail de destination *</span>
-                </label>
-                <input
-                  type="email"
-                  required
-                  placeholder="client.ou.partenaire@gmail.com"
-                  value={resetEmailInput}
-                  onChange={(e) => setResetEmailInput(e.target.value)}
-                  className={inputBaseClass}
-                />
-              </div>
+            <div className="rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 p-3.5 text-[11px] text-sky-950 dark:text-sky-200 leading-relaxed space-y-2">
+              <p className="font-bold">Procédure manuelle (Plan Spark — sans changement de mot de passe in-app)</p>
+              <ol className="list-decimal pl-4 space-y-1">
+                <li>
+                  <strong>Vérifier l’identité sur WhatsApp</strong> : confirmez avec la personne son
+                  nom complet, son numéro <span className="font-mono">+227</span>, son quartier ou
+                  une prestation récente.
+                </li>
+                <li>
+                  <strong>Si le compte utilise un e-mail vérifié (ou Google)</strong> : invitez
+                  l’utilisateur à utiliser <em>« Mot de passe oublié ? &gt; Par e-mail »</em> sur{' '}
+                  <span className="font-mono">/connexion</span> ou la connexion Google.
+                </li>
+                <li>
+                  <strong>Si le compte est uniquement par téléphone</strong> : aucun administrateur
+                  ne peut modifier son mot de passe depuis l’application. Expliquez-lui comment
+                  retrouver son accès ; en dernier recours, il devra créer un nouveau compte (les
+                  demandes et avis liés à l’ancien identifiant restent sur l’ancien compte).
+                </li>
+              </ol>
+            </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={resetSavingEmailOnly || resetSending || !resetEmailInput.trim()}
-                    onClick={handleSaveRecoveryEmailOnly}
-                    className="min-h-[36px] px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold rounded-lg cursor-pointer disabled:opacity-50"
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs">
+              <button
+                type="button"
+                onClick={() => setSupportAccessTarget(null)}
+                className="min-h-[38px] px-3 py-2 text-slate-600 dark:text-slate-400 cursor-pointer"
+              >
+                Fermer
+              </button>
+              {isRealNigerPhone(
+                supportAccessTarget.phone,
+                supportAccessTarget.role,
+                supportAccessTarget.syntheticEmail
+              ) && (() => {
+                const targetName =
+                  supportAccessTarget.businessName || supportAccessTarget.fullName;
+                const hasRealAuthEmail = Boolean(
+                  supportAccessTarget.syntheticEmail &&
+                    !supportAccessTarget.syntheticEmail.toLowerCase().endsWith('@bukata.app')
+                );
+                const msg = hasRealAuthEmail
+                  ? `Bonjour ${targetName}, suite à votre demande sur MS-Bukata : votre compte est lié à l'adresse ${supportAccessTarget.syntheticEmail}. Vous pouvez utiliser l'option « Mot de passe oublié ? > Par e-mail » sur la page de connexion pour recevoir votre lien de réinitialisation.`
+                  : `Bonjour ${targetName}, suite à votre demande d'aide d'accès sur MS-Bukata : pour vérifier votre identité, merci de confirmer votre nom complet et votre quartier à Niamey.`;
+                const waUrl = `https://wa.me/${normalizeNigerPhone(supportAccessTarget.phone)}?text=${encodeURIComponent(msg)}`;
+                return (
+                  <a
+                    href={waUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[38px] px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg inline-flex items-center gap-1.5"
                   >
-                    {resetSavingEmailOnly ? 'Enreg...' : 'Sauver e-mail'}
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setResetTarget(null)}
-                    className="min-h-[38px] px-3 py-2 text-slate-600 dark:text-slate-400 cursor-pointer"
-                  >
-                    Fermer
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={resetSending || resetSavingEmailOnly}
-                    className="min-h-[38px] px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>{resetSending ? 'Génération...' : 'Envoyer mot de passe temp.'}</span>
-                  </button>
-                </div>
-              </div>
-            </form>
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>Contacter sur WhatsApp</span>
+                  </a>
+                );
+              })()}
+            </div>
           </div>
         </div>
       )}

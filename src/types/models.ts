@@ -70,24 +70,7 @@ export interface UserProfile {
   niameyZone?: string;
   gpsLocation?: { lat: number; lng: number };
   mustChangePassword?: boolean;
-  tempPasswordHash?: string;
-  tempPasswordExpiresAt?: string;
   createdAt: string;
-}
-
-export interface PasswordResetRecord {
-  id: string;
-  uid: string;
-  phone: string;
-  syntheticEmail: string;
-  recoveryEmail?: string;
-  fullName: string;
-  role: UserRole;
-  tempPasswordHash?: string | null;
-  tempPasswordExpiresAt?: string | null;
-  mustChangePassword: boolean;
-  createdAt: string;
-  updatedAt: string;
 }
 
 export interface AdminRecord {

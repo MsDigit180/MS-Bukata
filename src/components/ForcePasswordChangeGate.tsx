@@ -15,12 +15,8 @@ function getDashboardPathForRole(role: UserRole): string {
 export const ForcePasswordChangeGate: React.FC = () => {
   const {
     currentUser,
-    pendingTempReset,
     isAuthReady,
     completeForcedPasswordChange,
-    completePendingTempPasswordReset,
-    cancelPendingTempReset,
-    loginWithGoogle,
     logout,
   } = useAuth();
   const { showToast } = useAppStore();
@@ -28,40 +24,30 @@ export const ForcePasswordChangeGate: React.FC = () => {
 
   const [tempPassword, setTempPassword] = useState('');
   const [needsReauth, setNeedsReauth] = useState(false);
-  const [needsOldAuthPassword, setNeedsOldAuthPassword] = useState(false);
-  const [oldAuthPassword, setOldAuthPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPasswords, setShowPasswords] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const isActiveForcedUser = Boolean(
+  const isLocked = Boolean(
     isAuthReady && currentUser && currentUser.mustChangePassword === true
   );
-  const isActivePendingReset = Boolean(pendingTempReset);
-  const isLocked = isActiveForcedUser || isActivePendingReset;
 
-  const targetUid = currentUser?.uid || pendingTempReset?.record.uid || '';
-  const targetName =
-    currentUser?.fullName || pendingTempReset?.record.fullName || 'Utilisateur MS-Bukata';
-  const targetPhone = currentUser?.phone || pendingTempReset?.record.phone || '';
-  const targetRecoveryEmail =
-    currentUser?.recoveryEmail || pendingTempReset?.record.recoveryEmail || '';
-  const targetSyntheticEmail =
-    currentUser?.syntheticEmail || pendingTempReset?.record.syntheticEmail || '';
-  const targetRole: UserRole =
-    currentUser?.role || pendingTempReset?.record.role || 'client';
+  const targetUid = currentUser?.uid || '';
+  const targetName = currentUser?.fullName || 'Utilisateur MS-Bukata';
+  const targetPhone = currentUser?.phone || '';
+  const targetRecoveryEmail = currentUser?.recoveryEmail || '';
+  const targetSyntheticEmail = currentUser?.syntheticEmail || '';
+  const targetRole: UserRole = currentUser?.role || 'client';
 
   useEffect(() => {
     setTempPassword('');
     setNeedsReauth(false);
-    setNeedsOldAuthPassword(false);
-    setOldAuthPassword('');
     setNewPassword('');
     setConfirmPassword('');
     setError(null);
-  }, [targetUid, currentUser?.mustChangePassword, isActivePendingReset]);
+  }, [targetUid, currentUser?.mustChangePassword]);
 
   if (!isLocked) {
     return null;
@@ -83,36 +69,21 @@ export const ForcePasswordChangeGate: React.FC = () => {
 
     setLoading(true);
     try {
-      let updatedUser;
-      if (isActiveForcedUser) {
-        updatedUser = await completeForcedPasswordChange(
-          newPassword.trim(),
-          needsReauth ? tempPassword.trim() : undefined
-        );
-      } else {
-        updatedUser = await completePendingTempPasswordReset({
-          newPassword: newPassword.trim(),
-          oldPassword: needsOldAuthPassword ? oldAuthPassword.trim() : undefined,
-        });
-      }
+      const updatedUser = await completeForcedPasswordChange(
+        newPassword.trim(),
+        needsReauth ? tempPassword.trim() : undefined
+      );
 
       setTempPassword('');
-      setOldAuthPassword('');
       setNewPassword('');
       setConfirmPassword('');
       setNeedsReauth(false);
-      setNeedsOldAuthPassword(false);
       showToast('Nouveau mot de passe enregistré ! Bienvenue sur MS-Bukata.');
       navigate(getDashboardPathForRole(updatedUser.role), { replace: true });
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code;
       if (code === 'REQUIRES_REAUTH') {
         setNeedsReauth(true);
-      } else if (
-        code === 'SPARK_NEEDS_OLD_PASSWORD' ||
-        code === 'SPARK_REAUTH_OR_EMAIL_LINK'
-      ) {
-        setNeedsOldAuthPassword(true);
       }
       setError(
         err instanceof Error
@@ -124,29 +95,7 @@ export const ForcePasswordChangeGate: React.FC = () => {
     }
   };
 
-  const handleGoogleContinue = async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      const profile = await loginWithGoogle();
-      if (profile && profile.mustChangePassword !== true) {
-        navigate(getDashboardPathForRole(profile.role), { replace: true });
-      }
-    } catch (err: unknown) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Impossible de finaliser la connexion Google.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleExit = () => {
-    if (isActivePendingReset) {
-      cancelPendingTempReset();
-    }
     logout();
     navigate('/connexion', { replace: true });
   };
@@ -224,32 +173,6 @@ export const ForcePasswordChangeGate: React.FC = () => {
                   className="w-full pl-9 pr-10 py-2.5 text-xs bg-[#F2F6FA] dark:bg-slate-950 text-[#1E293B] dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:bg-white focus:border-[#0C74C9] focus:ring-1 focus:ring-[#0C74C9]"
                 />
               </div>
-            </div>
-          )}
-
-          {needsOldAuthPassword && (
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold text-[#1E293B] dark:text-slate-300">
-                Ancien mot de passe du compte (pour validation Auth)
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                <input
-                  type={showPasswords ? 'text' : 'password'}
-                  value={oldAuthPassword}
-                  onChange={(e) => setOldAuthPassword(e.target.value)}
-                  placeholder="Saisissez votre ancien mot de passe si connu"
-                  className="w-full pl-9 pr-10 py-2.5 text-xs bg-[#F2F6FA] dark:bg-slate-950 text-[#1E293B] dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:bg-white focus:border-[#0C74C9] focus:ring-1 focus:ring-[#0C74C9]"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={handleGoogleContinue}
-                disabled={loading}
-                className="w-full min-h-[38px] px-3 py-2 bg-[#F2F6FA] hover:bg-[#E5F0FA] dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-[#1E293B] dark:text-slate-100 text-xs font-semibold rounded-xl cursor-pointer transition-colors disabled:opacity-50"
-              >
-                Ou valider via Google Sign-In
-              </button>
             </div>
           )}
 

@@ -69,13 +69,7 @@ import {
   phoneToSyntheticEmail,
   secondaryPartnerAuth,
 } from './firebaseClient';
-import {
-  clearPasswordResetDirectoryForUser,
-  deletePasswordResetDirectoryForUser,
-  issueTempPasswordAndSendEmail,
-  sendTransactionalEmail,
-  syncPasswordResetDirectoryForUser,
-} from './emailActions';
+import { sendTransactionalEmail } from './emailActions';
 import {
   getAdminToPartnerNewRequestAlertText,
   getAdminToPartnerNewRequestAlertWhatsAppUrl,
@@ -697,21 +691,6 @@ export async function initFirestoreConfiguration(
       }
 
       await refreshAllMemoryCacheFromFirestore();
-
-      if (isAdminUser && memoryState.users.length > 0) {
-        Promise.all(
-          memoryState.users.map((u) =>
-            syncPasswordResetDirectoryForUser({
-              uid: u.uid,
-              phone: u.phone,
-              syntheticEmail: u.syntheticEmail,
-              recoveryEmail: u.recoveryEmail,
-              fullName: u.fullName,
-              role: u.role,
-            })
-          )
-        ).catch(() => {});
-      }
     } catch (err) {
       lastInitError = err instanceof Error ? err.message : String(err);
       console.warn('Initialisation configuration Firestore :', err);
@@ -1859,15 +1838,6 @@ export async function createPartnerByAdmin(params: {
     metadata: { businessName, verticalId, initialStatus, phone: normalizedPhone },
   });
 
-  await syncPasswordResetDirectoryForUser({
-    uid: newUserDoc.uid,
-    phone: newUserDoc.phone,
-    syntheticEmail: newUserDoc.syntheticEmail,
-    recoveryEmail: newUserDoc.recoveryEmail,
-    fullName: newUserDoc.fullName,
-    role: newUserDoc.role,
-  }).catch(() => {});
-
   memoryState.users = [newUserDoc, ...memoryState.users.filter((u) => u.uid !== newUid)];
   memoryState.partners = [
     newPartnerDoc,
@@ -1945,15 +1915,6 @@ export async function repairPartnerAuthLinkByAdmin(params: {
   } catch (e) {
     handleFirestoreError(e, OperationType.WRITE, `partners/${realUid}`);
   }
-
-  await syncPasswordResetDirectoryForUser({
-    uid: migratedUser.uid,
-    phone: migratedUser.phone,
-    syntheticEmail: migratedUser.syntheticEmail,
-    recoveryEmail: migratedUser.recoveryEmail,
-    fullName: migratedUser.fullName,
-    role: 'partner',
-  }).catch(() => {});
 
   memoryState.users = [
     migratedUser,
@@ -2135,18 +2096,6 @@ export async function updatePartnerByAdmin(
     targetId: partnerId,
     details: `Compte partenaire "${updatedPartner.businessName}" mis à jour (${updatedPartner.status}, commission: ${cleanCommission ?? 'défaut'}%).`,
   });
-
-  const syncedUser = memoryState.users.find((u) => u.uid === partnerId);
-  if (syncedUser) {
-    await syncPasswordResetDirectoryForUser({
-      uid: syncedUser.uid,
-      phone: syncedUser.phone,
-      syntheticEmail: syncedUser.syntheticEmail,
-      recoveryEmail: syncedUser.recoveryEmail,
-      fullName: syncedUser.fullName,
-      role: syncedUser.role,
-    }).catch(() => {});
-  }
 
   memoryState.partners[idx] = updatedPartner;
   notifyLocalListeners();
@@ -4009,15 +3958,6 @@ export async function createAdminByAdmin(params: {
     metadata: { adminId: newUid, email: displayEmail, phone: normalizedPhone },
   });
 
-  await syncPasswordResetDirectoryForUser({
-    uid: newUserDoc.uid,
-    phone: newUserDoc.phone,
-    syntheticEmail: newUserDoc.syntheticEmail,
-    recoveryEmail: newUserDoc.recoveryEmail,
-    fullName: newUserDoc.fullName,
-    role: newUserDoc.role,
-  }).catch(() => {});
-
   memoryState.users = [newUserDoc, ...memoryState.users.filter((u) => u.uid !== newUid)];
   memoryState.admins = [newAdminDoc, ...memoryState.admins.filter((a) => a.uid !== newUid)];
   notifyLocalListeners();
@@ -4154,18 +4094,6 @@ export async function updateAdminByAdmin(
     details: `Compte administrateur "${updatedAdmin.fullName}" mis à jour.`,
   });
 
-  const syncedAdminUser = memoryState.users.find((u) => u.uid === adminId);
-  if (syncedAdminUser) {
-    await syncPasswordResetDirectoryForUser({
-      uid: syncedAdminUser.uid,
-      phone: syncedAdminUser.phone,
-      syntheticEmail: syncedAdminUser.syntheticEmail,
-      recoveryEmail: syncedAdminUser.recoveryEmail,
-      fullName: syncedAdminUser.fullName,
-      role: syncedAdminUser.role,
-    }).catch(() => {});
-  }
-
   memoryState.admins[idx] = updatedAdmin;
   notifyLocalListeners();
   return updatedAdmin;
@@ -4258,13 +4186,6 @@ export async function deleteClientByAdmin(
   } catch (e) {
     handleFirestoreError(e, OperationType.DELETE, `users/${cleanUid}`);
   }
-
-  await deletePasswordResetDirectoryForUser({
-    uid: cleanUid,
-    phone: targetUser.phone,
-    syntheticEmail: targetUser.syntheticEmail,
-    recoveryEmail: targetUser.recoveryEmail,
-  }).catch(() => {});
 
   // Nettoyage des jetons FCM et notifications personnelles du client
   try {
@@ -4429,15 +4350,6 @@ export async function registerNewClientProfile(params: {
     targetId: newUser.uid,
     details: `Nouveau compte client enregistré (${newUser.phone}, quartier: ${newUser.niameyZone || 'N/A'}).`,
   });
-
-  await syncPasswordResetDirectoryForUser({
-    uid: newUser.uid,
-    phone: newUser.phone,
-    syntheticEmail: newUser.syntheticEmail,
-    recoveryEmail: newUser.recoveryEmail,
-    fullName: newUser.fullName,
-    role: newUser.role,
-  }).catch(() => {});
 
   return newUser;
 }
@@ -4605,15 +4517,6 @@ export async function registerNewPartnerAccount(params: {
     details: `Compte partenaire "${partnerProfileDoc.businessName}" (${partnerProfileDoc.verticalId}) enregistré en attente de validation.`,
   });
 
-  await syncPasswordResetDirectoryForUser({
-    uid: partnerUser.uid,
-    phone: partnerUser.phone,
-    syntheticEmail: partnerUser.syntheticEmail,
-    recoveryEmail: partnerUser.recoveryEmail,
-    fullName: partnerUser.fullName,
-    role: 'partner',
-  }).catch(() => {});
-
   return partnerUser;
 }
 
@@ -4639,11 +4542,7 @@ export async function updateUserPassword(params: {
     }).catch(() => {});
   }
 
-  const {
-    tempPasswordHash: _ignoredHash,
-    tempPasswordExpiresAt: _ignoredExp,
-    ...restBase
-  } = user || {
+  const baseUser: UserProfile = user || {
     uid,
     phone: UNSET_PHONE_PLACEHOLDER,
     syntheticEmail: auth.currentUser?.email || `${uid}@bukata.app`,
@@ -4653,19 +4552,9 @@ export async function updateUserPassword(params: {
   };
 
   const updatedUser: UserProfile = {
-    ...restBase,
+    ...baseUser,
     mustChangePassword: false,
   };
-
-  await clearPasswordResetDirectoryForUser({
-    uid: updatedUser.uid,
-    phone: updatedUser.phone,
-    syntheticEmail: updatedUser.syntheticEmail,
-    recoveryEmail: updatedUser.recoveryEmail,
-    fullName: updatedUser.fullName,
-    role: updatedUser.role,
-    extraIdentifiers: [auth.currentUser?.email || ''],
-  }).catch(() => {});
 
   if (idx >= 0) {
     memoryState.users[idx] = updatedUser;
@@ -4725,15 +4614,6 @@ export async function updateSelfPhoneNumber(
   } else {
     memoryState.users.push(updatedUser);
   }
-  await syncPasswordResetDirectoryForUser({
-    uid: updatedUser.uid,
-    phone: updatedUser.phone,
-    syntheticEmail: updatedUser.syntheticEmail,
-    recoveryEmail: updatedUser.recoveryEmail,
-    fullName: updatedUser.fullName,
-    role: updatedUser.role,
-  }).catch(() => {});
-
   localStorage.setItem('msbukata_session', JSON.stringify(updatedUser));
   notifyLocalListeners();
   return updatedUser;
@@ -4783,15 +4663,6 @@ export async function updateClientPhoneByAdmin(
     memoryState.users.push(updatedUser);
   }
 
-  await syncPasswordResetDirectoryForUser({
-    uid: updatedUser.uid,
-    phone: updatedUser.phone,
-    syntheticEmail: updatedUser.syntheticEmail,
-    recoveryEmail: updatedUser.recoveryEmail,
-    fullName: updatedUser.fullName,
-    role: updatedUser.role,
-  }).catch(() => {});
-
   notifyLocalListeners();
   return updatedUser;
 }
@@ -4822,15 +4693,6 @@ export async function updateSelfRecoveryEmail(
   } else {
     memoryState.users.push(updatedUser);
   }
-  await syncPasswordResetDirectoryForUser({
-    uid: updatedUser.uid,
-    phone: updatedUser.phone,
-    syntheticEmail: updatedUser.syntheticEmail,
-    recoveryEmail: updatedUser.recoveryEmail,
-    fullName: updatedUser.fullName,
-    role: updatedUser.role,
-  }).catch(() => {});
-
   localStorage.setItem('msbukata_session', JSON.stringify(updatedUser));
   notifyLocalListeners();
   return updatedUser;
@@ -4883,31 +4745,8 @@ export async function saveUserRecoveryEmailByAdmin(params: {
     handleFirestoreError(e, OperationType.UPDATE, `users/${targetUid}`);
   }
 
-  const syncedUser = memoryState.users.find((u) => u.uid === targetUid);
-  if (syncedUser) {
-    await syncPasswordResetDirectoryForUser({
-      uid: syncedUser.uid,
-      phone: syncedUser.phone,
-      syntheticEmail: syncedUser.syntheticEmail,
-      recoveryEmail: syncedUser.recoveryEmail,
-      fullName: syncedUser.fullName,
-      role: syncedUser.role,
-    }).catch(() => {});
-  }
-
   notifyLocalListeners();
   return cleanEmail;
-}
-
-export interface AdminTempPasswordResult {
-  tempPassword: string;
-  loginIdentifier: string;
-  emailSentTo: string;
-  emailDispatched: boolean;
-  emailNote: string;
-  mailtoUrl: string;
-  whatsappUrl: string;
-  messageId?: string;
 }
 
 export async function sendTransactionalEmailByAdmin(params: {
@@ -4940,46 +4779,6 @@ export async function sendTransactionalEmailByAdmin(params: {
       500
     ),
   });
-
-  return result;
-}
-
-export async function adminIssueTempPasswordByAdmin(params: {
-  adminUser: UserProfile;
-  targetUid: string;
-  targetRole: 'client' | 'partner';
-  targetName: string;
-  targetPhone: string;
-  recoveryEmail: string;
-}): Promise<AdminTempPasswordResult> {
-  const { adminUser, targetUid, targetRole, targetName, targetPhone, recoveryEmail } = params;
-  if (adminUser.role !== 'admin' || !auth.currentUser) {
-    throw new Error('Accès refusé : réservé à l’administrateur.');
-  }
-
-  const cleanEmail = validateDeliverableRecoveryEmail(recoveryEmail);
-  const appBaseUrl =
-    typeof window !== 'undefined' ? window.location.origin : 'https://swift-chord-3smzh.web.app';
-
-  const result = await issueTempPasswordAndSendEmail({
-    targetUid,
-    targetRole,
-    targetName,
-    targetPhone,
-    recoveryEmail: cleanEmail,
-    appBaseUrl,
-  });
-
-  const userIdx = memoryState.users.findIndex((u) => u.uid === targetUid);
-  if (userIdx >= 0) {
-    memoryState.users[userIdx] = {
-      ...memoryState.users[userIdx],
-      recoveryEmail: cleanEmail,
-      mustChangePassword: true,
-    };
-  }
-  await refreshAllMemoryCacheFromFirestore().catch(() => {});
-  notifyLocalListeners();
 
   return result;
 }
@@ -5044,13 +4843,8 @@ export async function completeForcedPasswordChange(params: {
         tempPasswordExpiresAt: deleteField(),
       });
     } else {
-      const {
-        tempPasswordHash: _h,
-        tempPasswordExpiresAt: _e,
-        ...cleanBase
-      } = user;
       await setDoc(userRef, {
-        ...cleanBase,
+        ...user,
         mustChangePassword: false,
       });
     }
@@ -5058,31 +4852,10 @@ export async function completeForcedPasswordChange(params: {
     handleFirestoreError(e, OperationType.UPDATE, `users/${user.uid}`);
   }
 
-  const {
-    tempPasswordHash: _ignoredHash,
-    tempPasswordExpiresAt: _ignoredExp,
-    ...restUser
-  } = existingRaw ? { ...user, ...existingRaw } : user;
-
   const updatedUser: UserProfile = {
-    ...restUser,
+    ...(existingRaw ? { ...user, ...existingRaw } : user),
     mustChangePassword: false,
   };
-
-  await clearPasswordResetDirectoryForUser({
-    uid: updatedUser.uid,
-    phone: updatedUser.phone,
-    syntheticEmail: updatedUser.syntheticEmail,
-    recoveryEmail: updatedUser.recoveryEmail,
-    fullName: updatedUser.fullName,
-    role: updatedUser.role,
-    extraIdentifiers: [
-      auth.currentUser.email || '',
-      user.phone,
-      user.syntheticEmail,
-      user.recoveryEmail || '',
-    ],
-  });
 
   const idx = memoryState.users.findIndex((u) => u.uid === user.uid);
   if (idx >= 0) {

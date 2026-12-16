@@ -15,7 +15,7 @@ interface RoleGuardProps {
  * évitant toute éjection prématurée au rechargement de page.
  */
 export const RoleGuard: React.FC<RoleGuardProps> = ({ children, allowedRoles }) => {
-  const { currentUser, pendingTempReset, isAuthReady } = useAuth();
+  const { currentUser, isAuthReady } = useAuth();
   const location = useLocation();
 
   // Attendre la fin de l'initialisation de la session Firebase
@@ -30,7 +30,7 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({ children, allowedRoles }) 
     );
   }
 
-  if (currentUser?.mustChangePassword === true || pendingTempReset !== null) {
+  if (currentUser?.mustChangePassword === true) {
     return <ForcePasswordChangeGate />;
   }
 
