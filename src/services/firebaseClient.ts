@@ -15,7 +15,75 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+
+const apiKey = (import.meta.env.VITE_FIREBASE_API_KEY || '').trim();
+const authDomain = (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '').trim();
+const projectId = (import.meta.env.VITE_FIREBASE_PROJECT_ID || '').trim();
+const storageBucket = (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '').trim();
+const messagingSenderId = (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim();
+const appId = (import.meta.env.VITE_FIREBASE_APP_ID || '').trim();
+const firestoreDatabaseId = (import.meta.env.VITE_FIREBASE_DATABASE_ID || '').trim() || 'ai-studio-msbukata-ce235d9b-59bd-4934-bce0-1f2a9ea7ad73';
+
+const missingVars: string[] = [];
+if (!apiKey) missingVars.push('VITE_FIREBASE_API_KEY');
+if (!projectId) missingVars.push('VITE_FIREBASE_PROJECT_ID');
+if (!authDomain) missingVars.push('VITE_FIREBASE_AUTH_DOMAIN');
+if (!storageBucket) missingVars.push('VITE_FIREBASE_STORAGE_BUCKET');
+if (!appId) missingVars.push('VITE_FIREBASE_APP_ID');
+
+let appInstance: FirebaseApp | null = null;
+let authInstance: Auth | null = null;
+let dbInstance: Firestore | null = null;
+let secondaryAuthInstance: Auth | null = null;
+
+if (missingVars.length === 0) {
+  const firebaseConfig = {
+    apiKey,
+    authDomain,
+    projectId,
+    storageBucket,
+    messagingSenderId,
+    appId,
+    firestoreDatabaseId,
+  };
+
+  const existingApps = getApps();
+  appInstance =
+    existingApps.find((a: FirebaseApp) => a.name === '[DEFAULT]') ||
+    initializeApp(firebaseConfig);
+
+  authInstance = getAuth(appInstance);
+  setPersistence(authInstance, browserLocalPersistence).catch((err) => {
+    console.warn('Auth local persistence warning:', err);
+  });
+
+  try {
+    dbInstance = initializeFirestore(
+      appInstance,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    dbInstance = getFirestore(appInstance, firebaseConfig.firestoreDatabaseId);
+  }
+
+  const secondaryApp =
+    existingApps.find((a: FirebaseApp) => a.name === 'SecondaryPartnerCreator') ||
+    initializeApp(firebaseConfig, 'SecondaryPartnerCreator');
+  secondaryAuthInstance = getAuth(secondaryApp);
+  setPersistence(secondaryAuthInstance, inMemoryPersistence).catch((err) => {
+    console.warn('Secondary Auth persistence warning:', err);
+  });
+}
+
+export const primaryApp = appInstance as FirebaseApp;
+export const auth = authInstance as Auth;
+export const db = dbInstance as Firestore;
+export const secondaryPartnerAuth = secondaryAuthInstance as Auth;
 
 export enum OperationType {
   CREATE = 'create',
@@ -43,46 +111,6 @@ export interface FirestoreErrorInfo {
   };
 }
 
-const existingApps = getApps();
-export const primaryApp: FirebaseApp =
-  existingApps.find((a: FirebaseApp) => a.name === '[DEFAULT]') ||
-  initializeApp(firebaseConfig);
-
-// Configure Auth persistence to browserLocalPersistence (persists session across browser reloads & closures)
-export const auth: Auth = getAuth(primaryApp);
-setPersistence(auth, browserLocalPersistence).catch((err) => {
-  console.warn('Auth local persistence warning:', err);
-});
-
-// CRITICAL: Initialize Firestore with IndexedDB offline persistence for PWA mobile-first
-let firestoreInstance: Firestore;
-try {
-  firestoreInstance = initializeFirestore(
-    primaryApp,
-    {
-      localCache: persistentLocalCache({
-        tabManager: persistentMultipleTabManager(),
-      }),
-    },
-    firebaseConfig.firestoreDatabaseId
-  );
-} catch {
-  firestoreInstance = getFirestore(
-    primaryApp,
-    firebaseConfig.firestoreDatabaseId
-  );
-}
-export const db: Firestore = firestoreInstance;
-
-// Secondary Firebase App instance for admin creating a partner Auth account without dropping admin session
-export const secondaryPartnerApp: FirebaseApp =
-  existingApps.find((a: FirebaseApp) => a.name === 'SecondaryPartnerCreator') ||
-  initializeApp(firebaseConfig, 'SecondaryPartnerCreator');
-export const secondaryPartnerAuth: Auth = getAuth(secondaryPartnerApp);
-setPersistence(secondaryPartnerAuth, inMemoryPersistence).catch((err) => {
-  console.warn('Secondary Auth persistence warning:', err);
-});
-
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -91,13 +119,13 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: auth?.currentUser?.uid,
+      email: auth?.currentUser?.email,
+      emailVerified: auth?.currentUser?.emailVerified,
+      isAnonymous: auth?.currentUser?.isAnonymous,
+      tenantId: auth?.currentUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider: { providerId: string; email: string | null }) => ({
+        auth?.currentUser?.providerData?.map((provider: { providerId: string; email: string | null }) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) || [],
@@ -109,8 +137,8 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-// Test initial connection as required by skill
 export async function testConnection(): Promise<boolean> {
+  if (!db) return false;
   try {
     await getDocFromServer(doc(db, 'settings', 'commissions'));
     return true;
@@ -125,9 +153,6 @@ export async function testConnection(): Promise<boolean> {
 export const ADMIN_SUPPORT_PHONE = '22790000000';
 export const UNSET_PHONE_PLACEHOLDER = 'non_renseigne';
 
-/**
- * Normalise un numéro de téléphone nigérien au format 227XXXXXXXX
- */
 export function normalizeNigerPhone(rawInput: string): string {
   const digits = rawInput.replace(/\D/g, '');
   if (digits.startsWith('00227') && digits.length === 13) {
@@ -142,9 +167,6 @@ export function normalizeNigerPhone(rawInput: string): string {
   return digits.startsWith('227') ? digits : `227${digits}`;
 }
 
-/**
- * Extrait le numéro de téléphone depuis un e-mail synthétique @bukata.app (ex: 22796112233@bukata.app).
- */
 export function extractPhoneFromSyntheticEmail(email?: string | null): string | null {
   if (!email) return null;
   const match = email.trim().toLowerCase().match(/^(\d{8,15})@bukata\.app$/);
@@ -154,9 +176,6 @@ export function extractPhoneFromSyntheticEmail(email?: string | null): string | 
   return norm;
 }
 
-/**
- * Vérifie si un numéro correspond à un vrai numéro nigérien (et non au numéro par défaut de l'admin ou au marqueur non renseigné).
- */
 export function isRealNigerPhone(
   phone?: string | null,
   role?: string,
@@ -175,9 +194,6 @@ export function isRealNigerPhone(
   return true;
 }
 
-/**
- * Formate un numéro 227XXXXXXXX en affichage lisible : +227 96 11 22 33
- */
 export function formatNigerPhoneDisplay(phone: string): string {
   if (!phone || phone.trim().toLowerCase() === UNSET_PHONE_PLACEHOLDER) {
     return 'Non renseigné';
@@ -194,11 +210,9 @@ export function formatNigerPhoneDisplay(phone: string): string {
   return `+${norm}`;
 }
 
-/**
- * Dérive l'email synthétique utilisé par Firebase Auth Email/Password sur le plan Spark
- * Ex: "96 11 22 33" -> "22796112233@bukata.app"
- */
 export function phoneToSyntheticEmail(rawPhone: string): string {
   const normalized = normalizeNigerPhone(rawPhone);
   return `${normalized}@bukata.app`;
 }
+
+export { missingVars };

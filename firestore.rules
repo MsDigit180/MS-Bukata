@@ -30,18 +30,9 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isBootstrappedAdmin() {
-      return isSignedIn() &&
-        request.auth.token.email != null &&
-        request.auth.token.email.lower() == 'mslawali85@gmail.com' &&
-        request.auth.token.email_verified == true;
-    }
-
     function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isSignedIn() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
     function isOptionalString(data, field, maxLen) {
@@ -365,8 +356,7 @@ service cloud.firestore {
         !('tempPasswordExpiresAt' in incoming()) && (
           (isOwner(userId) && incoming().uid == request.auth.uid && (
             incoming().role == 'client' ||
-            (incoming().role == 'partner' && existsAfter(/databases/$(database)/documents/partners/$(userId))) ||
-            (isBootstrappedAdmin() && incoming().role == 'admin')
+            (incoming().role == 'partner' && existsAfter(/databases/$(database)/documents/partners/$(userId)))
           )) ||
           isAdmin()
         );
@@ -410,10 +400,8 @@ service cloud.firestore {
       allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
       allow list: if isAdmin();
 
-      allow create: if isValidId(adminId) && isValidAdminDoc(incoming()) && (
-        (isBootstrappedAdmin() && isOwner(adminId) && incoming().uid == request.auth.uid) ||
-        isAdmin()
-      );
+      allow create: if isValidId(adminId) && isValidAdminDoc(incoming()) &&
+        isAdmin();
 
       allow update: if isAdmin() && isValidId(adminId) && isValidAdminDoc(incoming());
       allow delete: if isAdmin() && isValidId(adminId);

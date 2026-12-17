@@ -103,7 +103,22 @@ async function ensureFcmServiceWorker(): Promise<ServiceWorkerRegistration | nul
     return cachedSwRegistration;
   }
   try {
-    const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js', {
+    const apiKey = (import.meta.env.VITE_FIREBASE_API_KEY || '').trim();
+    const authDomain = (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '').trim();
+    const projectId = (import.meta.env.VITE_FIREBASE_PROJECT_ID || '').trim();
+    const storageBucket = (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '').trim();
+    const messagingSenderId = (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim();
+    const appId = (import.meta.env.VITE_FIREBASE_APP_ID || '').trim();
+
+    const swUrl = new URL('/firebase-messaging-sw.js', window.location.origin);
+    if (apiKey) swUrl.searchParams.set('apiKey', apiKey);
+    if (authDomain) swUrl.searchParams.set('authDomain', authDomain);
+    if (projectId) swUrl.searchParams.set('projectId', projectId);
+    if (storageBucket) swUrl.searchParams.set('storageBucket', storageBucket);
+    if (messagingSenderId) swUrl.searchParams.set('messagingSenderId', messagingSenderId);
+    if (appId) swUrl.searchParams.set('appId', appId);
+
+    const registration = await navigator.serviceWorker.register(swUrl.toString(), {
       scope: '/firebase-cloud-messaging-push-scope',
     });
     cachedSwRegistration = registration;

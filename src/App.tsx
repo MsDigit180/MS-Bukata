@@ -160,7 +160,41 @@ const AppRoutes: React.FC = () => {
   );
 };
 
+import { missingVars } from './services/firebaseClient';
+
+const FirebaseConfigErrorScreen: React.FC<{ missing: string[] }> = ({ missing }) => (
+  <div className="min-h-screen w-full bg-[#EEF2F6] flex items-center justify-center p-4">
+    <div className="bg-white rounded-3xl border border-rose-200 shadow-2xl max-w-lg w-full p-6 sm:p-8 space-y-5 text-left">
+      <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center font-bold text-xl">
+        ⚠️
+      </div>
+      <div className="space-y-2">
+        <h1 className="font-display text-lg font-bold text-slate-900">
+          Configuration Firebase incomplète
+        </h1>
+        <p className="text-xs text-slate-600 leading-relaxed">
+          L’application ne peut pas démarrer car certaines variables d’environnement Firebase sont manquantes dans votre configuration Vercel ou votre fichier <span className="font-mono">.env</span> :
+        </p>
+      </div>
+      <div className="bg-rose-50/70 border border-rose-200 rounded-xl p-3">
+        <ul className="list-disc pl-5 space-y-1 text-xs font-mono font-semibold text-rose-800">
+          {missing.map((v) => (
+            <li key={v}>{v}</li>
+          ))}
+        </ul>
+      </div>
+      <p className="text-[11px] text-slate-500 leading-relaxed">
+        Veuillez configurer ces variables dans les paramètres Vercel (<span className="font-semibold">Settings &gt; Environment Variables</span>) puis redéployer l’application.
+      </p>
+    </div>
+  </div>
+);
+
 export function App() {
+  if (missingVars.length > 0) {
+    return <FirebaseConfigErrorScreen missing={missingVars} />;
+  }
+
   return (
     <BrowserRouter>
       <AuthProvider>
