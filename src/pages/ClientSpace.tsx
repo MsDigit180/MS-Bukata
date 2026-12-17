@@ -46,7 +46,7 @@ import {
 import {
   NIAMEY_ZONES,
   PartnerAggregatedStats,
-  PartnerProfile,
+  PartnerPublicProfile,
   RequestStatus,
   Review,
   ServiceCategory,
@@ -59,7 +59,11 @@ import {
   buildServiceCategoriesList,
   getServiceIcon,
 } from '../utils/serviceCatalog';
-import { getClientToPartnerWhatsAppUrl } from '../utils/whatsapp';
+import {
+  buildAdminWhatsAppUrl,
+  canClientContactPartner,
+  getClientToPartnerWhatsAppUrl,
+} from '../utils/whatsapp';
 
 const STATUS_BADGES: Record<RequestStatus, { label: string; className: string }> = {
   en_attente: { label: 'En attente', className: 'text-[#0C74C9] bg-[#E8F3FC]' },
@@ -119,7 +123,7 @@ export const ClientSpace: React.FC = () => {
   });
 
   const [partners, setPartners] = useState<
-    Array<PartnerProfile & { stats: PartnerAggregatedStats }>
+    Array<PartnerPublicProfile & { stats: PartnerAggregatedStats }>
   >([]);
   const [selectedPartnerId, setSelectedPartnerId] = useState<string>(
     incomingState.targetPartnerId || ''
@@ -146,6 +150,7 @@ export const ClientSpace: React.FC = () => {
     type: 'success' | 'error';
     text: string;
     whatsappUrl?: string;
+    whatsappLabel?: string;
   } | null>(null);
 
   const [reviewTargetReq, setReviewTargetReq] = useState<ServiceRequest | null>(null);
@@ -156,7 +161,7 @@ export const ClientSpace: React.FC = () => {
   const [disputeReason, setDisputeReason] = useState<string>('');
 
   const [inspectReviewsPartner, setInspectReviewsPartner] = useState<{
-    partner: PartnerProfile;
+    partner: PartnerPublicProfile;
     reviews: Review[];
   } | null>(null);
   const [loadingData, setLoadingData] = useState<boolean>(true);
@@ -361,10 +366,18 @@ export const ClientSpace: React.FC = () => {
         niameyZone,
       });
       setDescription('');
+      const supportWhatsAppUrl = buildAdminWhatsAppUrl(
+        `Bonjour MS-Bukata, je viens d'envoyer la demande #${created.id} pour ${created.partnerBusinessName}.`
+      );
       setFeedbackBanner({
         type: 'success',
-        text: `Demande #${created.id} transmise à ${created.partnerBusinessName}.`,
-        whatsappUrl: getClientToPartnerWhatsAppUrl(created),
+        text: `Votre demande est envoyée (#${created.id}). Vous recevrez le contact du prestataire dès son acceptation.`,
+        ...(supportWhatsAppUrl
+          ? {
+              whatsappUrl: supportWhatsAppUrl,
+              whatsappLabel: 'Contacter le support MS-Bukata',
+            }
+          : {}),
       });
       loadData();
     } catch (err) {
@@ -619,7 +632,7 @@ export const ClientSpace: React.FC = () => {
                   className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                 >
                   <MessageCircle className="w-4 h-4" />
-                  <span>WhatsApp partenaire</span>
+                  <span>{feedbackBanner.whatsappLabel || 'Contacter le support MS-Bukata'}</span>
                 </a>
               )}
             </div>
@@ -879,8 +892,6 @@ export const ClientSpace: React.FC = () => {
                                   )}
                                 </div>
                                 <div className="mt-1 flex items-center flex-wrap gap-1.5 text-xs text-[#64748B]">
-                                  <span>{partner.fullName}</span>
-                                  <span aria-hidden="true">·</span>
                                   <span className="font-mono tabular-nums font-semibold text-[#1E293B]">
                                     {partner.stats.averageRating !== null ? (
                                       <>
@@ -1163,7 +1174,9 @@ export const ClientSpace: React.FC = () => {
                             {svcTitle}
                           </div>
                           <p className="font-display text-sm sm:text-base font-bold text-[#1E293B] truncate">
-                            {req.partnerBusinessName} ({req.partnerName})
+                            {req.partnerName && req.partnerName !== req.partnerBusinessName
+                              ? `${req.partnerBusinessName} (${req.partnerName})`
+                              : req.partnerBusinessName}
                           </p>
                         </div>
 
@@ -1192,15 +1205,17 @@ export const ClientSpace: React.FC = () => {
                       </div>
 
                       <div className="flex items-center flex-wrap gap-2 pt-1">
-                        <a
-                          href={getClientToPartnerWhatsAppUrl(req)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="min-h-[38px] px-3 py-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          <span>WhatsApp</span>
-                        </a>
+                        {canClientContactPartner(req) && (
+                          <a
+                            href={getClientToPartnerWhatsAppUrl(req)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[38px] px-3 py-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>WhatsApp</span>
+                          </a>
+                        )}
 
                         {req.status === 'en_attente' && (
                           <button

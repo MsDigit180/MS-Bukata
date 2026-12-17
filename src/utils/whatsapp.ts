@@ -1,6 +1,7 @@
 import {
   LEGACY_PLACEHOLDER_PHONES,
   formatNigerPhoneDisplay,
+  isRealNigerPhone,
   normalizeNigerPhone,
 } from '../services/firebaseClient';
 import { ServiceRequest } from '../types/models';
@@ -47,6 +48,13 @@ export function buildAdminWhatsAppUrl(message: string): string | null {
   const adminPhone = getConfiguredAdminWhatsApp();
   if (!adminPhone) return null;
   return buildWhatsAppUrl(adminPhone, message);
+}
+
+export function canClientContactPartner(req: ServiceRequest): boolean {
+  if (!['acceptee', 'en_cours', 'terminee'].includes(req.status)) {
+    return false;
+  }
+  return isRealNigerPhone(req.partnerPhone, 'partner');
 }
 
 export function getClientToPartnerWhatsAppUrl(req: ServiceRequest): string {
@@ -136,10 +144,19 @@ export function getAdminToPartnerNewRequestAlertText(
 export function getAdminToPartnerNewRequestAlertWhatsAppUrl(
   req: ServiceRequest,
   serviceTitle?: string,
-  customNote?: string
-): string {
+  customNote?: string,
+  fallbackPartnerPhone?: string | null
+): string | null {
+  const candidatePhone = isRealNigerPhone(req.partnerPhone, 'partner')
+    ? req.partnerPhone
+    : fallbackPartnerPhone && isRealNigerPhone(fallbackPartnerPhone, 'partner')
+    ? fallbackPartnerPhone
+    : '';
+  if (!candidatePhone) {
+    return null;
+  }
   return buildWhatsAppUrl(
-    req.partnerPhone,
+    candidatePhone,
     getAdminToPartnerNewRequestAlertText(req, serviceTitle, customNote)
   );
 }

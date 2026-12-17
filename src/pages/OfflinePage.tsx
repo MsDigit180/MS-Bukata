@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, MessageCircle, PhoneCall, WifiOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getRequestsForUser } from '../services/dataService';
-import { getClientToPartnerWhatsAppUrl } from '../utils/whatsapp';
+import { canClientContactPartner, getClientToPartnerWhatsAppUrl } from '../utils/whatsapp';
 
 export const OfflinePage: React.FC = () => {
   const { currentUser } = useAuth();
@@ -53,24 +53,26 @@ export const OfflinePage: React.FC = () => {
                 </p>
                 <p className="text-slate-600">{req.description}</p>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <a
-                  href={`tel:+${req.partnerPhone}`}
-                  className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 text-slate-800 font-semibold flex items-center gap-1"
-                >
-                  <PhoneCall className="w-3.5 h-3.5" />
-                  <span>Appeler</span>
-                </a>
-                <a
-                  href={getClientToPartnerWhatsAppUrl(req)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-700 text-white font-semibold flex items-center gap-1"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  <span>WhatsApp</span>
-                </a>
-              </div>
+              {canClientContactPartner(req) && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={`tel:+${req.partnerPhone}`}
+                    className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 text-slate-800 font-semibold flex items-center gap-1"
+                  >
+                    <PhoneCall className="w-3.5 h-3.5" />
+                    <span>Appeler</span>
+                  </a>
+                  <a
+                    href={getClientToPartnerWhatsAppUrl(req)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-700 text-white font-semibold flex items-center gap-1"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>WhatsApp</span>
+                  </a>
+                </div>
+              )}
             </div>
           ))}
         </div>

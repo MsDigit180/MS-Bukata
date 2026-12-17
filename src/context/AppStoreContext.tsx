@@ -19,7 +19,7 @@ import {
   markNotificationRead,
   submitClientReview,
   subscribeNotificationsForUser,
-  subscribePartners,
+  subscribePartnerPublic,
   subscribeRequestsForUser,
   subscribeServiceCategories,
   subscribeServices,
@@ -31,7 +31,7 @@ import {
 import {
   AppNotification,
   NIAMEY_ZONES,
-  PartnerProfile,
+  PartnerPublicProfile,
   ServiceCategory,
   ServiceCategoryMeta,
   ServiceRequest,
@@ -239,7 +239,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [firestoreCategories, setFirestoreCategories] = useState<ServiceCategory[]>(() =>
     getServiceCategories()
   );
-  const [firestorePartners, setFirestorePartners] = useState<PartnerProfile[]>(() =>
+  const [firestorePartners, setFirestorePartners] = useState<PartnerPublicProfile[]>(() =>
     getVisiblePartnersForClient()
   );
   const [catalogLoaded, setCatalogLoaded] = useState<boolean>(() => getServices().length > 0);
@@ -318,7 +318,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const unsubCategories = subscribeServiceCategories((cats) => {
       setFirestoreCategories(cats);
     });
-    const unsubPartners = subscribePartners((list) => {
+    const unsubPartners = subscribePartnerPublic((list) => {
       setFirestorePartners(list);
     });
     const handleDbUpdated = () => {

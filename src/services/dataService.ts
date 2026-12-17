@@ -43,10 +43,14 @@ import {
   Dispute,
   DisputeStatus,
   FirestoreCollectionStatus,
+  MaskRequestsPartnerPhoneReport,
   NiameyZoneDoc,
   PartnerAggregatedStats,
   PartnerCatalogItem,
   PartnerProfile,
+  PartnerPublicProfile,
+  PartnerPublicSyncIssue,
+  PartnerPublicSyncReport,
   PartnerStatus,
   RequestStatus,
   Review,
@@ -95,6 +99,195 @@ function normalizePartnerDoc(docId: string, raw: Record<string, unknown>): Partn
   };
 }
 
+const PARTNER_PUBLIC_KEYS = [
+  'uid',
+  'businessName',
+  'verticalId',
+  'status',
+  'isExclusive',
+  'indicativePriceLabel',
+  'basePriceFcfa',
+  'zones',
+  'bio',
+  'availabilityNote',
+  'createdAt',
+] as const;
+
+export function toPartnerPublicPayload(partner: PartnerProfile): PartnerPublicProfile {
+  return {
+    uid: partner.uid,
+    businessName: partner.businessName,
+    verticalId: partner.verticalId,
+    status: partner.status,
+    isExclusive: Boolean(partner.isExclusive),
+    indicativePriceLabel: partner.indicativePriceLabel,
+    basePriceFcfa: Number.isFinite(partner.basePriceFcfa) ? partner.basePriceFcfa : 0,
+    zones: Array.isArray(partner.zones) ? [...partner.zones] : [],
+    bio: partner.bio ?? '',
+    availabilityNote: partner.availabilityNote ?? '',
+    createdAt: partner.createdAt,
+  };
+}
+
+function normalizePartnerPublicDoc(
+  docId: string,
+  raw: Record<string, unknown>
+): PartnerPublicProfile {
+  return {
+    uid: typeof raw.uid === 'string' && raw.uid.trim().length > 0 ? raw.uid : docId,
+    businessName:
+      typeof raw.businessName === 'string' ? raw.businessName : 'Prestataire MS-Bukata',
+    verticalId: typeof raw.verticalId === 'string' ? (raw.verticalId as VerticalId) : 'it_services',
+    status:
+      raw.status === 'actif' || raw.status === 'suspendu' || raw.status === 'en_validation'
+        ? raw.status
+        : 'en_validation',
+    isExclusive: Boolean(raw.isExclusive),
+    indicativePriceLabel:
+      typeof raw.indicativePriceLabel === 'string' ? raw.indicativePriceLabel : 'Sur devis',
+    basePriceFcfa:
+      typeof raw.basePriceFcfa === 'number' && Number.isFinite(raw.basePriceFcfa)
+        ? raw.basePriceFcfa
+        : 0,
+    zones: Array.isArray(raw.zones)
+      ? raw.zones.filter((z): z is string => typeof z === 'string')
+      : [],
+    bio: typeof raw.bio === 'string' ? raw.bio : '',
+    availabilityNote: typeof raw.availabilityNote === 'string' ? raw.availabilityNote : '',
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
+  };
+}
+
+function upsertPartnerPublicInCache(publicDoc: PartnerPublicProfile): void {
+  memoryState.partnerPublic = [
+    publicDoc,
+    ...memoryState.partnerPublic.filter((p) => p.uid !== publicDoc.uid),
+  ];
+}
+
+function upsertPartnerPrivateInCache(partnerDoc: PartnerProfile): void {
+  const idx = memoryState.partners.findIndex((p) => p.uid === partnerDoc.uid);
+  if (idx >= 0) {
+    memoryState.partners[idx] = partnerDoc;
+  } else {
+    memoryState.partners = [partnerDoc, ...memoryState.partners];
+  }
+}
+
+function validatePartnerPublicRawForSync(
+  docId: string,
+  raw: Record<string, unknown>
+): { valid: true; payload: PartnerPublicProfile } | { valid: false; reason: string } {
+  const uid = raw.uid;
+  if (typeof uid !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) {
+    return { valid: false, reason: 'Champ uid invalide ou absent (1-128 caractères alphanumériques).' };
+  }
+  if (uid !== docId) {
+    return { valid: false, reason: `uid ("${uid}") différent de l’ID du document ("${docId}").` };
+  }
+
+  const businessName = raw.businessName;
+  if (typeof businessName !== 'string' || businessName.length < 1 || businessName.length > 120) {
+    return { valid: false, reason: 'businessName manquant ou hors limites (1-120 caractères).' };
+  }
+
+  const verticalId = raw.verticalId;
+  if (typeof verticalId !== 'string' || verticalId.length < 1 || verticalId.length > 64) {
+    return { valid: false, reason: 'verticalId manquant ou hors limites (1-64 caractères).' };
+  }
+
+  const status = raw.status;
+  if (status !== 'en_validation' && status !== 'actif' && status !== 'suspendu') {
+    return { valid: false, reason: `status invalide ("${String(status)}").` };
+  }
+
+  const isExclusive = raw.isExclusive;
+  if (typeof isExclusive !== 'boolean') {
+    return { valid: false, reason: 'isExclusive doit être un booléen.' };
+  }
+
+  const indicativePriceLabel = raw.indicativePriceLabel;
+  if (typeof indicativePriceLabel !== 'string' || indicativePriceLabel.length > 120) {
+    return { valid: false, reason: 'indicativePriceLabel invalide ou > 120 caractères.' };
+  }
+
+  const basePriceFcfa = raw.basePriceFcfa;
+  if (typeof basePriceFcfa !== 'number' || !Number.isFinite(basePriceFcfa) || basePriceFcfa < 0) {
+    return { valid: false, reason: 'basePriceFcfa doit être un nombre >= 0.' };
+  }
+
+  const zones = raw.zones;
+  if (
+    !Array.isArray(zones) ||
+    zones.length < 1 ||
+    zones.length > 20 ||
+    zones.some((z) => typeof z !== 'string' || z.trim().length === 0)
+  ) {
+    return { valid: false, reason: 'zones doit être une liste non vide (1-20 chaînes non vides).' };
+  }
+
+  const bio = raw.bio;
+  if (typeof bio !== 'string' || bio.length > 600) {
+    return { valid: false, reason: 'bio invalide ou > 600 caractères.' };
+  }
+
+  const availabilityNote = raw.availabilityNote;
+  if (typeof availabilityNote !== 'string' || availabilityNote.length > 200) {
+    return { valid: false, reason: 'availabilityNote invalide ou > 200 caractères.' };
+  }
+
+  const createdAt = raw.createdAt;
+  if (typeof createdAt !== 'string' || createdAt.length > 64) {
+    return { valid: false, reason: 'createdAt invalide ou > 64 caractères.' };
+  }
+
+  return {
+    valid: true,
+    payload: {
+      uid,
+      businessName,
+      verticalId: verticalId as VerticalId,
+      status,
+      isExclusive,
+      indicativePriceLabel,
+      basePriceFcfa,
+      zones: [...zones],
+      bio,
+      availabilityNote,
+      createdAt,
+    },
+  };
+}
+
+function isSamePartnerPublicDoc(
+  existing: Record<string, unknown>,
+  target: PartnerPublicProfile
+): boolean {
+  const keys = Object.keys(existing);
+  if (keys.length !== PARTNER_PUBLIC_KEYS.length) return false;
+  if (!PARTNER_PUBLIC_KEYS.every((k) => k in existing)) return false;
+
+  if (
+    existing.uid !== target.uid ||
+    existing.businessName !== target.businessName ||
+    existing.verticalId !== target.verticalId ||
+    existing.status !== target.status ||
+    existing.isExclusive !== target.isExclusive ||
+    existing.indicativePriceLabel !== target.indicativePriceLabel ||
+    existing.basePriceFcfa !== target.basePriceFcfa ||
+    existing.bio !== target.bio ||
+    existing.availabilityNote !== target.availabilityNote ||
+    existing.createdAt !== target.createdAt
+  ) {
+    return false;
+  }
+
+  if (!Array.isArray(existing.zones) || existing.zones.length !== target.zones.length) {
+    return false;
+  }
+  return existing.zones.every((z, i) => z === target.zones[i]);
+}
+
 function slugifyCategoryId(label: string): string {
   const slug = label
     .normalize('NFD')
@@ -134,6 +327,7 @@ interface MemoryCache {
   services: ServiceVertical[];
   zones: NiameyZoneDoc[];
   partners: PartnerProfile[];
+  partnerPublic: PartnerPublicProfile[];
   requests: ServiceRequest[];
   reviews: Review[];
   disputes: Dispute[];
@@ -150,6 +344,7 @@ const memoryState: MemoryCache = {
   services: [],
   zones: [],
   partners: [],
+  partnerPublic: [],
   requests: [],
   reviews: [],
   disputes: [],
@@ -434,7 +629,7 @@ export async function initializeAllBaseCollections(adminUser: UserProfile): Prom
     });
     if (createdDocs > 0) createdDocs += 1;
 
-    await refreshAllMemoryCacheFromFirestore();
+    await refreshAllMemoryCacheFromFirestore(adminUser);
     const statuses = await inspectFirestoreCollectionsStatus();
     return { createdDocs, statuses };
   } catch (error) {
@@ -471,31 +666,47 @@ export async function createStarterCollectionRecords(
   let createdDocs = 0;
 
   try {
-    // 1. partners (créer le partenaire de référence conforme si absent)
+    // 1. partners + partnerPublic (créer le partenaire de référence conforme si absent)
     const partnerId = 'partner-it-niamey-001';
     const partnerRef = doc(db, 'partners', partnerId);
-    const partnerSnap = await getDocFromServer(partnerRef).catch(() => getDoc(partnerRef));
-    if (!partnerSnap.exists()) {
-      const starterPartner: PartnerProfile = {
-        uid: partnerId,
-        fullName: 'Amadou Soumana',
-        businessName: 'Sahel Tech Solutions Niamey',
-        phone: '22796001122',
-        verticalId: 'it_services',
-        status: 'actif',
-        isExclusive: true,
-        indicativePriceLabel: '15 000 – 35 000 FCFA / intervention',
-        basePriceFcfa: 15000,
-        zones: ['Plateau (Commune I)', 'Kouara Kano (Commune I)'],
-        bio: 'Maintenance informatique, réseaux PME et dépannage matériel à Niamey.',
-        availabilityNote: 'Disponible Lun-Sam 08h-19h',
-        customCommissionRate: 12,
-        warningCount: 0,
-        antiBypassAcceptedAt: now,
-        createdAt: now,
-      };
-      await setDoc(partnerRef, starterPartner);
-      createdDocs += 1;
+    const partnerPublicRef = doc(db, 'partnerPublic', partnerId);
+    const [partnerSnap, partnerPublicSnap] = await Promise.all([
+      getDocFromServer(partnerRef).catch(() => getDoc(partnerRef)),
+      getDocFromServer(partnerPublicRef).catch(() => getDoc(partnerPublicRef)),
+    ]);
+    const starterPartner: PartnerProfile = partnerSnap.exists()
+      ? normalizePartnerDoc(partnerSnap.id, partnerSnap.data() as Record<string, unknown>)
+      : {
+          uid: partnerId,
+          fullName: 'Amadou Soumana',
+          businessName: 'Sahel Tech Solutions Niamey',
+          phone: '22796001122',
+          verticalId: 'it_services',
+          status: 'actif',
+          isExclusive: true,
+          indicativePriceLabel: '15 000 – 35 000 FCFA / intervention',
+          basePriceFcfa: 15000,
+          zones: ['Plateau (Commune I)', 'Kouara Kano (Commune I)'],
+          bio: 'Maintenance informatique, réseaux PME et dépannage matériel à Niamey.',
+          availabilityNote: 'Disponible Lun-Sam 08h-19h',
+          customCommissionRate: 12,
+          warningCount: 0,
+          antiBypassAcceptedAt: now,
+          createdAt: now,
+        };
+    if (!partnerSnap.exists() || !partnerPublicSnap.exists()) {
+      const batch = writeBatch(db);
+      if (!partnerSnap.exists()) {
+        batch.set(partnerRef, starterPartner);
+        createdDocs += 1;
+      }
+      if (!partnerPublicSnap.exists()) {
+        batch.set(partnerPublicRef, toPartnerPublicPayload(starterPartner));
+        createdDocs += 1;
+      }
+      await batch.commit();
+      upsertPartnerPrivateInCache(starterPartner);
+      upsertPartnerPublicInCache(toPartnerPublicPayload(starterPartner));
     }
 
     // 2. requests (1 demande clôturée conforme au schéma pour permettre la création de l'avis associé)
@@ -562,7 +773,7 @@ export async function createStarterCollectionRecords(
       });
     }
 
-    await refreshAllMemoryCacheFromFirestore();
+    await refreshAllMemoryCacheFromFirestore(adminUser);
     const statuses = await inspectFirestoreCollectionsStatus();
     return { createdDocs, statuses };
   } catch (error) {
@@ -696,7 +907,7 @@ export async function initFirestoreConfiguration(
         }
       }
 
-      await refreshAllMemoryCacheFromFirestore();
+      await refreshAllMemoryCacheFromFirestore(authenticatedUser);
     } catch (err) {
       lastInitError = err instanceof Error ? err.message : String(err);
       console.warn('Initialisation configuration Firestore :', err);
@@ -711,11 +922,18 @@ export async function initFirestoreConfiguration(
 }
 
 /**
- * Charge les collections réelles depuis Firestore dans le memoryState
+ * Charge les collections réelles depuis Firestore dans le memoryState,
+ * strictement selon le rôle de l'utilisateur courant :
+ * - Visiteur : collections publiques uniquement (dont partnerPublic), jamais partners.
+ * - Client : collections publiques (dont partnerPublic) + ses propres demandes/litiges/notifications, jamais partners.
+ * - Partenaire : collections publiques (dont partnerPublic) + son propre document partners/{uid} + ses demandes/litiges/notifications.
+ * - Admin : toutes les collections nécessaires à l'administration (dont partners).
  */
-export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
+export async function refreshAllMemoryCacheFromFirestore(
+  authenticatedUser?: UserProfile | null
+): Promise<void> {
   try {
-    // 0. Service Categories
+    // 0. Service Categories (public)
     try {
       const catSnap = await getDocs(collection(db, 'serviceCategories'));
       memoryState.serviceCategories = catSnap.empty
@@ -727,13 +945,13 @@ export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
       memoryState.serviceCategories = [];
     }
 
-    // 1. Services
+    // 1. Services (public)
     const servSnap = await getDocs(collection(db, 'services'));
     memoryState.services = servSnap.empty
       ? []
       : servSnap.docs.map((d) => normalizeServiceDoc(d.id, d.data() as Record<string, unknown>));
 
-    // 2. Zones
+    // 2. Zones (public)
     try {
       const zoneSnap = await getDocs(collection(db, 'zones'));
       memoryState.zones = zoneSnap.empty
@@ -745,34 +963,96 @@ export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
       memoryState.zones = [];
     }
 
-    // 3. Settings
+    // 3. Settings (public)
     const setSnap = await getDoc(doc(db, 'settings', 'commissions'));
     if (setSnap.exists()) {
       memoryState.commissionSettings = setSnap.data() as CommissionSettings;
     }
 
-    // 4. Partners
-    const partSnap = await getDocs(collection(db, 'partners'));
-    memoryState.partners = partSnap.empty
-      ? []
-      : partSnap.docs.map((d) => normalizePartnerDoc(d.id, d.data() as Record<string, unknown>));
+    // 4. PartnerPublic (catalogue public — jamais de téléphone ni fullName)
+    try {
+      const pubPartSnap = await getDocs(collection(db, 'partnerPublic'));
+      memoryState.partnerPublic = pubPartSnap.empty
+        ? []
+        : pubPartSnap.docs.map((d) =>
+            normalizePartnerPublicDoc(d.id, d.data() as Record<string, unknown>)
+          );
+    } catch {
+      memoryState.partnerPublic = [];
+    }
 
-    // 5. Reviews
+    // 5. Reviews (public)
     const revSnap = await getDocs(collection(db, 'reviews'));
     memoryState.reviews = revSnap.empty
       ? []
       : revSnap.docs.map((d) => d.data() as Review);
 
-    // 6. Collections protégées (si authentifié)
-    if (auth.currentUser) {
-      const uid = auth.currentUser.uid;
+    // 6. Collections protégées selon le rôle
+    const fbUser = auth.currentUser;
+    if (!fbUser) {
+      memoryState.partners = [];
+      memoryState.requests = [];
+      memoryState.disputes = [];
+      memoryState.notifications = [];
+      memoryState.admins = [];
+      memoryState.users = [];
+      memoryState.auditLogs = [];
+      memoryState.logs = [];
+      notifyLocalListeners();
+      return;
+    }
+
+    const uid = fbUser.uid;
+    let resolvedRole: 'client' | 'partner' | 'admin' | null =
+      authenticatedUser && authenticatedUser.uid === uid ? authenticatedUser.role : null;
+
+    if (!resolvedRole) {
+      try {
+        const userDocSnap = await getDoc(doc(db, 'users', uid));
+        if (userDocSnap.exists()) {
+          const uData = userDocSnap.data() as UserProfile;
+          resolvedRole = uData.role;
+          memoryState.users = [uData, ...memoryState.users.filter((u) => u.uid !== uid)];
+        }
+      } catch {
+        // Ignore read fallback
+      }
+    }
+
+    if (resolvedRole !== 'admin') {
+      if ((fbUser.email || '').toLowerCase() === 'mslawali85@gmail.com') {
+        resolvedRole = 'admin';
+      } else {
+        try {
+          const adminSelfSnap = await getDoc(doc(db, 'admins', uid));
+          if (adminSelfSnap.exists()) {
+            resolvedRole = 'admin';
+          }
+        } catch {
+          // Non-admin
+        }
+      }
+    }
+
+    if (resolvedRole === 'admin') {
+      try {
+        const partSnap = await getDocs(collection(db, 'partners'));
+        memoryState.partners = partSnap.empty
+          ? []
+          : partSnap.docs.map((d) =>
+              normalizePartnerDoc(d.id, d.data() as Record<string, unknown>)
+            );
+      } catch {
+        memoryState.partners = [];
+      }
+
       try {
         const reqSnap = await getDocs(collection(db, 'requests'));
         memoryState.requests = reqSnap.empty
           ? []
           : reqSnap.docs.map((d) => d.data() as ServiceRequest);
       } catch {
-        // Filtré par requête pour client/partenaire via subscribeRequestsForUser
+        // Ignorer
       }
 
       try {
@@ -781,27 +1061,24 @@ export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
           ? []
           : dispSnap.docs.map((d) => d.data() as Dispute);
       } catch {
-        // Normal si non-admin sans filtre
+        // Ignorer
       }
 
-      let isCurrentUserAdmin = memoryState.admins.some((a) => a.uid === uid);
       try {
         const adminSnap = await getDocs(collection(db, 'admins'));
-        if (!adminSnap.empty) {
-          memoryState.admins = adminSnap.docs
-            .map((d) => d.data() as AdminRecord)
-            .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          isCurrentUserAdmin = isCurrentUserAdmin || memoryState.admins.some((a) => a.uid === uid);
-        }
+        memoryState.admins = adminSnap.empty
+          ? []
+          : adminSnap.docs
+              .map((d) => d.data() as AdminRecord)
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       } catch {
-        // Réservé aux admins
+        // Ignorer
       }
 
       try {
-        const notifQuery = isCurrentUserAdmin
-          ? query(collection(db, 'notifications'), where('recipientId', 'in', [uid, 'admins']))
-          : query(collection(db, 'notifications'), where('recipientId', '==', uid));
-        const notifSnap = await getDocs(notifQuery);
+        const notifSnap = await getDocs(
+          query(collection(db, 'notifications'), where('recipientId', 'in', [uid, 'admins']))
+        );
         memoryState.notifications = notifSnap.empty
           ? []
           : notifSnap.docs.map((d) => d.data() as AppNotification);
@@ -815,7 +1092,7 @@ export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
           memoryState.users = userSnap.docs.map((d) => d.data() as UserProfile);
         }
       } catch {
-        // Normal pour un utilisateur non-admin selon les security rules
+        // Ignorer
       }
 
       try {
@@ -826,7 +1103,7 @@ export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         }
       } catch {
-        // Réservé aux admins
+        // Ignorer
       }
 
       try {
@@ -837,8 +1114,95 @@ export async function refreshAllMemoryCacheFromFirestore(): Promise<void> {
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         }
       } catch {
-        // Réservé aux admins
+        // Ignorer
       }
+    } else if (resolvedRole === 'partner') {
+      // Le partenaire ne lit que son propre document partners/{uid} (jamais de list sur partners)
+      try {
+        const ownPartnerSnap = await getDoc(doc(db, 'partners', uid));
+        memoryState.partners = ownPartnerSnap.exists()
+          ? [normalizePartnerDoc(ownPartnerSnap.id, ownPartnerSnap.data() as Record<string, unknown>)]
+          : [];
+      } catch {
+        memoryState.partners = [];
+      }
+
+      try {
+        const reqSnap = await getDocs(
+          query(collection(db, 'requests'), where('partnerId', '==', uid))
+        );
+        memoryState.requests = reqSnap.empty
+          ? []
+          : reqSnap.docs.map((d) => d.data() as ServiceRequest);
+      } catch {
+        // Ignorer
+      }
+
+      try {
+        const dispSnap = await getDocs(
+          query(collection(db, 'disputes'), where('partnerId', '==', uid))
+        );
+        memoryState.disputes = dispSnap.empty
+          ? []
+          : dispSnap.docs.map((d) => d.data() as Dispute);
+      } catch {
+        // Ignorer
+      }
+
+      try {
+        const notifSnap = await getDocs(
+          query(collection(db, 'notifications'), where('recipientId', '==', uid))
+        );
+        memoryState.notifications = notifSnap.empty
+          ? []
+          : notifSnap.docs.map((d) => d.data() as AppNotification);
+      } catch {
+        // Ignorer
+      }
+
+      memoryState.admins = [];
+      memoryState.auditLogs = [];
+      memoryState.logs = [];
+    } else {
+      // Client (ou utilisateur standard) : ne lit JAMAIS partners
+      memoryState.partners = [];
+
+      try {
+        const reqSnap = await getDocs(
+          query(collection(db, 'requests'), where('clientId', '==', uid))
+        );
+        memoryState.requests = reqSnap.empty
+          ? []
+          : reqSnap.docs.map((d) => d.data() as ServiceRequest);
+      } catch {
+        // Ignorer
+      }
+
+      try {
+        const dispSnap = await getDocs(
+          query(collection(db, 'disputes'), where('clientId', '==', uid))
+        );
+        memoryState.disputes = dispSnap.empty
+          ? []
+          : dispSnap.docs.map((d) => d.data() as Dispute);
+      } catch {
+        // Ignorer
+      }
+
+      try {
+        const notifSnap = await getDocs(
+          query(collection(db, 'notifications'), where('recipientId', '==', uid))
+        );
+        memoryState.notifications = notifSnap.empty
+          ? []
+          : notifSnap.docs.map((d) => d.data() as AppNotification);
+      } catch {
+        // Ignorer
+      }
+
+      memoryState.admins = [];
+      memoryState.auditLogs = [];
+      memoryState.logs = [];
     }
 
     notifyLocalListeners();
@@ -1015,16 +1379,17 @@ export function subscribeServiceCategories(
 
 /**
  * Récupère directement depuis Cloud Firestore les catégories (`serviceCategories`),
- * les services (`services`) et les partenaires (`partners`) pour la page de présentation publique.
+ * les services (`services`) et les profils publics partenaires (`partnerPublic`)
+ * pour la page de présentation publique et le catalogue client.
  */
 export async function fetchServicesCatalogFromFirestore(): Promise<{
   categories: ServiceCategory[];
   services: ServiceVertical[];
-  partners: PartnerProfile[];
+  partners: PartnerPublicProfile[];
 }> {
   let categories: ServiceCategory[] = [];
   let services: ServiceVertical[] = [];
-  let partners: PartnerProfile[] = [];
+  let partners: PartnerPublicProfile[] = [];
 
   try {
     const catSnap = await getDocsFromServer(collection(db, 'serviceCategories')).catch(() =>
@@ -1051,15 +1416,15 @@ export async function fetchServicesCatalogFromFirestore(): Promise<{
   }
 
   try {
-    const partSnap = await getDocsFromServer(collection(db, 'partners')).catch(() =>
-      getDocs(collection(db, 'partners'))
+    const partSnap = await getDocsFromServer(collection(db, 'partnerPublic')).catch(() =>
+      getDocs(collection(db, 'partnerPublic'))
     );
     partners = partSnap.docs.map((d) =>
-      normalizePartnerDoc(d.id, d.data() as Record<string, unknown>)
+      normalizePartnerPublicDoc(d.id, d.data() as Record<string, unknown>)
     );
-    memoryState.partners = partners;
+    memoryState.partnerPublic = partners;
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, 'partners');
+    handleFirestoreError(error, OperationType.GET, 'partnerPublic');
   }
 
   notifyLocalListeners();
@@ -1567,8 +1932,8 @@ export function getPartnerStats(partnerId: string): PartnerAggregatedStats {
 
 export function getVisiblePartnersForClient(
   verticalId?: VerticalId
-): Array<PartnerProfile & { stats: PartnerAggregatedStats }> {
-  return memoryState.partners
+): Array<PartnerPublicProfile & { stats: PartnerAggregatedStats }> {
+  return memoryState.partnerPublic
     .filter((p) => p.status === 'actif' && (!verticalId || p.verticalId === verticalId))
     .map((p) => ({
       ...p,
@@ -1592,6 +1957,69 @@ export function getPartnerById(uid: string): (PartnerProfile & { stats: PartnerA
   };
 }
 
+export function subscribePartnerPublic(
+  callback: (partners: Array<PartnerPublicProfile & { stats: PartnerAggregatedStats }>) => void
+): () => void {
+  return onSnapshot(
+    collection(db, 'partnerPublic'),
+    (snap) => {
+      memoryState.partnerPublic = snap.docs.map((d) =>
+        normalizePartnerPublicDoc(d.id, d.data() as Record<string, unknown>)
+      );
+      callback(
+        memoryState.partnerPublic.map((p) => ({
+          ...p,
+          stats: getPartnerStats(p.uid),
+        }))
+      );
+      notifyLocalListeners();
+    },
+    (err) => {
+      console.warn('Abonnement Firestore /partnerPublic :', err);
+      callback(
+        memoryState.partnerPublic.map((p) => ({
+          ...p,
+          stats: getPartnerStats(p.uid),
+        }))
+      );
+    }
+  );
+}
+
+export function subscribePartnerById(
+  uid: string,
+  callback: (partner: (PartnerProfile & { stats: PartnerAggregatedStats }) | null) => void
+): () => void {
+  if (!uid) {
+    callback(null);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'partners', uid),
+    (snap) => {
+      if (snap.exists()) {
+        const normalized = normalizePartnerDoc(snap.id, snap.data() as Record<string, unknown>);
+        upsertPartnerPrivateInCache(normalized);
+        callback({
+          ...normalized,
+          stats: getPartnerStats(normalized.uid),
+        });
+      } else {
+        memoryState.partners = memoryState.partners.filter((p) => p.uid !== uid);
+        callback(null);
+      }
+      notifyLocalListeners();
+    },
+    (err) => {
+      console.warn(`Abonnement Firestore /partners/${uid} :`, err);
+      callback(getPartnerById(uid));
+    }
+  );
+}
+
+/**
+ * Réservé à l'administration : écoute toute la collection privée /partners.
+ */
 export function subscribePartners(
   callback: (partners: Array<PartnerProfile & { stats: PartnerAggregatedStats }>) => void
 ): () => void {
@@ -1819,10 +2247,13 @@ export async function createPartnerByAdmin(params: {
     createdAt: now,
   });
 
+  const newPartnerPublicDoc = toPartnerPublicPayload(newPartnerDoc);
+
   try {
     const batch = writeBatch(db);
     batch.set(doc(db, 'users', newUid), newUserDoc);
     batch.set(doc(db, 'partners', newUid), newPartnerDoc);
+    batch.set(doc(db, 'partnerPublic', newUid), newPartnerPublicDoc);
     await batch.commit();
   } catch (e) {
     handleFirestoreError(e, OperationType.WRITE, `partners/${newUid}`);
@@ -1852,6 +2283,7 @@ export async function createPartnerByAdmin(params: {
     newPartnerDoc,
     ...memoryState.partners.filter((p) => p.uid !== newUid),
   ];
+  upsertPartnerPublicInCache(newPartnerPublicDoc);
   notifyLocalListeners();
   return newPartnerDoc;
 }
@@ -1910,12 +2342,16 @@ export async function repairPartnerAuthLinkByAdmin(params: {
     createdAt: existingRealUser?.createdAt || existingPartner.createdAt || now,
   });
 
+  const migratedPartnerPublic = toPartnerPublicPayload(migratedPartner);
+
   try {
     const batch = writeBatch(db);
     batch.set(doc(db, 'users', realUid), migratedUser);
     batch.set(doc(db, 'partners', realUid), migratedPartner);
+    batch.set(doc(db, 'partnerPublic', realUid), migratedPartnerPublic);
     if (oldPartnerId !== realUid) {
       batch.delete(doc(db, 'partners', oldPartnerId));
+      batch.delete(doc(db, 'partnerPublic', oldPartnerId));
       if (oldPartnerId.startsWith('partner-')) {
         batch.delete(doc(db, 'users', oldPartnerId));
       }
@@ -1932,6 +2368,10 @@ export async function repairPartnerAuthLinkByAdmin(params: {
   memoryState.partners = [
     migratedPartner,
     ...memoryState.partners.filter((p) => p.uid !== realUid && p.uid !== oldPartnerId),
+  ];
+  memoryState.partnerPublic = [
+    migratedPartnerPublic,
+    ...memoryState.partnerPublic.filter((p) => p.uid !== realUid && p.uid !== oldPartnerId),
   ];
   notifyLocalListeners();
   return migratedPartner;
@@ -1950,8 +2390,12 @@ export async function updatePartnerStatusByAdmin(
   if (idx === -1) throw new Error('Partenaire introuvable.');
 
   const updated: PartnerProfile = { ...memoryState.partners[idx], status: nextStatus };
+  const updatedPublic = toPartnerPublicPayload(updated);
   try {
-    await updateDoc(doc(db, 'partners', partnerId), { status: nextStatus });
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'partners', partnerId), { status: nextStatus });
+    batch.set(doc(db, 'partnerPublic', partnerId), updatedPublic);
+    await batch.commit();
   } catch (e) {
     handleFirestoreError(e, OperationType.UPDATE, `partners/${partnerId}`);
   }
@@ -1976,6 +2420,7 @@ export async function updatePartnerStatusByAdmin(
   });
 
   memoryState.partners[idx] = updated;
+  upsertPartnerPublicInCache(updatedPublic);
   notifyLocalListeners();
   return updated;
 }
@@ -2057,9 +2502,12 @@ export async function updatePartnerByAdmin(
     createdAt: current.createdAt,
   });
 
+  const updatedPartnerPublic = toPartnerPublicPayload(updatedPartner);
+
   try {
     const batch = writeBatch(db);
     batch.set(doc(db, 'partners', partnerId), updatedPartner);
+    batch.set(doc(db, 'partnerPublic', partnerId), updatedPartnerPublic);
 
     const existingUserIdx = memoryState.users.findIndex((u) => u.uid === partnerId);
     if (existingUserIdx >= 0) {
@@ -2107,6 +2555,7 @@ export async function updatePartnerByAdmin(
   });
 
   memoryState.partners[idx] = updatedPartner;
+  upsertPartnerPublicInCache(updatedPartnerPublic);
   notifyLocalListeners();
   return updatedPartner;
 }
@@ -2120,7 +2569,10 @@ export async function deletePartnerByAdmin(
   }
 
   try {
-    await deleteDoc(doc(db, 'partners', partnerId));
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'partners', partnerId));
+    batch.delete(doc(db, 'partnerPublic', partnerId));
+    await batch.commit();
   } catch (e) {
     handleFirestoreError(e, OperationType.DELETE, `partners/${partnerId}`);
   }
@@ -2144,6 +2596,9 @@ export async function deletePartnerByAdmin(
   });
 
   memoryState.partners = memoryState.partners.filter((p) => String(p.uid) !== String(partnerId));
+  memoryState.partnerPublic = memoryState.partnerPublic.filter(
+    (p) => String(p.uid) !== String(partnerId)
+  );
   notifyLocalListeners();
 }
 
@@ -2181,12 +2636,16 @@ export async function issue48hWarningToPartner(
     createdAt: new Date().toISOString(),
   };
 
+  const updatedPublic = toPartnerPublicPayload(updated);
   try {
     const batch = writeBatch(db);
     batch.update(doc(db, 'partners', partnerId), {
       warningCount: nextWarnings,
       status: nextStatus,
     });
+    if (nextStatus !== partner.status) {
+      batch.set(doc(db, 'partnerPublic', partnerId), updatedPublic);
+    }
     batch.set(doc(db, 'notifications', notifId), notif);
     await batch.commit();
   } catch (e) {
@@ -2202,6 +2661,9 @@ export async function issue48hWarningToPartner(
   });
 
   memoryState.partners[idx] = updated;
+  if (nextStatus !== partner.status) {
+    upsertPartnerPublicInCache(updatedPublic);
+  }
   memoryState.notifications.unshift(notif);
   notifyLocalListeners();
   return updated;
@@ -2416,17 +2878,29 @@ export async function updatePartnerSelfProfile(
     zones: cleanZones,
   };
 
-  try {
-    await updateDoc(doc(db, 'partners', partnerUser.uid), payload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `partners/${partnerUser.uid}`);
-  }
-
   const updated: PartnerProfile = {
     ...memoryState.partners[idx],
     ...payload,
   };
+  const updatedPublic = toPartnerPublicPayload(updated);
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'partners', partnerUser.uid), payload);
+    const pubRef = doc(db, 'partnerPublic', partnerUser.uid);
+    const pubSnap = await getDocFromServer(pubRef).catch(() => getDoc(pubRef));
+    if (pubSnap.exists()) {
+      batch.update(pubRef, payload);
+    } else {
+      batch.set(pubRef, updatedPublic);
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `partners/${partnerUser.uid}`);
+  }
+
   memoryState.partners[idx] = updated;
+  upsertPartnerPublicInCache(updatedPublic);
   notifyLocalListeners();
   return updated;
 }
@@ -2918,13 +3392,13 @@ export async function createServiceRequest(params: {
     throw new Error('Validation refusée : la description doit contenir au moins 10 caractères.');
   }
 
-  let partner = memoryState.partners.find((p) => p.uid === partnerId);
+  let partner = memoryState.partnerPublic.find((p) => p.uid === partnerId);
   if (!partner) {
     try {
-      const pSnap = await getDoc(doc(db, 'partners', partnerId));
+      const pSnap = await getDoc(doc(db, 'partnerPublic', partnerId));
       if (pSnap.exists()) {
-        partner = normalizePartnerDoc(pSnap.id, pSnap.data() as Record<string, unknown>);
-        memoryState.partners = [partner, ...memoryState.partners.filter((p) => p.uid !== partnerId)];
+        partner = normalizePartnerPublicDoc(pSnap.id, pSnap.data() as Record<string, unknown>);
+        upsertPartnerPublicInCache(partner);
       }
     } catch {
       // Fallback handled below
@@ -2942,9 +3416,9 @@ export async function createServiceRequest(params: {
     clientName: client.fullName,
     clientPhone: client.phone,
     partnerId: partner.uid,
-    partnerName: partner.fullName,
+    partnerName: partner.businessName,
     partnerBusinessName: partner.businessName,
-    partnerPhone: partner.phone,
+    partnerPhone: UNSET_PHONE_PLACEHOLDER,
     verticalId,
     description: description.trim(),
     urgency,
@@ -2991,7 +3465,6 @@ export async function createServiceRequest(params: {
     requestId: newReq.id,
     title: `Demande #${newReq.id} · ${serviceTitle} (${niameyZone})`.slice(0, 120),
     message: `${client.fullName} (+${client.phone}) · Urgence ${urgency.toUpperCase()} · Prestataire : ${partner.businessName}. "${description.trim()}"`.slice(0, 500),
-    whatsappPhone: (partner.phone || '').slice(0, 20),
     whatsappPreFilledText: getAdminToPartnerNewRequestAlertText(newReq, serviceTitle).slice(0, 500),
     read: false,
     createdAt: now,
@@ -3094,6 +3567,30 @@ export async function updateRequestStatusByPartner(
     throw new Error('Transition refusée : vous devez d’abord accepter la demande avant de la démarrer.');
   }
 
+  let resolvedPartnerPhone = current.partnerPhone;
+  if (nextStatus === 'acceptee') {
+    let partnerProfile = memoryState.partners.find((p) => p.uid === partnerUser.uid) || null;
+    if (!partnerProfile) {
+      try {
+        const pSnap = await getDocFromServer(doc(db, 'partners', partnerUser.uid)).catch(() =>
+          getDoc(doc(db, 'partners', partnerUser.uid))
+        );
+        if (pSnap.exists()) {
+          partnerProfile = normalizePartnerDoc(pSnap.id, pSnap.data() as Record<string, unknown>);
+          upsertPartnerPrivateInCache(partnerProfile);
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+    if (!partnerProfile || !partnerProfile.phone || partnerProfile.phone.length < 8) {
+      throw new Error(
+        'Votre fiche partenaire ne contient pas de numéro de téléphone valide pour accepter la demande.'
+      );
+    }
+    resolvedPartnerPhone = partnerProfile.phone;
+  }
+
   const now = new Date().toISOString();
   const updated: ServiceRequest = {
     ...current,
@@ -3101,15 +3598,20 @@ export async function updateRequestStatusByPartner(
     updatedAt: now,
     acceptedAt: nextStatus === 'acceptee' ? now : current.acceptedAt ?? null,
     startedAt: nextStatus === 'en_cours' ? now : current.startedAt ?? null,
+    partnerPhone: resolvedPartnerPhone,
   };
 
   try {
-    await updateDoc(doc(db, 'requests', requestId), {
+    const updatePayload: Record<string, unknown> = {
       status: updated.status,
       updatedAt: updated.updatedAt,
       acceptedAt: updated.acceptedAt ?? null,
       startedAt: updated.startedAt ?? null,
-    });
+    };
+    if (nextStatus === 'acceptee') {
+      updatePayload.partnerPhone = resolvedPartnerPhone;
+    }
+    await updateDoc(doc(db, 'requests', requestId), updatePayload);
   } catch (e) {
     handleFirestoreError(e, OperationType.UPDATE, `requests/${requestId}`);
   }
@@ -3594,7 +4096,11 @@ export async function createDispute(params: {
     clientId: req.clientId,
     clientName: req.clientName.slice(0, 100),
     partnerId: req.partnerId,
-    partnerName: `${req.partnerName} (${req.partnerBusinessName})`.slice(0, 100),
+    partnerName: (
+      req.partnerName && req.partnerName !== req.partnerBusinessName
+        ? `${req.partnerBusinessName} (${req.partnerName})`
+        : req.partnerBusinessName
+    ).slice(0, 100),
     openedByUid: actor.uid,
     openedByRole: actor.role === 'partner' ? 'partner' : 'client',
     reason: cleanReason,
@@ -3758,7 +4264,7 @@ export async function sendPartnerAlertFromAdmin(params: {
   request: ServiceRequest;
   customNote?: string;
   notificationIdToMarkRead?: string;
-}): Promise<{ notification: AppNotification; whatsappUrl: string }> {
+}): Promise<{ notification: AppNotification; whatsappUrl: string | null }> {
   const { adminUser, request, customNote, notificationIdToMarkRead } = params;
   if (adminUser.role !== 'admin' || !auth.currentUser) {
     throw new Error('Accès refusé : réservé à l’administrateur.');
@@ -3837,10 +4343,12 @@ export async function sendPartnerAlertFromAdmin(params: {
     },
   });
 
+  const fallbackPhone = memoryState.partners.find((p) => p.uid === request.partnerId)?.phone;
   const whatsappUrl = getAdminToPartnerNewRequestAlertWhatsAppUrl(
     request,
     serviceTitle,
-    trimmedNote
+    trimmedNote,
+    fallbackPhone
   );
 
   return { notification: alertNotif, whatsappUrl };
@@ -4521,6 +5029,7 @@ export async function registerNewPartnerAccount(params: {
         batch.set(userRef, partnerUser);
       }
       batch.set(partnerRef, partnerProfileDoc);
+      batch.set(doc(db, 'partnerPublic', params.uid), toPartnerPublicPayload(partnerProfileDoc));
       await batch.commit();
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `partners/${params.uid}`);
@@ -4535,6 +5044,7 @@ export async function registerNewPartnerAccount(params: {
     partnerProfileDoc,
     ...memoryState.partners.filter((p) => p.uid !== partnerProfileDoc.uid),
   ];
+  upsertPartnerPublicInCache(toPartnerPublicPayload(partnerProfileDoc));
   notifyLocalListeners();
 
   await createLogEntry({
@@ -4941,3 +5451,245 @@ export async function purgeLegacyTempPasswordFieldsByAdmin(
   notifyLocalListeners();
   return { scanned: usersSnap.size, cleaned: targets.length };
 }
+
+/**
+ * Synchronisation idempotente partners -> partnerPublic par lots de 100 écritures max,
+ * avec repli unitaire en cas d'échec d'un lot et validation stricte isValidPartnerPublic.
+ */
+export async function syncPartnerPublicProfilesByAdmin(
+  adminUser: UserProfile
+): Promise<PartnerPublicSyncReport> {
+  if (adminUser.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  const [partnersSnap, publicSnap] = await Promise.all([
+    getDocsFromServer(collection(db, 'partners')).catch(() => getDocs(collection(db, 'partners'))),
+    getDocsFromServer(collection(db, 'partnerPublic')).catch(() =>
+      getDocs(collection(db, 'partnerPublic'))
+    ),
+  ]);
+
+  const existingPublicMap = new Map<string, Record<string, unknown>>(
+    publicSnap.docs.map((d) => [d.id, d.data() as Record<string, unknown>])
+  );
+
+  let createdCount = 0;
+  let updatedCount = 0;
+  let ignoredCount = 0;
+  const invalidProfiles: PartnerPublicSyncIssue[] = [];
+  const errors: PartnerPublicSyncIssue[] = [];
+
+  type SyncOp = {
+    mode: 'create' | 'update';
+    uid: string;
+    businessName: string;
+    payload: PartnerPublicProfile;
+  };
+  const operations: SyncOp[] = [];
+
+  for (const pDoc of partnersSnap.docs) {
+    const raw = pDoc.data() as Record<string, unknown>;
+    const businessNameDisplay =
+      typeof raw.businessName === 'string' && raw.businessName.trim().length > 0
+        ? raw.businessName
+        : pDoc.id;
+
+    const validation = validatePartnerPublicRawForSync(pDoc.id, raw);
+    if (!validation.valid) {
+      invalidProfiles.push({
+        uid: pDoc.id,
+        businessName: businessNameDisplay,
+        reason: validation.reason,
+      });
+      continue;
+    }
+
+    const existingPublic = existingPublicMap.get(pDoc.id);
+    if (!existingPublic) {
+      operations.push({
+        mode: 'create',
+        uid: pDoc.id,
+        businessName: validation.payload.businessName,
+        payload: validation.payload,
+      });
+    } else if (isSamePartnerPublicDoc(existingPublic, validation.payload)) {
+      ignoredCount += 1;
+    } else {
+      operations.push({
+        mode: 'update',
+        uid: pDoc.id,
+        businessName: validation.payload.businessName,
+        payload: validation.payload,
+      });
+    }
+  }
+
+  const SYNC_BATCH_LIMIT = 100;
+  for (let i = 0; i < operations.length; i += SYNC_BATCH_LIMIT) {
+    const chunk = operations.slice(i, i + SYNC_BATCH_LIMIT);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      batch.set(doc(db, 'partnerPublic', op.uid), op.payload);
+    }
+
+    try {
+      await batch.commit();
+      for (const op of chunk) {
+        if (op.mode === 'create') createdCount += 1;
+        else updatedCount += 1;
+        upsertPartnerPublicInCache(op.payload);
+      }
+    } catch {
+      // Un document invalide fait échouer tout le lot atomique : relancer un par un pour isoler les erreurs
+      for (const op of chunk) {
+        try {
+          await setDoc(doc(db, 'partnerPublic', op.uid), op.payload);
+          if (op.mode === 'create') createdCount += 1;
+          else updatedCount += 1;
+          upsertPartnerPublicInCache(op.payload);
+        } catch (singleErr) {
+          errors.push({
+            uid: op.uid,
+            businessName: op.businessName,
+            reason:
+              singleErr instanceof Error
+                ? singleErr.message
+                : 'Erreur d’écriture Firestore sur partnerPublic.',
+          });
+        }
+      }
+    }
+  }
+
+  let finalPublicCount = publicSnap.size + createdCount;
+  try {
+    const postPublicSnap = await getDocsFromServer(collection(db, 'partnerPublic')).catch(() =>
+      getDocs(collection(db, 'partnerPublic'))
+    );
+    finalPublicCount = postPublicSnap.size;
+    memoryState.partnerPublic = postPublicSnap.docs.map((d) =>
+      normalizePartnerPublicDoc(d.id, d.data() as Record<string, unknown>)
+    );
+  } catch {
+    // Keep estimated count if re-read fails
+  }
+
+  const report: PartnerPublicSyncReport = {
+    totalPartnersRead: partnersSnap.size,
+    createdCount,
+    updatedCount,
+    ignoredCount,
+    errorCount: errors.length + invalidProfiles.length,
+    partnersCount: partnersSnap.size,
+    partnerPublicCount: finalPublicCount,
+    countsMatch: partnersSnap.size === finalPublicCount,
+    invalidProfiles,
+    errors,
+  };
+
+  await recordAuditLog({
+    actor: adminUser,
+    action: 'SYNC_PARTNER_PUBLIC_PROFILES',
+    targetCollection: 'partnerPublic',
+    targetId: 'batch_sync',
+    details: `Sync partnerPublic : ${report.totalPartnersRead} lu(s), ${report.createdCount} créé(s), ${report.updatedCount} mis à jour, ${report.ignoredCount} ignoré(s), ${report.errorCount} erreur(s)/invalide(s).`,
+  });
+
+  notifyLocalListeners();
+  return report;
+}
+
+/**
+ * Option B (idempotent) : masque partnerPhone -> 'non_renseigne' sur les demandes
+ * dont le statut est uniquement en_attente, refusee ou annulee.
+ * Ne touche JAMAIS aux demandes acceptee, en_cours ou terminee.
+ */
+export async function maskPendingRequestsPartnerPhoneByAdmin(
+  adminUser: UserProfile
+): Promise<MaskRequestsPartnerPhoneReport> {
+  if (adminUser.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
+
+  const reqSnap = await getDocsFromServer(collection(db, 'requests')).catch(() =>
+    getDocs(collection(db, 'requests'))
+  );
+
+  const MASKABLE_STATUSES = new Set<string>(['en_attente', 'refusee', 'annulee']);
+  const operations: Array<{ id: string; ref: ReturnType<typeof doc> }> = [];
+  let ignoredCount = 0;
+
+  for (const rDoc of reqSnap.docs) {
+    const data = rDoc.data() as Partial<ServiceRequest>;
+    if (
+      typeof data.status === 'string' &&
+      MASKABLE_STATUSES.has(data.status) &&
+      data.partnerPhone !== UNSET_PHONE_PLACEHOLDER
+    ) {
+      operations.push({ id: rDoc.id, ref: rDoc.ref });
+    } else {
+      ignoredCount += 1;
+    }
+  }
+
+  let updatedCount = 0;
+  const errors: Array<{ id: string; reason: string }> = [];
+  const MASK_BATCH_LIMIT = 100;
+
+  for (let i = 0; i < operations.length; i += MASK_BATCH_LIMIT) {
+    const chunk = operations.slice(i, i + MASK_BATCH_LIMIT);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      batch.update(op.ref, { partnerPhone: UNSET_PHONE_PLACEHOLDER });
+    }
+
+    try {
+      await batch.commit();
+      updatedCount += chunk.length;
+      const chunkIds = new Set(chunk.map((op) => op.id));
+      memoryState.requests = memoryState.requests.map((r) =>
+        chunkIds.has(r.id) ? { ...r, partnerPhone: UNSET_PHONE_PLACEHOLDER } : r
+      );
+    } catch {
+      for (const op of chunk) {
+        try {
+          await updateDoc(op.ref, { partnerPhone: UNSET_PHONE_PLACEHOLDER });
+          updatedCount += 1;
+          memoryState.requests = memoryState.requests.map((r) =>
+            r.id === op.id ? { ...r, partnerPhone: UNSET_PHONE_PLACEHOLDER } : r
+          );
+        } catch (singleErr) {
+          errors.push({
+            id: op.id,
+            reason:
+              singleErr instanceof Error
+                ? singleErr.message
+                : 'Erreur lors du masquage partnerPhone.',
+          });
+        }
+      }
+    }
+  }
+
+  const report: MaskRequestsPartnerPhoneReport = {
+    scannedCount: reqSnap.size,
+    eligibleCount: operations.length,
+    updatedCount,
+    ignoredCount,
+    errorCount: errors.length,
+    errors,
+  };
+
+  await recordAuditLog({
+    actor: adminUser,
+    action: 'MASK_PENDING_REQUESTS_PARTNER_PHONE',
+    targetCollection: 'requests',
+    targetId: 'batch_mask',
+    details: `Masquage partnerPhone : ${report.scannedCount} analysée(s), ${report.updatedCount} modifiée(s), ${report.ignoredCount} ignorée(s), ${report.errorCount} erreur(s).`,
+  });
+
+  notifyLocalListeners();
+  return report;
+}
+

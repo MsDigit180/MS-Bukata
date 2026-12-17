@@ -77,8 +77,8 @@ import {
   subscribeCommissionSettings,
   subscribeDisputesForUser,
   subscribeNotificationsForUser,
+  subscribePartnerById,
   subscribePartnerCatalogItems,
-  subscribePartners,
   subscribeRequestsForUser,
   subscribeReviewsForPartner,
   subscribeServiceCategories,
@@ -493,8 +493,7 @@ export const PartnerSpace: React.FC = () => {
     syncFromMemoryCache();
     void refreshFromServer(true);
 
-    const unsubPartners = subscribePartners((list) => {
-      const match = list.find((p) => p.uid === effectivePartnerUid) || null;
+    const unsubPartner = subscribePartnerById(effectivePartnerUid, (match) => {
       if (match) {
         setPartnerData(match);
         setInitialLoading(false);
@@ -609,7 +608,7 @@ export const PartnerSpace: React.FC = () => {
     window.addEventListener('bukata-db-updated', handleCacheUpdate);
 
     return () => {
-      unsubPartners();
+      unsubPartner();
       unsubRequests();
       unsubReviews();
       unsubDisputes();

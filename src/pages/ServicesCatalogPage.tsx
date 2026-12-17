@@ -20,12 +20,12 @@ import {
   getServices,
   getVisiblePartnersForClient,
   initializeAllBaseCollections,
-  subscribePartners,
+  subscribePartnerPublic,
   subscribeServiceCategories,
   subscribeServices,
 } from '../services/dataService';
 import {
-  PartnerProfile,
+  PartnerPublicProfile,
   ServiceCategory,
   ServiceVertical,
   VerticalId,
@@ -44,7 +44,7 @@ export const ServicesCatalogPage: React.FC = () => {
 
   const [categories, setCategories] = useState<ServiceCategory[]>(() => getServiceCategories());
   const [services, setServices] = useState<ServiceVertical[]>(() => getServices());
-  const [partners, setPartners] = useState<PartnerProfile[]>(() =>
+  const [partners, setPartners] = useState<PartnerPublicProfile[]>(() =>
     getVisiblePartnersForClient()
   );
 
@@ -89,7 +89,7 @@ export const ServicesCatalogPage: React.FC = () => {
     loadFromFirestore(false);
     const unsubCats = subscribeServiceCategories((cats) => setCategories(cats));
     const unsubServices = subscribeServices((list) => setServices(list));
-    const unsubPartners = subscribePartners((list) => setPartners(list));
+    const unsubPartners = subscribePartnerPublic((list) => setPartners(list));
 
     return () => {
       unsubCats();

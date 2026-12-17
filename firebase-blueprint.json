@@ -55,6 +55,25 @@
       },
       "required": ["uid", "fullName", "businessName", "phone", "verticalId", "status", "isExclusive", "indicativePriceLabel", "basePriceFcfa", "zones", "bio", "availabilityNote", "warningCount", "antiBypassAcceptedAt", "createdAt"]
     },
+    "PartnerPublic": {
+      "title": "PartnerPublic",
+      "description": "Publicly readable partner catalog profile in Niamey without PII (no phone, no fullName, no customCommissionRate, no warningCount).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "verticalId": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["en_validation", "actif", "suspendu"] },
+        "isExclusive": { "type": "boolean" },
+        "indicativePriceLabel": { "type": "string", "maxLength": 120 },
+        "basePriceFcfa": { "type": "number" },
+        "zones": { "type": "array" },
+        "bio": { "type": "string", "maxLength": 600 },
+        "availabilityNote": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["uid", "businessName", "verticalId", "status", "isExclusive", "indicativePriceLabel", "basePriceFcfa", "zones", "bio", "availabilityNote", "createdAt"]
+    },
     "ServiceCategory": {
       "title": "ServiceCategory",
       "description": "Service categories stored in Firestore to organize and group services.",
@@ -293,7 +312,11 @@
     },
     "/partners/{partnerId}": {
       "schema": { "$ref": "#/entities/Partner" },
-      "description": "Verified partners in Niamey."
+      "description": "Verified partners in Niamey (private profile data)."
+    },
+    "/partnerPublic/{partnerId}": {
+      "schema": { "$ref": "#/entities/PartnerPublic" },
+      "description": "Public catalog profiles for partners in Niamey without PII."
     },
     "/serviceCategories/{categoryId}": {
       "schema": { "$ref": "#/entities/ServiceCategory" },

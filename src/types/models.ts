@@ -142,6 +142,48 @@ export interface PartnerProfile {
   createdAt: string;
 }
 
+export interface PartnerPublicProfile {
+  uid: string;
+  businessName: string;
+  verticalId: VerticalId;
+  status: PartnerStatus;
+  isExclusive: boolean;
+  indicativePriceLabel: string;
+  basePriceFcfa: number;
+  zones: string[];
+  bio: string;
+  availabilityNote: string;
+  createdAt: string;
+}
+
+export interface PartnerPublicSyncIssue {
+  uid: string;
+  businessName: string;
+  reason: string;
+}
+
+export interface PartnerPublicSyncReport {
+  totalPartnersRead: number;
+  createdCount: number;
+  updatedCount: number;
+  ignoredCount: number;
+  errorCount: number;
+  partnersCount: number;
+  partnerPublicCount: number;
+  countsMatch: boolean;
+  invalidProfiles: PartnerPublicSyncIssue[];
+  errors: PartnerPublicSyncIssue[];
+}
+
+export interface MaskRequestsPartnerPhoneReport {
+  scannedCount: number;
+  eligibleCount: number;
+  updatedCount: number;
+  ignoredCount: number;
+  errorCount: number;
+  errors: Array<{ id: string; reason: string }>;
+}
+
 export interface ServiceVertical {
   id: VerticalId;
   categoryId: ServiceCategoryId;

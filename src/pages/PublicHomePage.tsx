@@ -17,14 +17,14 @@ import {
   getServiceCategories,
   getServices,
   getVisiblePartnersForClient,
-  subscribePartners,
+  subscribePartnerPublic,
   subscribeServiceCategories,
   subscribeServices,
 } from '../services/dataService';
 import {
   NIAMEY_ZONES,
   PartnerAggregatedStats,
-  PartnerProfile,
+  PartnerPublicProfile,
   Review,
   ServiceCategory,
   ServiceVertical,
@@ -50,7 +50,7 @@ export const PublicHomePage: React.FC = () => {
     getServiceCategories()
   );
   const [allVisiblePartners, setAllVisiblePartners] = useState<
-    Array<PartnerProfile & { stats: PartnerAggregatedStats }>
+    Array<PartnerPublicProfile & { stats: PartnerAggregatedStats }>
   >(() => getVisiblePartnersForClient());
 
   const [selectedServiceCategory, setSelectedServiceCategory] = useState<string>('all');
@@ -59,14 +59,14 @@ export const PublicHomePage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<VerticalId | 'all'>('all');
   const [selectedZone, setSelectedZone] = useState<string>('all');
   const [inspectPartnerReviews, setInspectPartnerReviews] = useState<{
-    partner: PartnerProfile & { stats: PartnerAggregatedStats };
+    partner: PartnerPublicProfile & { stats: PartnerAggregatedStats };
     reviews: Review[];
   } | null>(null);
 
   useEffect(() => {
     const unsubServices = subscribeServices((list) => setServices(list));
     const unsubCategories = subscribeServiceCategories((cats) => setServiceCategories(cats));
-    const unsubPartners = subscribePartners((list) => {
+    const unsubPartners = subscribePartnerPublic((list) => {
       setAllVisiblePartners(list.filter((p) => p.status === 'actif'));
     });
     return () => {
@@ -151,7 +151,7 @@ export const PublicHomePage: React.FC = () => {
   };
 
   const handleOpenReviewsModal = (
-    partner: PartnerProfile & { stats: PartnerAggregatedStats }
+    partner: PartnerPublicProfile & { stats: PartnerAggregatedStats }
   ) => {
     const reviews = getReviewsForPartner(partner.uid, 10);
     setInspectPartnerReviews({ partner, reviews });
@@ -478,9 +478,6 @@ export const PublicHomePage: React.FC = () => {
                           <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                         </span>
                       </div>
-                      <div className="text-xs text-slate-500 font-medium mt-0.5">
-                        {partner.fullName}
-                      </div>
                     </div>
 
                     <div className="text-right text-[11px] leading-tight shrink-0">
@@ -752,8 +749,7 @@ export const PublicHomePage: React.FC = () => {
                   Avis clients · {inspectPartnerReviews.partner.businessName}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  {inspectPartnerReviews.partner.fullName} ({inspectPartnerReviews.reviews.length}{' '}
-                  avis enregistrés)
+                  {inspectPartnerReviews.reviews.length} avis enregistrés
                 </p>
               </div>
               <button

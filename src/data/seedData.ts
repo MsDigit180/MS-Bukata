@@ -518,8 +518,14 @@ export const FIRESTORE_COLLECTIONS_CATALOG = [
   },
   {
     name: 'partners',
-    label: 'Partenaires (partners)',
-    description: 'Fiches publiques des prestataires audités et certifiés.',
+    label: 'Partenaires privés (partners)',
+    description: 'Données privées des prestataires (téléphone, nom complet, commissions, avertissements).',
+    category: 'business' as const,
+  },
+  {
+    name: 'partnerPublic',
+    label: 'Catalogue public prestataires (partnerPublic)',
+    description: 'Fiches publiques sans téléphone ni nom civil pour l’accueil et la recherche client.',
     category: 'business' as const,
   },
   {

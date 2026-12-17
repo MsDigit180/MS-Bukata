@@ -115,6 +115,44 @@ service cloud.firestore {
         data.createdAt is string && data.createdAt.size() <= 64;
     }
 
+    function isValidPartnerPublic(data) {
+      return data.keys().hasAll([
+          'uid', 'businessName', 'verticalId', 'status', 'isExclusive',
+          'indicativePriceLabel', 'basePriceFcfa', 'zones', 'bio',
+          'availabilityNote', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'businessName', 'verticalId', 'status', 'isExclusive',
+          'indicativePriceLabel', 'basePriceFcfa', 'zones', 'bio',
+          'availabilityNote', 'createdAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120 &&
+        data.verticalId is string && data.verticalId.size() >= 1 && data.verticalId.size() <= 64 &&
+        data.status in ['en_validation', 'actif', 'suspendu'] &&
+        data.isExclusive is bool &&
+        data.indicativePriceLabel is string && data.indicativePriceLabel.size() <= 120 &&
+        data.basePriceFcfa is number && data.basePriceFcfa >= 0 &&
+        data.zones is list && data.zones.size() >= 1 && data.zones.size() <= 20 && data.zones[0] is string &&
+        data.bio is string && data.bio.size() <= 600 &&
+        data.availabilityNote is string && data.availabilityNote.size() <= 200 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isPartnerPublicSyncedWithPartner(publicData, partnerData) {
+      return publicData.uid == partnerData.uid &&
+        publicData.status == partnerData.status &&
+        publicData.isExclusive == partnerData.isExclusive &&
+        publicData.businessName == partnerData.businessName &&
+        publicData.verticalId == partnerData.verticalId &&
+        publicData.createdAt == partnerData.createdAt &&
+        publicData.bio == partnerData.bio &&
+        publicData.availabilityNote == partnerData.availabilityNote &&
+        publicData.indicativePriceLabel == partnerData.indicativePriceLabel &&
+        publicData.basePriceFcfa == partnerData.basePriceFcfa &&
+        publicData.zones == partnerData.zones;
+    }
+
     function isValidServiceCategory(data) {
       return data.keys().hasAll(['id', 'label', 'description', 'order', 'isActive', 'createdAt']) &&
         data.keys().hasOnly([
@@ -482,6 +520,48 @@ service cloud.firestore {
     }
 
     // =========================================================================
+    // 3B. PARTNER PUBLIC CATALOG COLLECTION (partnerPublic/{partnerId})
+    // =========================================================================
+    match /partnerPublic/{partnerId} {
+      allow get: if isValidId(partnerId);
+      allow list: if true;
+
+      allow create: if isSignedIn() && isValidId(partnerId) && isValidPartnerPublic(incoming()) &&
+        incoming().uid == partnerId && (
+          isAdmin() ||
+          (isOwner(partnerId) &&
+           incoming().status == 'en_validation' &&
+           incoming().isExclusive == false &&
+           existsAfter(/databases/$(database)/documents/partners/$(partnerId)) &&
+           isPartnerPublicSyncedWithPartner(
+             incoming(),
+             getAfter(/databases/$(database)/documents/partners/$(partnerId)).data
+           ))
+        );
+
+      allow update: if isSignedIn() && isValidId(partnerId) && isValidPartnerPublic(incoming()) && (
+        isAdmin() ||
+        (isOwner(partnerId) &&
+         incoming().uid == existing().uid &&
+         incoming().businessName == existing().businessName &&
+         incoming().verticalId == existing().verticalId &&
+         incoming().status == existing().status &&
+         incoming().isExclusive == existing().isExclusive &&
+         incoming().createdAt == existing().createdAt &&
+         incoming().diff(existing()).affectedKeys().hasOnly([
+           'bio', 'availabilityNote', 'indicativePriceLabel', 'basePriceFcfa', 'zones'
+         ]) &&
+         existsAfter(/databases/$(database)/documents/partners/$(partnerId)) &&
+         isPartnerPublicSyncedWithPartner(
+           incoming(),
+           getAfter(/databases/$(database)/documents/partners/$(partnerId)).data
+         ))
+      );
+
+      allow delete: if isAdmin() && isValidId(partnerId);
+    }
+
+    // =========================================================================
     // 4. SERVICE CATEGORIES COLLECTION (serviceCategories/{categoryId})
     // =========================================================================
     match /serviceCategories/{categoryId} {
@@ -575,12 +655,19 @@ service cloud.firestore {
              incoming().status == 'terminee' &&
              incoming().hasReview == true &&
              incoming().diff(existing()).affectedKeys().hasOnly(['hasReview', 'updatedAt'])) ||
-            // Partner action: accept or refuse pending request
+            // Partner action: accept pending request (partnerPhone must match partners/{uid}.phone)
             (existing().partnerId == request.auth.uid &&
              existing().status == 'en_attente' &&
-             incoming().status in ['acceptee', 'refusee'] &&
+             incoming().status == 'acceptee' &&
+             exists(/databases/$(database)/documents/partners/$(request.auth.uid)) &&
+             incoming().partnerPhone == get(/databases/$(database)/documents/partners/$(request.auth.uid)).data.phone &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedAt', 'startedAt', 'updatedAt', 'partnerPhone'])) ||
+            // Partner action: refuse pending request (partnerPhone cannot change)
+            (existing().partnerId == request.auth.uid &&
+             existing().status == 'en_attente' &&
+             incoming().status == 'refusee' &&
              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedAt', 'startedAt', 'updatedAt'])) ||
-            // Partner action: start accepted request
+            // Partner action: start accepted request (partnerPhone cannot change)
             (existing().partnerId == request.auth.uid &&
              existing().status == 'acceptee' &&
              incoming().status == 'en_cours' &&

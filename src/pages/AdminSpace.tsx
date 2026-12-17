@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Copy,
   Database,
+  EyeOff,
   FolderTree,
   KeyRound,
   Mail,
@@ -85,6 +86,7 @@ import {
   markAllPartnerCommissionsPaidByAdmin,
   markCommissionPaidByAdmin,
   markNotificationRead,
+  maskPendingRequestsPartnerPhoneByAdmin,
   promoteUserToAdmin,
   purgeLegacyTempPasswordFieldsByAdmin,
   repairPartnerAuthLinkByAdmin,
@@ -104,6 +106,7 @@ import {
   subscribeServices,
   subscribeUsers,
   subscribeZones,
+  syncPartnerPublicProfilesByAdmin,
   updateAdminByAdmin,
   updateCommissionSettings,
   updateClientPhoneByAdmin,
@@ -122,11 +125,13 @@ import {
   Dispute,
   DisputeStatus,
   FirestoreCollectionStatus,
+  MaskRequestsPartnerPhoneReport,
   NIAMEY_ZONES,
   NiameyZoneDoc,
   PartnerAggregatedStats,
   PartnerCatalogItem,
   PartnerProfile,
+  PartnerPublicSyncReport,
   PartnerStatus,
   ServiceCategory,
   ServiceRequest,
@@ -221,6 +226,28 @@ function resolveRequestClientPhoneDisplay(
   return 'Numéro non renseigné';
 }
 
+function resolveRequestPartnerPhone(
+  req: ServiceRequest,
+  partners: PartnerProfile[]
+): string | null {
+  if (isRealNigerPhone(req.partnerPhone, 'partner')) {
+    return normalizeNigerPhone(req.partnerPhone);
+  }
+  const linkedPartner = partners.find((p) => p.uid === req.partnerId);
+  if (linkedPartner && isRealNigerPhone(linkedPartner.phone, 'partner')) {
+    return normalizeNigerPhone(linkedPartner.phone);
+  }
+  return null;
+}
+
+function resolveRequestPartnerPhoneDisplay(
+  req: ServiceRequest,
+  partners: PartnerProfile[]
+): string {
+  const phone = resolveRequestPartnerPhone(req, partners);
+  return phone ? formatNigerPhoneDisplay(phone) : 'Numéro non renseigné';
+}
+
 export const AdminSpace: React.FC = () => {
   const { currentUser } = useAuth();
   const { isDark } = useTheme();
@@ -251,7 +278,7 @@ export const AdminSpace: React.FC = () => {
   const [lastSentAlert, setLastSentAlert] = useState<{
     partnerName: string;
     reqId: string;
-    whatsappUrl: string;
+    whatsappUrl: string | null;
   } | null>(null);
   const knownAdminNotifIdsRef = useRef<Set<string>>(new Set());
   const notifStreamInitRef = useRef(false);
@@ -486,6 +513,9 @@ export const AdminSpace: React.FC = () => {
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => getAuditLogs());
   const [traceabilityLogs, setTraceabilityLogs] = useState<FirestoreLog[]>(() => getLogs());
   const [collectionsLoading, setCollectionsLoading] = useState(false);
+  const [syncPublicReport, setSyncPublicReport] = useState<PartnerPublicSyncReport | null>(null);
+  const [maskRequestsReport, setMaskRequestsReport] =
+    useState<MaskRequestsPartnerPhoneReport | null>(null);
 
   const [resolvingDispute, setResolvingDispute] = useState<Dispute | null>(null);
   const [resolutionStatus, setResolutionStatus] =
@@ -656,6 +686,56 @@ export const AdminSpace: React.FC = () => {
           err instanceof Error
             ? err.message
             : 'Erreur lors du nettoyage des anciens champs de mot de passe.',
+      });
+    } finally {
+      setCollectionsLoading(false);
+    }
+  };
+
+  const handleSyncPartnerPublicProfiles = async () => {
+    setBanner(null);
+    setCollectionsLoading(true);
+    try {
+      const report = await syncPartnerPublicProfilesByAdmin(effectiveAdmin);
+      setSyncPublicReport(report);
+      const statuses = await inspectFirestoreCollectionsStatus();
+      setCollectionsStatus(statuses);
+      setBanner({
+        type: report.errorCount > 0 || !report.countsMatch ? 'error' : 'success',
+        text: `Synchronisation partnerPublic : ${report.totalPartnersRead} lu(s), ${report.createdCount} créé(s), ${report.updatedCount} mis à jour, ${report.ignoredCount} ignoré(s), ${report.errorCount} erreur(s)/invalide(s).`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Erreur lors de la synchronisation des profils publics.',
+      });
+    } finally {
+      setCollectionsLoading(false);
+    }
+  };
+
+  const handleMaskPendingRequestsPartnerPhone = async () => {
+    setBanner(null);
+    setCollectionsLoading(true);
+    try {
+      const report = await maskPendingRequestsPartnerPhoneByAdmin(effectiveAdmin);
+      setMaskRequestsReport(report);
+      setBanner({
+        type: report.errorCount > 0 ? 'error' : 'success',
+        text: `Masquage partnerPhone : ${report.scannedCount} demande(s) analysée(s), ${report.updatedCount} modifiée(s), ${report.ignoredCount} ignorée(s), ${report.errorCount} erreur(s).`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Erreur lors du masquage des numéros sur les demandes non acceptées.',
       });
     } finally {
       setCollectionsLoading(false);
@@ -1784,7 +1864,7 @@ export const AdminSpace: React.FC = () => {
             )}
             <span>{banner.text}</span>
           </div>
-          {lastSentAlert && banner.type === 'success' && (
+          {lastSentAlert && lastSentAlert.whatsappUrl && banner.type === 'success' && (
             <a
               href={lastSentAlert.whatsappUrl}
               target="_blank"
@@ -1891,18 +1971,26 @@ export const AdminSpace: React.FC = () => {
                         >
                           Avec message
                         </button>
-                        <a
-                          href={getAdminToPartnerNewRequestAlertWhatsAppUrl(
+                        {(() => {
+                          const partnerWaUrl = getAdminToPartnerNewRequestAlertWhatsAppUrl(
                             linkedReq,
-                            getServiceShortTitle(linkedReq.verticalId)
-                          )}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          <span>WhatsApp</span>
-                        </a>
+                            getServiceShortTitle(linkedReq.verticalId),
+                            undefined,
+                            resolveRequestPartnerPhone(linkedReq, partners)
+                          );
+                          if (!partnerWaUrl) return null;
+                          return (
+                            <a
+                              href={partnerWaUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>WhatsApp</span>
+                            </a>
+                          );
+                        })()}
                       </>
                     )}
                     <button
@@ -2061,7 +2149,7 @@ export const AdminSpace: React.FC = () => {
                           <span>
                             <strong>Prestataire :</strong> {linkedReq.partnerBusinessName} (
                             <span className="font-mono tabular-nums">
-                              +{linkedReq.partnerPhone}
+                              {resolveRequestPartnerPhoneDisplay(linkedReq, partners)}
                             </span>
                             )
                           </span>
@@ -2101,18 +2189,26 @@ export const AdminSpace: React.FC = () => {
                             Alerte + note
                           </button>
 
-                          <a
-                            href={getAdminToPartnerNewRequestAlertWhatsAppUrl(
+                          {(() => {
+                            const partnerWaUrl = getAdminToPartnerNewRequestAlertWhatsAppUrl(
                               linkedReq,
-                              getServiceShortTitle(linkedReq.verticalId)
-                            )}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" />
-                            <span>WhatsApp</span>
-                          </a>
+                              getServiceShortTitle(linkedReq.verticalId),
+                              undefined,
+                              resolveRequestPartnerPhone(linkedReq, partners)
+                            );
+                            if (!partnerWaUrl) return null;
+                            return (
+                              <a
+                                href={partnerWaUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>WhatsApp</span>
+                              </a>
+                            );
+                          })()}
                         </>
                       )}
 
@@ -2320,20 +2416,26 @@ export const AdminSpace: React.FC = () => {
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <a
-                          href={getAdminToPartnerReminderWhatsAppUrl(
-                            req.partnerPhone,
-                            req.partnerBusinessName,
-                            'overdue_48h',
-                            `#${req.id}`
-                          )}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-lg flex items-center gap-1"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          <span>WhatsApp</span>
-                        </a>
+                        {(() => {
+                          const partnerPhone = resolveRequestPartnerPhone(req, partners);
+                          if (!partnerPhone) return null;
+                          return (
+                            <a
+                              href={getAdminToPartnerReminderWhatsAppUrl(
+                                partnerPhone,
+                                req.partnerBusinessName,
+                                'overdue_48h',
+                                `#${req.id}`
+                              )}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-lg flex items-center gap-1"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>WhatsApp</span>
+                            </a>
+                          );
+                        })()}
                         <button
                           type="button"
                           onClick={() => handleWarning48h(req)}
@@ -3472,7 +3574,7 @@ export const AdminSpace: React.FC = () => {
                         </div>
                         <p className="text-slate-700 dark:text-slate-300">
                           <strong>Client :</strong> {req.clientName} ({resolveRequestClientPhoneDisplay(req, users)}) →{' '}
-                          <strong>Partenaire :</strong> {req.partnerBusinessName} (+{req.partnerPhone})
+                          <strong>Partenaire :</strong> {req.partnerBusinessName} ({resolveRequestPartnerPhoneDisplay(req, partners)})
                         </p>
                         <p className="text-slate-500 dark:text-slate-400 italic">
                           &quot;{req.description}&quot;
@@ -3511,18 +3613,26 @@ export const AdminSpace: React.FC = () => {
                                   : 'Alerter prestataire'}
                               </span>
                             </button>
-                            <a
-                              href={getAdminToPartnerNewRequestAlertWhatsAppUrl(
+                            {(() => {
+                              const partnerWaUrl = getAdminToPartnerNewRequestAlertWhatsAppUrl(
                                 req,
-                                getServiceShortTitle(req.verticalId)
-                              )}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1 whitespace-nowrap"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5" />
-                              <span>WhatsApp</span>
-                            </a>
+                                getServiceShortTitle(req.verticalId),
+                                undefined,
+                                resolveRequestPartnerPhone(req, partners)
+                              );
+                              if (!partnerWaUrl) return null;
+                              return (
+                                <a
+                                  href={partnerWaUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                  <span>WhatsApp</span>
+                                </a>
+                              );
+                            })()}
                           </div>
                         )}
                       </div>
@@ -3548,7 +3658,7 @@ export const AdminSpace: React.FC = () => {
                   <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                     Collections Cloud Firestore (
                     {collectionsStatus.filter((c) => c.exists).length}/
-                    {collectionsStatus.length || 12} actives)
+                    {collectionsStatus.length || 13} actives)
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     Base connectée :{' '}
@@ -3602,8 +3712,163 @@ export const AdminSpace: React.FC = () => {
                   <KeyRound className="w-3.5 h-3.5" />
                   <span>Nettoyer les anciens champs de mot de passe</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={handleSyncPartnerPublicProfiles}
+                  disabled={collectionsLoading}
+                  className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-[#0C74C9] hover:bg-[#0072CE] rounded-xl flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${collectionsLoading ? 'animate-spin' : ''}`} />
+                  <span>Synchroniser les profils publics</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleMaskPendingRequestsPartnerPhone}
+                  disabled={collectionsLoading}
+                  className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100 bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 rounded-xl flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <EyeOff className="w-3.5 h-3.5" />
+                  <span>Masquer partnerPhone sur demandes non acceptées</span>
+                </button>
               </div>
             </div>
+
+            {syncPublicReport && (
+              <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 text-xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-bold text-slate-900 dark:text-slate-100">
+                    Rapport de synchronisation partners → partnerPublic
+                  </h3>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-md font-semibold ${
+                      syncPublicReport.countsMatch
+                        ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                        : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    {syncPublicReport.countsMatch
+                      ? `Comptes égaux : partners (${syncPublicReport.partnersCount}) = partnerPublic (${syncPublicReport.partnerPublicCount})`
+                      : `Écart détecté : partners (${syncPublicReport.partnersCount}) ≠ partnerPublic (${syncPublicReport.partnerPublicCount})`}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 font-mono tabular-nums">
+                  <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <span className="text-[11px] text-slate-500 block">partners lus</span>
+                    <strong className="text-sm text-slate-900 dark:text-slate-100">
+                      {syncPublicReport.totalPartnersRead}
+                    </strong>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <span className="text-[11px] text-slate-500 block">partnerPublic créés</span>
+                    <strong className="text-sm text-emerald-700 dark:text-emerald-400">
+                      {syncPublicReport.createdCount}
+                    </strong>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <span className="text-[11px] text-slate-500 block">mis à jour</span>
+                    <strong className="text-sm text-blue-700 dark:text-blue-400">
+                      {syncPublicReport.updatedCount}
+                    </strong>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <span className="text-[11px] text-slate-500 block">ignorés</span>
+                    <strong className="text-sm text-slate-700 dark:text-slate-300">
+                      {syncPublicReport.ignoredCount}
+                    </strong>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <span className="text-[11px] text-slate-500 block">en erreur / invalides</span>
+                    <strong
+                      className={`text-sm ${
+                        syncPublicReport.errorCount > 0
+                          ? 'text-red-700 dark:text-red-400'
+                          : 'text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {syncPublicReport.errorCount}
+                    </strong>
+                  </div>
+                </div>
+                {(syncPublicReport.invalidProfiles.length > 0 ||
+                  syncPublicReport.errors.length > 0) && (
+                  <div className="space-y-1.5 pt-1">
+                    <p className="font-semibold text-red-700 dark:text-red-400">
+                      Profils non conformes ou en erreur (non synchronisés) :
+                    </p>
+                    <ul className="space-y-1">
+                      {[...syncPublicReport.invalidProfiles, ...syncPublicReport.errors].map(
+                        (item, idx) => (
+                          <li
+                            key={`${item.uid}-${idx}`}
+                            className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-red-200 dark:border-red-800/60 text-[11px]"
+                          >
+                            <span className="font-mono font-semibold">{item.uid}</span> ·{' '}
+                            <strong>{item.businessName}</strong> — {item.reason}
+                          </li>
+                        )
+                      )}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {maskRequestsReport && (
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-bold text-slate-900 dark:text-slate-100">
+                    Rapport de masquage partnerPhone (demandes en_attente / refusee / annulee)
+                  </h3>
+                  <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                    Demandes acceptee, en_cours et terminee préservées intactes
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono tabular-nums">
+                  <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <span className="text-[11px] text-slate-500 block">analysées</span>
+                    <strong className="text-sm text-slate-900 dark:text-slate-100">
+                      {maskRequestsReport.scannedCount}
+                    </strong>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <span className="text-[11px] text-slate-500 block">modifiées</span>
+                    <strong className="text-sm text-emerald-700 dark:text-emerald-400">
+                      {maskRequestsReport.updatedCount}
+                    </strong>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <span className="text-[11px] text-slate-500 block">ignorées</span>
+                    <strong className="text-sm text-slate-700 dark:text-slate-300">
+                      {maskRequestsReport.ignoredCount}
+                    </strong>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <span className="text-[11px] text-slate-500 block">en erreur</span>
+                    <strong
+                      className={`text-sm ${
+                        maskRequestsReport.errorCount > 0
+                          ? 'text-red-700 dark:text-red-400'
+                          : 'text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {maskRequestsReport.errorCount}
+                    </strong>
+                  </div>
+                </div>
+                {maskRequestsReport.errors.length > 0 && (
+                  <ul className="space-y-1">
+                    {maskRequestsReport.errors.map((item, idx) => (
+                      <li
+                        key={`${item.id}-${idx}`}
+                        className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-red-200 dark:border-red-800/60 text-[11px]"
+                      >
+                        <span className="font-mono font-semibold">{item.id}</span> — {item.reason}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
 
             <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               Dans Cloud Firestore, une collection n’apparaît dans la console Firebase qu’après l’enregistrement de son premier document. Les collections de configuration et système (
@@ -3612,7 +3877,7 @@ export const AdminSpace: React.FC = () => {
               </span>
               ) sont créées via le bouton ci-dessus ; les collections métier (
               <span className="font-mono text-slate-800 dark:text-slate-100">
-                partners, requests, reviews, disputes
+                partners, partnerPublic, requests, reviews, disputes
               </span>
               ) apparaissent dès le premier enregistrement réel.
             </div>
@@ -5287,19 +5552,26 @@ export const AdminSpace: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
-                <a
-                  href={getAdminToPartnerNewRequestAlertWhatsAppUrl(
+                {(() => {
+                  const partnerWaUrl = getAdminToPartnerNewRequestAlertWhatsAppUrl(
                     alertTarget.req,
                     getServiceShortTitle(alertTarget.req.verticalId),
-                    alertCustomNote
-                  )}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[40px] px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg inline-flex items-center gap-1.5"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  <span>WhatsApp direct</span>
-                </a>
+                    alertCustomNote,
+                    resolveRequestPartnerPhone(alertTarget.req, partners)
+                  );
+                  if (!partnerWaUrl) return <span />;
+                  return (
+                    <a
+                      href={partnerWaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[40px] px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg inline-flex items-center gap-1.5"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>WhatsApp direct</span>
+                    </a>
+                  );
+                })()}
 
                 <div className="flex items-center gap-2">
                   <button
