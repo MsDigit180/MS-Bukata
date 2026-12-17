@@ -122,7 +122,7 @@ export const ArchitectureDocsPage: React.FC = () => {
       <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-4">
         <div>
           <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-            Projet Firebase `swift-chord-3smzh` · Firestore déployé
+            Architecture Cloud Firestore · Règles de sécurité actives
           </p>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">
             Sécurité &amp; Architecture Firestore

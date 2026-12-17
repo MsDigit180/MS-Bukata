@@ -36,6 +36,8 @@ export const OffersScreen: React.FC = () => {
           <img
             src={OFFERS_BANNER_IMAGE}
             alt="Offres actuelles MS-Bukata"
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover"
           />

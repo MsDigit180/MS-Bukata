@@ -239,7 +239,7 @@ service cloud.firestore {
         data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 100 &&
         isValidId(data.partnerId) &&
         data.verticalId is string && data.verticalId.size() >= 1 && data.verticalId.size() <= 64 &&
-        data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+        data.rating in [1, 2, 3, 4, 5] &&
         data.comment is string && data.comment.size() >= 1 && data.comment.size() <= 600 &&
         data.createdAt is string && data.createdAt.size() <= 64;
     }
@@ -341,7 +341,48 @@ service cloud.firestore {
         data.targetCollection is string && data.targetCollection.size() >= 1 && data.targetCollection.size() <= 64 &&
         data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
         data.details is string && data.details.size() >= 1 && data.details.size() <= 500 &&
+        (!('metadata' in data) || data.metadata == null || (data.metadata is map && data.metadata.keys().size() <= 12)) &&
         data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidClosureRate(partnerData, commSettings, verticalId, rate) {
+      return rate is number && (
+        (verticalId == 'it_services' && rate == commSettings.it_services.defaultRate) ||
+        (verticalId == 'tutoring' && rate == commSettings.tutoring.defaultRate) ||
+        (verticalId == 'electrical' && (
+          ('customCommissionRate' in partnerData && partnerData.customCommissionRate is number && rate == partnerData.customCommissionRate) ||
+          ((!('customCommissionRate' in partnerData) || !(partnerData.customCommissionRate is number)) &&
+           rate >= commSettings.electrical.minRate && rate <= commSettings.electrical.maxRate)
+        )) ||
+        (!(verticalId in ['it_services', 'tutoring', 'electrical']) && rate >= 5 && rate <= 30)
+      );
+    }
+
+    function isValidPartnerClosure(partnerData, commSettings, verticalId, reqIncoming) {
+      return partnerData.status == 'actif' &&
+        reqIncoming.declaredAmount is number &&
+        reqIncoming.declaredAmount >= 500 &&
+        reqIncoming.declaredAmount <= 10000000 &&
+        isValidClosureRate(partnerData, commSettings, verticalId, reqIncoming.commissionRate) &&
+        reqIncoming.commissionAmount is number &&
+        reqIncoming.commissionAmount >= 0 &&
+        reqIncoming.commissionAmount * 100 >= reqIncoming.declaredAmount * reqIncoming.commissionRate - 50 &&
+        reqIncoming.commissionAmount * 100 <= reqIncoming.declaredAmount * reqIncoming.commissionRate + 50 &&
+        reqIncoming.completedAt is string &&
+        reqIncoming.completedAt.size() >= 10 &&
+        reqIncoming.completedAt.size() <= 64;
+    }
+
+    function isValidDisputeParty(reqData, disputeData, uid) {
+      return disputeData.clientId == reqData.clientId &&
+        disputeData.partnerId == reqData.partnerId &&
+        ((disputeData.openedByRole == 'client' && reqData.clientId == uid) ||
+         (disputeData.openedByRole == 'partner' && reqData.partnerId == uid));
+    }
+
+    function isAuthorizedRequestNotification(reqData, recipientId, senderUid) {
+      return (reqData.clientId == senderUid && (recipientId == reqData.partnerId || recipientId == 'admins')) ||
+        (reqData.partnerId == senderUid && (recipientId == reqData.clientId || recipientId == 'admins'));
     }
 
     // =========================================================================
@@ -356,15 +397,17 @@ service cloud.firestore {
         !('tempPasswordExpiresAt' in incoming()) && (
           (isOwner(userId) && incoming().uid == request.auth.uid && (
             incoming().role == 'client' ||
-            (incoming().role == 'partner' && existsAfter(/databases/$(database)/documents/partners/$(userId)))
+            (incoming().role == 'partner' &&
+             existsAfter(/databases/$(database)/documents/partners/$(userId)) &&
+             getAfter(/databases/$(database)/documents/partners/$(userId)).data.status == 'en_validation')
           )) ||
           isAdmin()
         );
 
       allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
         (isAdmin() &&
-         !('tempPasswordHash' in incoming().diff(existing()).affectedKeys()) &&
-         !('tempPasswordExpiresAt' in incoming().diff(existing()).affectedKeys())) ||
+         (!('tempPasswordHash' in incoming().diff(existing()).affectedKeys()) || !('tempPasswordHash' in incoming())) &&
+         (!('tempPasswordExpiresAt' in incoming().diff(existing()).affectedKeys()) || !('tempPasswordExpiresAt' in incoming()))) ||
         (isOwner(userId) &&
          incoming().uid == existing().uid &&
          incoming().createdAt == existing().createdAt &&
@@ -386,7 +429,8 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'role', 'fullName', 'niameyZone', 'recoveryEmail', 'gpsLocation', 'phone'
             ]) &&
-            existsAfter(/databases/$(database)/documents/partners/$(userId)))
+            existsAfter(/databases/$(database)/documents/partners/$(userId)) &&
+            getAfter(/databases/$(database)/documents/partners/$(userId)).data.status == 'en_validation')
          ))
       );
 
@@ -545,10 +589,15 @@ service cloud.firestore {
             (existing().partnerId == request.auth.uid &&
              existing().status in ['acceptee', 'en_cours'] &&
              incoming().status == 'terminee' &&
-             incoming().declaredAmount is number && incoming().declaredAmount >= 500 &&
-             incoming().commissionRate is number && incoming().commissionRate >= 0 && incoming().commissionRate <= 100 &&
-             incoming().commissionAmount is number && incoming().commissionAmount >= 0 &&
              incoming().commissionPaid == false &&
+             exists(/databases/$(database)/documents/partners/$(request.auth.uid)) &&
+             exists(/databases/$(database)/documents/settings/commissions) &&
+             isValidPartnerClosure(
+               get(/databases/$(database)/documents/partners/$(request.auth.uid)).data,
+               get(/databases/$(database)/documents/settings/commissions).data,
+               existing().verticalId,
+               incoming()
+             ) &&
              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'declaredAmount', 'commissionRate', 'commissionAmount', 'commissionPaid', 'completedAt', 'updatedAt'])) ||
             // Partner action: confirm commission settlement on completed request
             (existing().partnerId == request.auth.uid &&
@@ -597,7 +646,8 @@ service cloud.firestore {
          incoming().partnerId == existing().partnerId &&
          incoming().verticalId == existing().verticalId &&
          incoming().createdAt == existing().createdAt &&
-         incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'clientName']))
+         incoming().clientName == existing().clientName &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment']))
       );
       allow delete: if isAdmin() && isValidId(requestId);
     }
@@ -624,9 +674,13 @@ service cloud.firestore {
         incoming().status == 'ouvert' &&
         exists(/databases/$(database)/documents/requests/$(incoming().requestId)) &&
         (
+          isAdmin() ||
           (incoming().openedByUid == request.auth.uid &&
-           (incoming().clientId == request.auth.uid || incoming().partnerId == request.auth.uid)) ||
-          isAdmin()
+           isValidDisputeParty(
+             get(/databases/$(database)/documents/requests/$(incoming().requestId)).data,
+             incoming(),
+             request.auth.uid
+           ))
         );
 
       allow update: if isSignedIn() && isValidId(disputeId) && isValidDispute(incoming()) && (
@@ -656,8 +710,19 @@ service cloud.firestore {
       );
 
       allow create: if isSignedIn() && isValidId(notificationId) && isValidNotification(incoming()) &&
-        incoming().id == notificationId &&
-        (incoming().senderId == request.auth.uid || isAdmin());
+        incoming().id == notificationId && (
+          isAdmin() ||
+          (incoming().senderId == request.auth.uid &&
+           'requestId' in incoming() &&
+           incoming().requestId is string &&
+           isValidId(incoming().requestId) &&
+           existsAfter(/databases/$(database)/documents/requests/$(incoming().requestId)) &&
+           isAuthorizedRequestNotification(
+             getAfter(/databases/$(database)/documents/requests/$(incoming().requestId)).data,
+             incoming().recipientId,
+             request.auth.uid
+           ))
+        );
 
       allow update: if isSignedIn() && isValidId(notificationId) && isValidNotification(incoming()) && (
         isAdmin() ||
@@ -699,8 +764,13 @@ service cloud.firestore {
       );
 
       allow create: if isSignedIn() && isValidId(tokenId) && isValidFcmToken(incoming()) &&
-        incoming().id == tokenId &&
-        incoming().userId == request.auth.uid;
+        incoming().id == tokenId && (
+          isAdmin() ||
+          (incoming().userId == request.auth.uid &&
+           incoming().role in ['client', 'partner'] &&
+           exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+           incoming().role == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role)
+        );
 
       allow update: if isSignedIn() && isValidId(tokenId) && isValidFcmToken(incoming()) && (
         isAdmin() ||
@@ -708,6 +778,9 @@ service cloud.firestore {
          incoming().id == existing().id &&
          incoming().userId == existing().userId &&
          incoming().createdAt == existing().createdAt &&
+         incoming().role in ['client', 'partner'] &&
+         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         incoming().role == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role &&
          incoming().diff(existing()).affectedKeys().hasOnly(['token', 'role', 'platform', 'userAgent', 'enabled', 'updatedAt']))
       );
 
@@ -725,8 +798,11 @@ service cloud.firestore {
       allow list: if isAdmin();
 
       allow create: if isSignedIn() && isValidId(logId) && isValidLogDoc(incoming()) &&
-        incoming().id == logId &&
-        (incoming().actorUid == request.auth.uid || isAdmin());
+        incoming().id == logId && (
+          isAdmin() ||
+          (incoming().actorUid == request.auth.uid &&
+           incoming().actorRole in ['client', 'partner'])
+        );
 
       allow update, delete: if false;
     }
@@ -759,7 +835,7 @@ service cloud.firestore {
         isOptionalString(data, 'priceLabel', 100) &&
         isOptionalString(data, 'category', 80) &&
         data.isActive is bool &&
-        isOptionalString(data, 'imageUrl', 500) &&
+        (!('imageUrl' in data) || data.imageUrl == null || data.imageUrl == '' || (data.imageUrl is string && data.imageUrl.size() <= 500 && data.imageUrl.matches('^https://.*'))) &&
         data.createdAt is string && data.createdAt.size() <= 64 &&
         isOptionalString(data, 'updatedAt', 64);
     }
@@ -780,12 +856,16 @@ service cloud.firestore {
         isAdmin() ||
         (incoming().partnerId == existing().partnerId &&
          existing().partnerId == request.auth.uid &&
-         incoming().createdAt == existing().createdAt)
+         incoming().createdAt == existing().createdAt &&
+         exists(/databases/$(database)/documents/partners/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/partners/$(request.auth.uid)).data.status == 'actif')
       );
 
       allow delete: if isSignedIn() && isValidId(catalogId) && (
         isAdmin() ||
-        existing().partnerId == request.auth.uid
+        (existing().partnerId == request.auth.uid &&
+         exists(/databases/$(database)/documents/partners/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/partners/$(request.auth.uid)).data.status == 'actif')
       );
     }
   }

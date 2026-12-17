@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /admin/
+Disallow: /client
+Disallow: /partenaire
+Disallow: /reservations
+Disallow: /auth/
+Disallow: /api/
+
+Sitemap: https://ms-bukata.vercel.app/sitemap.xml

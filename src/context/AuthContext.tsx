@@ -33,7 +33,7 @@ import {
   updateUserPassword,
 } from '../services/dataService';
 import {
-  ADMIN_SUPPORT_PHONE,
+  LEGACY_PLACEHOLDER_PHONES,
   UNSET_PHONE_PLACEHOLDER,
   auth,
   db,
@@ -43,6 +43,7 @@ import {
   phoneToSyntheticEmail,
   testConnection,
 } from '../services/firebaseClient';
+import { getConfiguredAdminWhatsApp } from '../utils/whatsapp';
 import {
   PartnerAggregatedStats,
   PartnerProfile,
@@ -121,10 +122,20 @@ function resolveSafeUserPhone(params: {
     return normalizeNigerPhone(fbPhoneNumber);
   }
   const fromSynthetic = extractPhoneFromSyntheticEmail(syntheticEmail);
-  if (fromSynthetic && (role === 'admin' || fromSynthetic !== ADMIN_SUPPORT_PHONE || syntheticEmail?.toLowerCase() === `${ADMIN_SUPPORT_PHONE}@bukata.app`)) {
+  const isLegacyPlaceholder =
+    fromSynthetic !== null &&
+    (LEGACY_PLACEHOLDER_PHONES as readonly string[]).includes(fromSynthetic);
+  if (
+    fromSynthetic &&
+    (role === 'admin' ||
+      !isLegacyPlaceholder ||
+      syntheticEmail?.toLowerCase() === `${fromSynthetic}@bukata.app`)
+  ) {
     return fromSynthetic;
   }
-  return role === 'admin' ? ADMIN_SUPPORT_PHONE : UNSET_PHONE_PLACEHOLDER;
+  return role === 'admin'
+    ? getConfiguredAdminWhatsApp() || UNSET_PHONE_PLACEHOLDER
+    : UNSET_PHONE_PLACEHOLDER;
 }
 
 function sanitizeProfileFromFirestore(
@@ -751,9 +762,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         'Numéro de téléphone invalide. Saisissez un numéro nigérien à 8 chiffres (ex: 96 11 22 33).'
       );
     }
-    if (normPhone === ADMIN_SUPPORT_PHONE) {
+    if ((LEGACY_PLACEHOLDER_PHONES as readonly string[]).includes(normPhone)) {
       throw new Error(
-        'Ce numéro est réservé au support MS-Bukata. Veuillez saisir votre numéro personnel.'
+        'Ce numéro provisoire n’est pas autorisé. Veuillez saisir votre numéro personnel.'
       );
     }
     const syntheticEmail = phoneToSyntheticEmail(normPhone);

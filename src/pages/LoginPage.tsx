@@ -34,6 +34,7 @@ import {
   isRealNigerPhone,
   normalizeNigerPhone,
 } from '../services/firebaseClient';
+import { buildAdminWhatsAppUrl } from '../utils/whatsapp';
 import { NIAMEY_ZONES, ServiceVertical, UserProfile, VerticalId } from '../types/models';
 
 export const LoginPage: React.FC = () => {
@@ -1254,21 +1255,11 @@ export const LoginPage: React.FC = () => {
                 </div>
 
                 {(() => {
-                  const envWhatsappRaw = (
-                    (import.meta.env.VITE_PLATFORM_ADMIN_WHATSAPP as string | undefined) || ''
-                  ).trim();
-                  const cleanSupportDigits = envWhatsappRaw.replace(/\D/g, '');
-                  const cleanSupport =
-                    cleanSupportDigits.length >= 8
-                      ? normalizeNigerPhone(cleanSupportDigits)
-                      : '';
                   const cleanUserPhone = resetPhoneInput.trim()
                     ? formatNigerPhoneDisplay(normalizeNigerPhone(resetPhoneInput))
                     : 'mon numéro +227';
                   const waMessage = `Bonjour l'équipe MS-Bukata, j'ai oublié l'accès à mon compte téléphone (${cleanUserPhone}). Pouvez-vous m'expliquer comment retrouver mon accès ?`;
-                  const waUrl = cleanSupport
-                    ? `https://wa.me/${cleanSupport}?text=${encodeURIComponent(waMessage)}`
-                    : '';
+                  const waUrl = buildAdminWhatsAppUrl(waMessage);
                   return (
                     <div className="space-y-3">
                       {!waUrl && (

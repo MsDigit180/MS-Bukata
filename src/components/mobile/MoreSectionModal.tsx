@@ -23,7 +23,11 @@ import { useAuth } from '../../context/AuthContext';
 import { Language, useLanguage } from '../../context/LanguageContext';
 import { DEMO_OFFERS, formatCfa } from '../../data/mobileCatalog';
 import { formatNigerPhoneDisplay, isRealNigerPhone } from '../../services/firebaseClient';
-import { buildWhatsAppUrl } from '../../utils/whatsapp';
+import {
+  buildAdminWhatsAppUrl,
+  getAdminWhatsAppDisplay,
+  getPlatformAddress,
+} from '../../utils/whatsapp';
 import { PWAInstallButton } from '../PWAInstallButton';
 import { ServiceVisual } from '../ServiceVisual';
 
@@ -586,34 +590,50 @@ export const MoreSectionModal: React.FC = () => {
         )}
 
         {/* AIDE ET SUPPORT */}
-        {activeMoreSection === 'support' && (
-          <div className="space-y-4">
-            <div className="bg-[#F2F6FA] rounded-2xl p-4 space-y-3">
-              <h3 className="font-display text-sm font-bold text-[#1E293B]">
-                Contacter l’équipe MS-Bukata à Niamey
-              </h3>
-              <p className="text-xs text-[#64748B] leading-relaxed">
-                Notre service client local est joignable du lundi au samedi de 08h00 à 19h30 pour toute urgence ou assistance sur votre réservation.
-              </p>
-              <a
-                href={buildWhatsAppUrl(
-                  '22790000000',
-                  'Bonjour MS-Bukata, j’ai besoin d’aide concernant un service.'
+        {activeMoreSection === 'support' && (() => {
+          const supportWaUrl = buildAdminWhatsAppUrl(
+            'Bonjour MS-Bukata, j’ai besoin d’aide concernant un service.'
+          );
+          const supportPhoneDisplay = getAdminWhatsAppDisplay();
+          const platformAddress = getPlatformAddress();
+          const contactParts = [supportPhoneDisplay, platformAddress].filter(
+            (part): part is string => Boolean(part)
+          );
+
+          return (
+            <div className="space-y-4">
+              <div className="bg-[#F2F6FA] rounded-2xl p-4 space-y-3">
+                <h3 className="font-display text-sm font-bold text-[#1E293B]">
+                  Contacter l’équipe MS-Bukata à Niamey
+                </h3>
+                <p className="text-xs text-[#64748B] leading-relaxed">
+                  Notre service client local est joignable du lundi au samedi de 08h00 à 19h30 pour toute urgence ou assistance sur votre réservation.
+                </p>
+                {supportWaUrl && (
+                  <a
+                    href={supportWaUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-2"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    <span>Discuter sur WhatsApp (+227)</span>
+                  </a>
                 )}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-2"
-              >
-                <MessageCircle className="w-4 h-4" />
-                <span>Discuter sur WhatsApp (+227)</span>
-              </a>
-              <div className="flex items-center justify-center gap-2 text-xs font-semibold text-[#1E293B] pt-1">
-                <Phone className="w-3.5 h-3.5 text-[#0C74C9]" />
-                <span>+227 96 11 22 33 · Quartier Plateau, Niamey</span>
+                {contactParts.length > 0 && (
+                  <div className="flex items-center justify-center gap-2 text-xs font-semibold text-[#1E293B] pt-1">
+                    {supportPhoneDisplay ? (
+                      <Phone className="w-3.5 h-3.5 text-[#0C74C9]" />
+                    ) : (
+                      <MapPin className="w-3.5 h-3.5 text-[#0C74C9]" />
+                    )}
+                    <span>{contactParts.join(' · ')}</span>
+                  </div>
+                )}
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* POLITIQUE DE CONFIDENTIALITÉ */}
         {activeMoreSection === 'privacy' && (

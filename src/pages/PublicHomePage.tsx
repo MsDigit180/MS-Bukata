@@ -35,7 +35,11 @@ import {
   getServiceIcon,
   groupServicesByCategory,
 } from '../utils/serviceCatalog';
-import { buildWhatsAppUrl } from '../utils/whatsapp';
+import {
+  buildAdminWhatsAppUrl,
+  getAdminWhatsAppDisplay,
+  getPlatformAddress,
+} from '../utils/whatsapp';
 import { DynamicFaqSection } from '../components/DynamicFaqSection';
 
 export const PublicHomePage: React.FC = () => {
@@ -676,49 +680,64 @@ export const PublicHomePage: React.FC = () => {
                 bon spécialiste ou résoudre une situation d'urgence à Niamey.
               </p>
 
-              <div className="space-y-2 text-xs text-slate-700">
-                <div className="flex items-center gap-2">
-                  <MapPin className="w-4 h-4 text-slate-400" />
-                  <span>Quartier Plateau, Commune I, Niamey, République du Niger</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-slate-400" />
-                  <span>Lundi au Samedi : 08h00 – 19h30</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Phone className="w-4 h-4 text-slate-400" />
-                  <span>Assistance téléphonique : +227 96 11 22 33</span>
-                </div>
-              </div>
+              {(() => {
+                const platformAddress = getPlatformAddress();
+                const supportPhoneDisplay = getAdminWhatsAppDisplay();
+                return (
+                  <div className="space-y-2 text-xs text-slate-700">
+                    {platformAddress && (
+                      <div className="flex items-center gap-2">
+                        <MapPin className="w-4 h-4 text-slate-400" />
+                        <span>{platformAddress}</span>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <Clock className="w-4 h-4 text-slate-400" />
+                      <span>Lundi au Samedi : 08h00 – 19h30</span>
+                    </div>
+                    {supportPhoneDisplay && (
+                      <div className="flex items-center gap-2">
+                        <Phone className="w-4 h-4 text-slate-400" />
+                        <span>Assistance téléphonique : {supportPhoneDisplay}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
-            <div className="bg-slate-50 rounded-xl p-6 border border-slate-200 space-y-4 text-center">
-              <div className="w-12 h-12 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center mx-auto">
-                <MessageCircle className="w-6 h-6" />
-              </div>
+            {(() => {
+              const supportWaUrl = buildAdminWhatsAppUrl(
+                'Bonjour MS-Bukata, je souhaite un renseignement sur vos services à Niamey.'
+              );
+              if (!supportWaUrl) return null;
+              return (
+                <div className="bg-slate-50 rounded-xl p-6 border border-slate-200 space-y-4 text-center">
+                  <div className="w-12 h-12 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center mx-auto">
+                    <MessageCircle className="w-6 h-6" />
+                  </div>
 
-              <div>
-                <h3 className="font-display text-base font-bold text-slate-900">
-                  Assistance WhatsApp Bukata
-                </h3>
-                <p className="text-xs text-slate-600 mt-1">
-                  Échangez directement avec notre équipe locale en direct.
-                </p>
-              </div>
+                  <div>
+                    <h3 className="font-display text-base font-bold text-slate-900">
+                      Assistance WhatsApp Bukata
+                    </h3>
+                    <p className="text-xs text-slate-600 mt-1">
+                      Échangez directement avec notre équipe locale en direct.
+                    </p>
+                  </div>
 
-              <a
-                href={buildWhatsAppUrl(
-                  '22790000000',
-                  'Bonjour MS-Bukata, je souhaite un renseignement sur vos services à Niamey.'
-                )}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center justify-center gap-2 w-full min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl transition-colors shadow-xs"
-              >
-                <MessageCircle className="w-4 h-4" />
-                Ouvrir la discussion WhatsApp (+227)
-              </a>
-            </div>
+                  <a
+                    href={supportWaUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center justify-center gap-2 w-full min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl transition-colors shadow-xs"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    Ouvrir la discussion WhatsApp (+227)
+                  </a>
+                </div>
+              );
+            })()}
           </div>
         </div>
       </section>

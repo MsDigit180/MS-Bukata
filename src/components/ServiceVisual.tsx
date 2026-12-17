@@ -184,6 +184,8 @@ export const ServiceVisual: React.FC<ServiceVisualProps> = ({
         <img
           src={service.image}
           alt={service.title}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setImgError(true)}
           className="w-full h-full object-cover"

@@ -1,10 +1,52 @@
-import { normalizeNigerPhone } from '../services/firebaseClient';
+import {
+  LEGACY_PLACEHOLDER_PHONES,
+  formatNigerPhoneDisplay,
+  normalizeNigerPhone,
+} from '../services/firebaseClient';
 import { ServiceRequest } from '../types/models';
+
+export function validateAdminWhatsApp(rawValue?: string | null): string | null {
+  const raw = (rawValue ?? '').trim();
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, '');
+  const normalized =
+    digits.startsWith('00227') && digits.length === 13 ? digits.slice(2) : digits;
+  if (!/^227\d{8}$/.test(normalized)) {
+    return null;
+  }
+  if ((LEGACY_PLACEHOLDER_PHONES as readonly string[]).includes(normalized)) {
+    return null;
+  }
+  return normalized;
+}
+
+export function getConfiguredAdminWhatsApp(): string | null {
+  return validateAdminWhatsApp(
+    import.meta.env.VITE_PLATFORM_ADMIN_WHATSAPP as string | undefined
+  );
+}
+
+export function getAdminWhatsAppDisplay(): string | null {
+  const phone = getConfiguredAdminWhatsApp();
+  return phone ? formatNigerPhoneDisplay(phone) : null;
+}
+
+export function getPlatformAddress(): string | null {
+  const raw = (import.meta.env.VITE_PLATFORM_ADDRESS as string | undefined) || '';
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
 
 export function buildWhatsAppUrl(phone: string, message: string): string {
   const cleanPhone = normalizeNigerPhone(phone);
   const encodedText = encodeURIComponent(message);
   return `https://wa.me/${cleanPhone}?text=${encodedText}`;
+}
+
+export function buildAdminWhatsAppUrl(message: string): string | null {
+  const adminPhone = getConfiguredAdminWhatsApp();
+  if (!adminPhone) return null;
+  return buildWhatsAppUrl(adminPhone, message);
 }
 
 export function getClientToPartnerWhatsAppUrl(req: ServiceRequest): string {
@@ -35,15 +77,17 @@ export function getPartnerToClientWhatsAppUrl(req: ServiceRequest): string {
 export function getPartnerToAdminSettlementWhatsAppUrl(
   partnerBusinessName: string,
   unpaidTotalFcfa: number,
-  adminPhone = '22790000000'
-): string {
+  adminPhone?: string
+): string | null {
+  const targetPhone = validateAdminWhatsApp(adminPhone) ?? getConfiguredAdminWhatsApp();
+  if (!targetPhone) return null;
   const msg = [
     `Bonjour MS-Bukata Admin,`,
     `Ici le partenaire "${partnerBusinessName}".`,
     `Je confirme le règlement de mes commissions d'un montant de ${unpaidTotalFcfa.toLocaleString('fr-FR')} FCFA (Nita / Amana / Espèces).`,
     `Merci de valider le statut "Réglé" sur la plateforme.`,
   ].join('\n');
-  return buildWhatsAppUrl(adminPhone, msg);
+  return buildWhatsAppUrl(targetPhone, msg);
 }
 
 export function getAdminToPartnerReminderWhatsAppUrl(

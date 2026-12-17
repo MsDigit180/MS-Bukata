@@ -144,6 +144,8 @@ export const HomeScreen: React.FC = () => {
         <img
           src={banner.image}
           alt={banner.title}
+          loading={banner.id === 'promo_elec_solaire' ? 'eager' : 'lazy'}
+          decoding="async"
           referrerPolicy="no-referrer"
           className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
         />

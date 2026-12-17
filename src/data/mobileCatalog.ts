@@ -1,9 +1,9 @@
-import promoBannerHomeImg from '../assets/images/promo_banner_home_1796416431588.jpg';
-import promoBannerCleaningImg from '../assets/images/promo_banner_cleaning_1796416432008.jpg';
-import offersHeaderBannerImg from '../assets/images/offers_header_banner_1796416430762.jpg';
-import serviceElectricalImg from '../assets/images/service_electrical_repair_1796416432048.jpg';
-import serviceAcCleaningImg from '../assets/images/service_ac_cleaning_1796416432056.jpg';
-import serviceBeautyCareImg from '../assets/images/service_beauty_care_1796416432425.jpg';
+import promoBannerHomeImg from '../assets/images/promo_banner_home_1796416431588.webp';
+import promoBannerCleaningImg from '../assets/images/promo_banner_cleaning_1796416432008.webp';
+import offersHeaderBannerImg from '../assets/images/offers_header_banner_1796416430762.webp';
+import serviceElectricalImg from '../assets/images/service_electrical_repair_1796416432048.webp';
+import serviceAcCleaningImg from '../assets/images/service_ac_cleaning_1796416432056.webp';
+import serviceBeautyCareImg from '../assets/images/service_beauty_care_1796416432425.webp';
 
 export const OFFERS_BANNER_IMAGE = offersHeaderBannerImg;
 

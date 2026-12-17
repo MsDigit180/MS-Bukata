@@ -256,6 +256,7 @@
         "targetCollection": { "type": "string", "maxLength": 64 },
         "targetId": { "type": "string", "maxLength": 128 },
         "details": { "type": "string", "maxLength": 500 },
+        "metadata": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["id", "action", "actorUid", "actorName", "actorRole", "targetCollection", "targetId", "details", "createdAt"]

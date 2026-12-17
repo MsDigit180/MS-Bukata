@@ -12,7 +12,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|.*\\..*).*)",
+      "source": "/((?!api/|assets/|robots\\.txt$|sitemap\\.xml$|og-image\\.jpg$|.*\\..*).*)",
       "destination": "/index.html"
     }
   ]

@@ -32,7 +32,7 @@ import {
 } from '../services/dataService';
 import { formatNigerPhoneDisplay } from '../services/firebaseClient';
 import { AppNotification } from '../types/models';
-import { buildWhatsAppUrl } from '../utils/whatsapp';
+import { buildAdminWhatsAppUrl, buildWhatsAppUrl } from '../utils/whatsapp';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
@@ -172,18 +172,23 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 <Briefcase className="w-3.5 h-3.5" />
                 <span>Tableau de bord Partenaire</span>
               </Link>
-              <a
-                href={buildWhatsAppUrl(
-                  '22790000000',
+              {(() => {
+                const partnerSupportWaUrl = buildAdminWhatsAppUrl(
                   `Bonjour MS-Bukata, je suis ${currentUser.fullName} (partenaire). J'ai une question sur mes missions.`
-                )}
-                target="_blank"
-                rel="noreferrer"
-                className="min-h-[38px] px-3 rounded-xl text-xs sm:text-[13px] font-semibold bg-[#FF9800] hover:bg-[#F59E0B] text-white transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
-              >
-                <MessageCircle className="w-3.5 h-3.5" />
-                <span>Support Plateforme</span>
-              </a>
+                );
+                if (!partnerSupportWaUrl) return null;
+                return (
+                  <a
+                    href={partnerSupportWaUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="min-h-[38px] px-3 rounded-xl text-xs sm:text-[13px] font-semibold bg-[#FF9800] hover:bg-[#F59E0B] text-white transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>Support Plateforme</span>
+                  </a>
+                );
+              })()}
             </nav>
           )}
 
@@ -430,19 +435,24 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               >
                 Tableau de bord Partenaire
               </Link>
-              <a
-                href={buildWhatsAppUrl(
-                  '22790000000',
+              {(() => {
+                const partnerSupportWaUrl = buildAdminWhatsAppUrl(
                   `Bonjour MS-Bukata, je suis ${currentUser.fullName} (partenaire). J'ai une question sur mes missions.`
-                )}
-                target="_blank"
-                rel="noreferrer"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-2 text-[#0C74C9] dark:text-sky-400 font-semibold flex items-center gap-1.5"
-              >
-                <MessageCircle className="w-3.5 h-3.5" />
-                <span>Support WhatsApp MS-Bukata</span>
-              </a>
+                );
+                if (!partnerSupportWaUrl) return null;
+                return (
+                  <a
+                    href={partnerSupportWaUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="py-2 text-[#0C74C9] dark:text-sky-400 font-semibold flex items-center gap-1.5"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>Support WhatsApp MS-Bukata</span>
+                  </a>
+                );
+              })()}
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -719,18 +729,23 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               <span className="text-[11px] leading-none whitespace-nowrap">Alertes</span>
             </button>
 
-            <a
-              href={buildWhatsAppUrl(
-                '22790000000',
+            {(() => {
+              const partnerSupportWaUrl = buildAdminWhatsAppUrl(
                 `Bonjour MS-Bukata, je suis ${currentUser.fullName} (partenaire). J'ai une question sur mes missions.`
-              )}
-              target="_blank"
-              rel="noreferrer"
-              className="min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-white/85 hover:text-white font-medium"
-            >
-              <MessageCircle className="w-5 h-5" />
-              <span className="text-[11px] leading-none whitespace-nowrap">Support</span>
-            </a>
+              );
+              if (!partnerSupportWaUrl) return null;
+              return (
+                <a
+                  href={partnerSupportWaUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-white/85 hover:text-white font-medium"
+                >
+                  <MessageCircle className="w-5 h-5" />
+                  <span className="text-[11px] leading-none whitespace-nowrap">Support</span>
+                </a>
+              );
+            })()}
 
             <button
               type="button"

@@ -150,7 +150,7 @@ export async function testConnection(): Promise<boolean> {
   }
 }
 
-export const ADMIN_SUPPORT_PHONE = '22790000000';
+export const LEGACY_PLACEHOLDER_PHONES = ['22790000000'] as const;
 export const UNSET_PHONE_PLACEHOLDER = 'non_renseigne';
 
 export function normalizeNigerPhone(rawInput: string): string {
@@ -188,8 +188,8 @@ export function isRealNigerPhone(
   if (digits.length < 8) return false;
   const norm = normalizeNigerPhone(digits);
   if (norm.length < 11) return false;
-  if (role !== 'admin' && norm === ADMIN_SUPPORT_PHONE) {
-    return syntheticEmail?.trim().toLowerCase() === `${ADMIN_SUPPORT_PHONE}@bukata.app`;
+  if (role !== 'admin' && (LEGACY_PLACEHOLDER_PHONES as readonly string[]).includes(norm)) {
+    return syntheticEmail?.trim().toLowerCase() === `${norm}@bukata.app`;
   }
   return true;
 }

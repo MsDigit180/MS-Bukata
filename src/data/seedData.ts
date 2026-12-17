@@ -6,6 +6,7 @@ import {
   ServiceCategory,
   ServiceVertical,
 } from '../types/models';
+import { getConfiguredAdminWhatsApp } from '../utils/whatsapp';
 
 /**
  * Configuration par défaut des commissions de la plateforme MS-Bukata
@@ -37,7 +38,7 @@ export const DEFAULT_COMMISSION_SETTINGS: CommissionSettings = {
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettingsDoc = {
   platformName: 'MS-Bukata Niamey',
   city: 'Niamey, Niger',
-  supportPhone: '22790000000',
+  supportPhone: getConfiguredAdminWhatsApp() || '',
   slaHours: 48,
   updatedAt: new Date().toISOString(),
   updatedByUid: 'system',

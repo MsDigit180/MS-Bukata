@@ -86,6 +86,7 @@ import {
   markCommissionPaidByAdmin,
   markNotificationRead,
   promoteUserToAdmin,
+  purgeLegacyTempPasswordFieldsByAdmin,
   repairPartnerAuthLinkByAdmin,
   resolveDisputeByAdmin,
   revokeAdminByAdmin,
@@ -629,6 +630,32 @@ export const AdminSpace: React.FC = () => {
       setBanner({
         type: 'error',
         text: err instanceof Error ? err.message : 'Erreur lors de la création des collections.',
+      });
+    } finally {
+      setCollectionsLoading(false);
+    }
+  };
+
+  const handlePurgeLegacyTempPasswordFields = async () => {
+    setBanner(null);
+    setCollectionsLoading(true);
+    try {
+      const result = await purgeLegacyTempPasswordFieldsByAdmin(effectiveAdmin);
+      setBanner({
+        type: 'success',
+        text:
+          result.cleaned > 0
+            ? `${result.cleaned} compte(s) nettoyé(s) sur ${result.scanned} (champs tempPasswordHash / tempPasswordExpiresAt supprimés).`
+            : `Aucun compte à nettoyer (${result.scanned} compte(s) analysé(s)).`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Erreur lors du nettoyage des anciens champs de mot de passe.',
       });
     } finally {
       setCollectionsLoading(false);
@@ -3565,6 +3592,15 @@ export const AdminSpace: React.FC = () => {
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Créer aussi partners, requests &amp; reviews</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePurgeLegacyTempPasswordFields}
+                  disabled={collectionsLoading}
+                  className="min-h-[40px] px-4 py-2 text-xs font-semibold text-amber-900 dark:text-amber-100 bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/50 dark:hover:bg-amber-900/70 border border-amber-300 dark:border-amber-700 rounded-xl flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Nettoyer les anciens champs de mot de passe</span>
                 </button>
               </div>
             </div>

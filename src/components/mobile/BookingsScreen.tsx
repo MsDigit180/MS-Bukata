@@ -14,7 +14,7 @@ import {
 import { useAppStore } from '../../context/AppStoreContext';
 import { useAuth } from '../../context/AuthContext';
 import { formatCfa } from '../../data/mobileCatalog';
-import { buildWhatsAppUrl } from '../../utils/whatsapp';
+import { buildAdminWhatsAppUrl } from '../../utils/whatsapp';
 import { CartCheckoutPanel } from './CartCheckoutPanel';
 
 const BOOKING_STATUS_INFO = {
@@ -209,18 +209,23 @@ export const BookingsScreen: React.FC = () => {
                           </div>
 
                           <div className="flex items-center gap-2 flex-wrap">
-                            <a
-                              href={buildWhatsAppUrl(
-                                '22790000000',
+                            {(() => {
+                              const waUrl = buildAdminWhatsAppUrl(
                                 `Bonjour MS-Bukata, suivi de ma réservation #${booking.id} à ${booking.location}.`
-                              )}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="min-h-[36px] px-3 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold flex items-center gap-1"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5" />
-                              <span>WhatsApp</span>
-                            </a>
+                              );
+                              if (!waUrl) return null;
+                              return (
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="min-h-[36px] px-3 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold flex items-center gap-1"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                  <span>WhatsApp</span>
+                                </a>
+                              );
+                            })()}
 
                             {booking.status === 'en_attente' && (
                               <button

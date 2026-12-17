@@ -58,7 +58,7 @@ import {
   VerticalId,
 } from '../types/models';
 import {
-  ADMIN_SUPPORT_PHONE,
+  LEGACY_PLACEHOLDER_PHONES,
   OperationType,
   UNSET_PHONE_PLACEHOLDER,
   auth,
@@ -73,6 +73,7 @@ import { sendTransactionalEmail } from './emailActions';
 import {
   getAdminToPartnerNewRequestAlertText,
   getAdminToPartnerNewRequestAlertWhatsAppUrl,
+  getConfiguredAdminWhatsApp,
 } from '../utils/whatsapp';
 
 function stripUndefined<T extends object>(obj: T): T {
@@ -338,7 +339,9 @@ export async function initializeAllBaseCollections(adminUser: UserProfile): Prom
     if (!userSnap.exists()) {
       const cleanProfile = stripUndefined<UserProfile>({
         uid: authUid,
-        phone: adminUser.phone || '22790000000',
+        phone:
+          (adminUser.phone && adminUser.phone.length >= 8 ? adminUser.phone : getConfiguredAdminWhatsApp()) ||
+          UNSET_PHONE_PLACEHOLDER,
         syntheticEmail: adminUser.syntheticEmail || auth.currentUser.email || `${authUid}@bukata.app`,
         recoveryEmail: adminUser.recoveryEmail || auth.currentUser.email || undefined,
         fullName: adminUser.fullName || 'Administrateur MS-Bukata',
@@ -464,7 +467,7 @@ export async function createStarterCollectionRecords(
   const safeClientPhone =
     adminUser.phone && adminUser.phone.length >= 8 && adminUser.phone.length <= 20
       ? adminUser.phone
-      : '22790000000';
+      : getConfiguredAdminWhatsApp() || UNSET_PHONE_PLACEHOLDER;
   let createdDocs = 0;
 
   try {
@@ -657,7 +660,10 @@ export async function initFirestoreConfiguration(
               doc(db, 'users', authUid),
               stripUndefined<UserProfile>({
                 uid: authUid,
-                phone: authenticatedUser.phone || '22790000000',
+                phone:
+                  (authenticatedUser.phone && authenticatedUser.phone.length >= 8
+                    ? authenticatedUser.phone
+                    : getConfiguredAdminWhatsApp()) || UNSET_PHONE_PLACEHOLDER,
                 syntheticEmail:
                   authenticatedUser.syntheticEmail ||
                   auth.currentUser.email ||
@@ -906,10 +912,11 @@ export function validateClosureSecurityRules(params: {
     };
   }
 
-  if (!Number.isInteger(declaredAmount) || declaredAmount < 500) {
+  if (!Number.isInteger(declaredAmount) || declaredAmount < 500 || declaredAmount > 10000000) {
     return {
       allowed: false,
-      reason: 'Validation refusée (firestore.rules) : declaredAmount doit être un entier >= 500 FCFA.',
+      reason:
+        'Validation refusée (firestore.rules) : declaredAmount doit être un entier entre 500 et 10 000 000 FCFA.',
     };
   }
 
@@ -921,10 +928,12 @@ export function validateClosureSecurityRules(params: {
     rateValid = commissionRate === settings.tutoring.defaultRate;
   } else if (v === 'electrical') {
     rateValid =
-      commissionRate >= settings.electrical.minRate &&
-      commissionRate <= settings.electrical.maxRate;
+      typeof partner.customCommissionRate === 'number'
+        ? commissionRate === partner.customCommissionRate
+        : commissionRate >= settings.electrical.minRate &&
+          commissionRate <= settings.electrical.maxRate;
   } else {
-    rateValid = commissionRate >= 1 && commissionRate <= 100;
+    rateValid = commissionRate >= 5 && commissionRate <= 30;
   }
 
   if (!rateValid) {
@@ -2499,6 +2508,10 @@ export async function createPartnerCatalogItem(params: {
   }
 
   const cleanPrice = Number.isFinite(priceFcfa) ? Math.max(0, Math.round(priceFcfa)) : 0;
+  const cleanImageUrl = imageUrl?.trim() ? imageUrl.trim().slice(0, 500) : undefined;
+  if (cleanImageUrl && !cleanImageUrl.startsWith('https://')) {
+    throw new Error('L’URL de l’image doit commencer par https://.');
+  }
   const catalogId = `cat-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 6)}`;
   const now = new Date().toISOString();
 
@@ -2512,7 +2525,7 @@ export async function createPartnerCatalogItem(params: {
     priceLabel: priceLabel?.trim() ? priceLabel.trim().slice(0, 100) : undefined,
     category: category?.trim() ? category.trim().slice(0, 80) : undefined,
     isActive: isActive !== false,
-    imageUrl: imageUrl?.trim() ? imageUrl.trim().slice(0, 500) : undefined,
+    imageUrl: cleanImageUrl,
     createdAt: now,
   });
 
@@ -2577,6 +2590,10 @@ export async function updatePartnerCatalogItem(params: {
   }
 
   const cleanPrice = Number.isFinite(updates.priceFcfa) ? Math.max(0, Math.round(updates.priceFcfa)) : 0;
+  const cleanImageUrl = updates.imageUrl?.trim() ? updates.imageUrl.trim().slice(0, 500) : undefined;
+  if (cleanImageUrl && !cleanImageUrl.startsWith('https://')) {
+    throw new Error('L’URL de l’image doit commencer par https://.');
+  }
   const now = new Date().toISOString();
 
   const updated: PartnerCatalogItem = stripUndefined<PartnerCatalogItem>({
@@ -2587,7 +2604,7 @@ export async function updatePartnerCatalogItem(params: {
     priceLabel: updates.priceLabel?.trim() ? updates.priceLabel.trim().slice(0, 100) : undefined,
     category: updates.category?.trim() ? updates.category.trim().slice(0, 80) : undefined,
     isActive: updates.isActive,
-    imageUrl: updates.imageUrl?.trim() ? updates.imageUrl.trim().slice(0, 500) : undefined,
+    imageUrl: cleanImageUrl,
     updatedAt: now,
   });
 
@@ -2700,6 +2717,19 @@ export function subscribeReviewsForPartner(
   );
 }
 
+export function formatAbbreviatedReviewerName(rawName: string): string {
+  const trimmed = (rawName || '').trim().replace(/\s+/g, ' ');
+  if (!trimmed) return 'Client MS-Bukata';
+  const parts = trimmed.split(' ');
+  if (parts.length === 1) {
+    return parts[0].slice(0, 100);
+  }
+  const firstName = parts[0];
+  const lastInitial = parts[parts.length - 1].charAt(0).toUpperCase();
+  if (!lastInitial) return firstName.slice(0, 100);
+  return `${firstName} ${lastInitial}.`.slice(0, 100);
+}
+
 export async function submitClientReview(params: {
   client: UserProfile;
   requestId: string;
@@ -2741,7 +2771,7 @@ export async function submitClientReview(params: {
     throw new Error('Veuillez ajouter un commentaire pour publier votre évaluation.');
   }
   const safeRating = Math.min(5, Math.max(1, Math.round(rating)));
-  const safeClientName = (client.fullName || 'Client MS-Bukata').trim().slice(0, 100) || 'Client MS-Bukata';
+  const safeClientName = formatAbbreviatedReviewerName(client.fullName);
 
   const now = new Date().toISOString();
   const review: Review = {
@@ -4592,7 +4622,10 @@ export async function updateSelfPhoneNumber(
       'Numéro de téléphone invalide. Saisissez un numéro nigérien à 8 chiffres (ex: 96 11 22 33).'
     );
   }
-  if (user.role !== 'admin' && normPhone === ADMIN_SUPPORT_PHONE) {
+  if (
+    user.role !== 'admin' &&
+    (LEGACY_PLACEHOLDER_PHONES as readonly string[]).includes(normPhone)
+  ) {
     throw new Error('Veuillez saisir votre propre numéro de téléphone nigérien (+227).');
   }
 
@@ -4866,4 +4899,45 @@ export async function completeForcedPasswordChange(params: {
   return updatedUser;
 }
 
+export async function purgeLegacyTempPasswordFieldsByAdmin(
+  adminUser: UserProfile
+): Promise<{ scanned: number; cleaned: number }> {
+  if (adminUser.role !== 'admin' || !auth.currentUser) {
+    throw new Error('Accès refusé : réservé à l’administrateur.');
+  }
 
+  const usersSnap = await getDocsFromServer(collection(db, 'users')).catch(() =>
+    getDocs(collection(db, 'users'))
+  );
+
+  const targets = usersSnap.docs.filter((d) => {
+    const data = d.data() as Record<string, unknown>;
+    return 'tempPasswordHash' in data || 'tempPasswordExpiresAt' in data;
+  });
+
+  if (targets.length > 0) {
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < targets.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      const chunk = targets.slice(i, i + CHUNK_SIZE);
+      for (const userDoc of chunk) {
+        batch.update(userDoc.ref, {
+          tempPasswordHash: deleteField(),
+          tempPasswordExpiresAt: deleteField(),
+        });
+      }
+      await batch.commit();
+    }
+  }
+
+  await recordAuditLog({
+    actor: adminUser,
+    action: 'PURGE_LEGACY_TEMP_PASSWORD_FIELDS',
+    targetCollection: 'users',
+    targetId: 'legacy_temp_password_cleanup',
+    details: `Nettoyage des champs temporaires obsolètes (tempPasswordHash / tempPasswordExpiresAt) : ${targets.length} compte(s) nettoyé(s) sur ${usersSnap.size}.`,
+  });
+
+  notifyLocalListeners();
+  return { scanned: usersSnap.size, cleaned: targets.length };
+}

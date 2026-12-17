@@ -1465,22 +1465,26 @@ export const PartnerSpace: React.FC = () => {
               Mot de passe
             </button>
 
-            {counts.unpaidCommissionFcfa > 0 && (
-              <a
-                href={getPartnerToAdminSettlementWhatsAppUrl(
-                  partnerData.businessName,
-                  counts.unpaidCommissionFcfa
-                )}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-[#FF9800] hover:bg-[#F59E0B] text-xs font-bold text-white shadow-xs transition-colors"
-              >
-                <MessageCircle className="w-3.5 h-3.5" />
-                <span className="tabular-nums">
-                  Régler {counts.unpaidCommissionFcfa.toLocaleString('fr-FR')} FCFA
-                </span>
-              </a>
-            )}
+            {counts.unpaidCommissionFcfa > 0 && (() => {
+              const settlementWaUrl = getPartnerToAdminSettlementWhatsAppUrl(
+                partnerData.businessName,
+                counts.unpaidCommissionFcfa
+              );
+              if (!settlementWaUrl) return null;
+              return (
+                <a
+                  href={settlementWaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-[#FF9800] hover:bg-[#F59E0B] text-xs font-bold text-white shadow-xs transition-colors"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span className="tabular-nums">
+                    Régler {counts.unpaidCommissionFcfa.toLocaleString('fr-FR')} FCFA
+                  </span>
+                </a>
+              );
+            })()}
           </div>
         </div>
       </header>
@@ -3252,18 +3256,24 @@ export const PartnerSpace: React.FC = () => {
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     Confirmer tout le règlement
                   </button>
-                  <a
-                    href={getPartnerToAdminSettlementWhatsAppUrl(
+                  {(() => {
+                    const settlementWaUrl = getPartnerToAdminSettlementWhatsAppUrl(
                       partnerData.businessName,
                       counts.unpaidCommissionFcfa
-                    )}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FF9800] hover:bg-[#F59E0B] text-white text-xs font-bold transition-colors"
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    Via WhatsApp
-                  </a>
+                    );
+                    if (!settlementWaUrl) return null;
+                    return (
+                      <a
+                        href={settlementWaUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FF9800] hover:bg-[#F59E0B] text-white text-xs font-bold transition-colors"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        Via WhatsApp
+                      </a>
+                    );
+                  })()}
                 </div>
               )}
             </div>
