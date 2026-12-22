@@ -493,8 +493,8 @@ service cloud.firestore {
     // 3. PARTNERS COLLECTION (partners/{partnerId})
     // =========================================================================
     match /partners/{partnerId} {
-      allow get: if isValidId(partnerId);
-      allow list: if true;
+      allow get: if isValidId(partnerId) && (isOwner(partnerId) || isAdmin());
+      allow list: if isAdmin();
 
       allow create: if isSignedIn() && isValidId(partnerId) && isValidPartner(incoming()) &&
         incoming().uid == partnerId && (

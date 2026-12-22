@@ -2,5 +2,10 @@
   "firestore": {
     "database": "ai-studio-msbukata-ce235d9b-59bd-4934-bce0-1f2a9ea7ad73",
     "rules": "firestore.rules"
+  },
+  "emulators": {
+    "firestore": {
+      "port": 8080
+    }
   }
 }

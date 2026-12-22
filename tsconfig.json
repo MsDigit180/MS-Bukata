@@ -25,5 +25,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["functions", "dist", "dev-dist", "node_modules"]
+  "exclude": ["functions", "dist", "dev-dist", "node_modules", "tests", "vitest.rules.config.ts"]
 }
